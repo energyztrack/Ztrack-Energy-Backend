@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
-use Illuminate\Console\Command;
 use App\Models\Project;
+use Illuminate\Console\Command;
 
 class GenerateProjectCustomIds extends Command
 {
@@ -13,26 +13,23 @@ class GenerateProjectCustomIds extends Command
     public function handle()
     {
         $this->info('Generating custom IDs for projects...');
-        
+
         $projects = Project::whereNull('custom_id')->get();
-        
+
         foreach ($projects as $project) {
             $prefix = 'SRP';
-            
-            $lastProject = Project::where('custom_id', 'like', $prefix . '%')
-                ->orderBy('custom_id', 'desc')
+            $lastProject = Project::withTrashed()
+                ->where('custom_id', 'like', $prefix . '%')
+                ->orderBy('id', 'desc')
                 ->first();
-            
-            if ($lastProject && $lastProject->custom_id) {
-                $lastNumber = (int) substr($lastProject->custom_id, 3);
-                $nextNumber = $lastNumber + 1;
-            } else {
-                $nextNumber = 1;
-            }
-            
-            $project->custom_id = $prefix . str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+
+            $nextNumber = ($lastProject && $lastProject->custom_id)
+                ? ((int) substr($lastProject->custom_id, 3)) + 1
+                : 1;
+
+            $project->custom_id = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
             $project->save();
-            
+
             $this->info("Generated custom ID {$project->custom_id} for project: {$project->name}");
         }
 

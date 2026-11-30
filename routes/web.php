@@ -1,18 +1,18 @@
 <?php
 
+use App\Http\Controllers\Web\PortalController;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\ForgotPasswordController;
-use App\Http\Controllers\Api\ResetPasswordController;
 
-// Password reset web routes
-//Route::get('/forgot-password', [ForgotPasswordController::class, 'showForgotPasswordForm'])
-//    ->name('password.request');
-    
-//Route::post('/forgot-password', [ForgotPasswordController::class, 'sendResetLinkWeb'])
-//    ->name('password.email');
-    
-//Route::get('/reset-password/{token}', [ResetPasswordController::class, 'showResetForm'])
-// ->name('password.reset');
-    
-//Route::post('/reset-password', [ResetPasswordController::class, 'resetWeb'])
-//    ->name('password.update');
+// Public Consumer Inquiry Form
+Route::get('/', [PortalController::class, 'publicInquiry'])->name('public.inquiry');
+Route::get('/inquiry', [PortalController::class, 'publicInquiry'])->name('public.inquiry.alias');
+
+// Staff Web Authentication
+Route::get('/login', [PortalController::class, 'showLogin'])->name('login');
+Route::post('/login', [PortalController::class, 'login'])->name('login.submit');
+Route::post('/logout', [PortalController::class, 'logout'])->name('logout');
+
+// Authenticated Operations Portal (Admin, Tele-Sales, Sales Exec, Documentator, Subsidy Team)
+Route::middleware('auth')->group(function () {
+    Route::get('/portal', [PortalController::class, 'dashboard'])->name('portal.dashboard');
+});

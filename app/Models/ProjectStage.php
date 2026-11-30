@@ -9,33 +9,63 @@ class ProjectStage extends Model
 {
     use HasFactory;
 
+    public const SOLAR_STAGES = [
+        1 => [
+            'stage_key' => 'before_site',
+            'name' => 'Before Site Inspection',
+            'name_hi' => 'साइट निरीक्षण (कार्य से पहले)',
+        ],
+        2 => [
+            'stage_key' => 'structure',
+            'name' => 'Mounting Structure',
+            'name_hi' => 'सोलर स्ट्रक्चर स्थापना',
+        ],
+        3 => [
+            'stage_key' => 'panels_clamps',
+            'name' => 'Solar Panels & Clamps',
+            'name_hi' => 'सोलर पैनल और क्लैंप फिटिंग',
+        ],
+        4 => [
+            'stage_key' => 'inverter_acdb_dcdb',
+            'name' => 'Inverter, ACDB & DCDB',
+            'name_hi' => 'इन्वर्टर, ACDB और DCDB वायरिंग',
+        ],
+        5 => [
+            'stage_key' => 'earthing_la',
+            'name' => 'Earthing & Lightning Arrester',
+            'name_hi' => 'अर्थिंग और लाइटनिंग अरेस्टर',
+        ],
+        6 => [
+            'stage_key' => 'completed_site',
+            'name' => 'Completed Site Handover',
+            'name_hi' => 'पूर्ण साइट और जांच',
+        ],
+    ];
+
     protected $fillable = [
         'project_id',
         'order',
+        'stage_key',
         'name',
+        'name_hi',
         'is_completed',
         'notes',
-        'amount',
-        'received_by',
-        'survey_employee',
-        'delivery_date',
-        'delivery_employee',
-        'installation_start_date',
-        'installation_end_date',
-        'inspection_date',
-        'inspection_by',
+        'voice_note_path',
+        'photo_path',
+        'latitude',
+        'longitude',
+        'captured_at',
         'completed_at',
-        'completed_by'
+        'completed_by',
     ];
 
     protected $casts = [
+        'order' => 'integer',
         'is_completed' => 'boolean',
-        'delivery_date' => 'date',
-        'installation_start_date' => 'date',
-        'installation_end_date' => 'date',
-        'inspection_date' => 'date',
+        'latitude' => 'decimal:7',
+        'longitude' => 'decimal:7',
+        'captured_at' => 'datetime',
         'completed_at' => 'datetime',
-        'amount' => 'decimal:2'
     ];
 
     public function project()
@@ -46,5 +76,10 @@ class ProjectStage extends Model
     public function completedBy()
     {
         return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    public function photos()
+    {
+        return $this->hasMany(InstallationPhoto::class, 'project_stage_id');
     }
 }

@@ -10,21 +10,9 @@ use Illuminate\Support\Facades\Route;
 
 class RouteServiceProvider extends ServiceProvider
 {
-    /**
-     * The path to the "home" route for your application.
-     *
-     * Typically, users are redirected here after authentication.
-     *
-     * @var string
-     */
-    public const HOME = '/home';
+    public const HOME = '/portal';
 
-    /**
-     * Define your route model bindings, pattern filters, and other route configuration.
-     *
-     * @return void
-     */
-    public function boot()
+    public function boot(): void
     {
         $this->configureRateLimiting();
 
@@ -38,24 +26,26 @@ class RouteServiceProvider extends ServiceProvider
         });
     }
 
-    /**
-     * Configure the rate limiters for the application.
-     *
-     * @return void
-     */
-    protected function configureRateLimiting()
+    protected function configureRateLimiting(): void
     {
         RateLimiter::for('api', function (Request $request) {
-            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+            return Limit::perMinute(120)->by($request->user()?->id ?: $request->ip());
         });
 
-        // Add password reset rate limiting
+        RateLimiter::for('auth-login', function (Request $request) {
+            return Limit::perMinute(15)->by($request->ip() . '|' . ($request->input('email') ?? $request->input('phone')));
+        });
+
+        RateLimiter::for('public-leads', function (Request $request) {
+            return Limit::perMinute(12)->by($request->ip());
+        });
+
         RateLimiter::for('password-reset', function (Request $request) {
-            return Limit::perMinute(3)->by($request->ip()); // 3 attempts per minute per IP
+            return Limit::perMinute(3)->by($request->ip());
         });
 
         RateLimiter::for('password-reset-per-email', function (Request $request) {
-            return Limit::perHour(5)->by($request->input('email') . '|' . $request->ip()); // 5 attempts per hour per email+IP
+            return Limit::perHour(5)->by($request->input('email') . '|' . $request->ip());
         });
     }
 }

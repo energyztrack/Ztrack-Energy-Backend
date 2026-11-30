@@ -1,0 +1,71 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use App\Notifications\ZtrackPushNotification;
+use Illuminate\Support\Facades\Log;
+use Kreait\Firebase\Messaging\CloudMessage;
+use Kreait\Firebase\Messaging\Notification as FcmNotification;
+
+class FcmNotificationService
+{
+    /**
+     * Record notification in database and dispatch FCM push when token & Firebase config are present.
+     */
+    public function notifyUser(User $user, string $title, string $body, array $data = []): bool
+    {
+        try {
+            $user->notify(new ZtrackPushNotification($title, $body, $data));
+        } catch (\Throwable $e) {
+            Log::warning('Database notification failed', [
+                'user_id' => $user->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        if (empty($user->fcm_token)) {
+            return false;
+        }
+
+        $credentialsPath = config('services.firebase.credentials') ?? env('FIREBASE_CREDENTIALS');
+        if (empty($credentialsPath) || !file_exists($credentialsPath)) {
+            Log::info('FCM skipped (no Firebase credentials configured)', [
+                'user_id' => $user->id,
+                'title' => $title,
+            ]);
+            return false;
+        }
+
+        try {
+            $messaging = app('firebase.messaging');
+            $stringData = array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), $data);
+
+            $message = CloudMessage::withTarget('token', $user->fcm_token)
+                ->withNotification(FcmNotification::create($title, $body))
+                ->withData($stringData);
+
+            $messaging->send($message);
+            return true;
+        } catch (\Throwable $e) {
+            Log::warning('FCM send failed', [
+                'user_id' => $user->id,
+                'error' => $e->getMessage(),
+            ]);
+            return false;
+        }
+    }
+
+    public function notifySubRole(string $subRole, string $title, string $body, array $data = []): int
+    {
+        $users = User::active()->bySubRole($subRole)->get();
+        $count = 0;
+
+        foreach ($users as $user) {
+            $this->notifyUser($user, $title, $body, $data);
+            $count++;
+        }
+
+        return $count;
+    }
+}

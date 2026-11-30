@@ -2,9 +2,14 @@
 
 namespace App\Services;
 
+use App\Models\Quotation;
+use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Log;
+
 class QuotationCalculatorService
 {
-    public static function calculateSubsidies($data)
+    public static function calculateSubsidies(array $data): array
     {
         $capacity = (float) $data['capacity'];
         $quoteFor = $data['quoteFor'];
@@ -12,79 +17,207 @@ class QuotationCalculatorService
         $state = $data['state'];
         $stateSubsidy = $data['statesubsidy'] ?? 'No';
         $centralSubsidy = $data['centralsubsidy'] ?? 'No';
+        $tataKit = $data['tataKit'] ?? 'No';
         $rate = (float) $data['rate'];
-        
+
         $totalPrice = $capacity * $rate;
         $energyGenerationPerMonth = $capacity * 120;
         $energyGenerationPerYear = $energyGenerationPerMonth * 12;
-        
+
         $centralSubsidyAmount = 0;
         $stateSubsidyAmount = 0;
-        $incostumerAccount = 0;
-        
-        // Enhanced subsidy logic based on React code
-        if ($quoteFor === "RESIDENTIAL" && $systemType === "On-Grid") {
-            if ($state === "Delhi") {
-                if ($stateSubsidy === "Yes" && $centralSubsidy === "Yes") {
-                    $centralSubsidyAmount = 78000;
-                    $stateSubsidyAmount = 30000;
-                    $incostumerAccount = $capacity <= 3 ? $energyGenerationPerMonth * 3 : 
-                                       ($capacity <= 10 ? $energyGenerationPerMonth * 2 : 0);
-                } elseif ($stateSubsidy === "Yes" && $centralSubsidy === "No") {
-                    $centralSubsidyAmount = 0;
-                    $stateSubsidyAmount = 30000;
-                    $incostumerAccount = $capacity <= 3 ? $energyGenerationPerMonth * 3 : 
-                                       ($capacity <= 10 ? $energyGenerationPerMonth * 2 : 0);
+        $gbiAmount = 0;
+
+        if ($quoteFor === 'RESIDENTIAL' && $systemType === 'On-Grid') {
+            if ($state === 'Delhi') {
+                $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? 78000 : 0;
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
+
+                if ($stateSubsidy === 'Yes' || $centralSubsidy === 'Yes') {
+                    if ($capacity <= 3) {
+                        $gbiAmount = $energyGenerationPerMonth * 3;
+                    } elseif ($capacity <= 10) {
+                        $gbiAmount = $energyGenerationPerMonth * 2;
+                    }
                 }
-            } elseif ($state === "UP") {
-                if ($stateSubsidy === "Yes" && $centralSubsidy === "Yes") {
-                    $centralSubsidyAmount = 78000;
-                    $stateSubsidyAmount = 30000;
-                } elseif ($stateSubsidy === "No" && $centralSubsidy === "No") {
-                    $centralSubsidyAmount = 0;
-                    $stateSubsidyAmount = 0;
+            } elseif ($state === 'UP') {
+                $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? 78000 : 0;
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
+            } else {
+                // Other states follow central PM Surya Ghar benchmark when enabled
+                $centralSubsidyAmount = ($centralSubsidy === 'Yes')
+                    ? ($capacity <= 2 ? $capacity * 30000 : ($capacity < 3 ? 60000 + (($capacity - 2) * 18000) : 78000))
+                    : 0;
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
+            }
+        } elseif ($quoteFor === 'COMMERCIAL' && $systemType === 'On-Grid') {
+            if ($capacity <= 200) {
+                $gbiAmount = $energyGenerationPerMonth * 1;
+            }
+        } elseif ($quoteFor === 'RWA' && $systemType === 'On-Grid') {
+            if ($state === 'Delhi') {
+                $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? ($capacity * 18000) : 0;
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? ($capacity * 2000) : 0;
+
+                if ($stateSubsidy === 'Yes' || $centralSubsidy === 'Yes') {
+                    if ($capacity <= 3) {
+                        $gbiAmount = $energyGenerationPerMonth * 3;
+                    } elseif ($capacity <= 10) {
+                        $gbiAmount = $energyGenerationPerMonth * 2;
+                    }
                 }
             }
         }
-        elseif ($quoteFor === "COMMERCIAL" && $systemType === "On-Grid") {
-            $centralSubsidyAmount = 0;
-            $stateSubsidyAmount = 0;
-            $incostumerAccount = $capacity <= 200 ? $energyGenerationPerMonth * 1 : 0;
-        }
-        elseif ($quoteFor === "RWA" && $systemType === "On-Grid") {
-            if ($state === "Delhi") {
-                if ($stateSubsidy === "Yes" && $centralSubsidy === "Yes") {
-                    $centralSubsidyAmount = $capacity * 18000;
-                    $stateSubsidyAmount = $capacity * 2000;
-                    $incostumerAccount = $capacity <= 3 ? $energyGenerationPerMonth * 3 : 
-                                       ($capacity <= 10 ? $energyGenerationPerMonth * 2 : 0);
-                } elseif ($stateSubsidy === "Yes" && $centralSubsidy === "No") {
-                    $centralSubsidyAmount = 0;
-                    $stateSubsidyAmount = $capacity * 2000;
-                    $incostumerAccount = $capacity <= 3 ? $energyGenerationPerMonth * 3 : 
-                                       ($capacity <= 10 ? $energyGenerationPerMonth * 2 : 0);
-                }
-            }
-        }
-        
-        $fiveYearsGBI = $incostumerAccount * 60;
+
+        $fiveYearsGBI = $gbiAmount * 60;
         $totalSubsidy = $centralSubsidyAmount + $stateSubsidyAmount;
-        $effectiveCost = $totalPrice - $totalSubsidy;
-        
-        // Determine unit rate
-        $unitRate = ($quoteFor === "COMMERCIAL") ? 12 : 7;
-        
+        $effectiveCost = max(0, $totalPrice - $totalSubsidy);
+        $unitRate = ($quoteFor === 'COMMERCIAL') ? 12 : 7;
+
+        $yearlyEnergySavings = $energyGenerationPerYear * $unitRate;
+        $yearlyGBI = $gbiAmount * 12;
+        $totalYearlySavings = $yearlyEnergySavings + $yearlyGBI;
+        $roiYears = $totalYearlySavings > 0 ? round($effectiveCost / $totalYearlySavings, 2) : 0;
+
         return [
-            'total_price' => $totalPrice,
-            'central_subsidy_amount' => $centralSubsidyAmount,
-            'state_subsidy_amount' => $stateSubsidyAmount,
-            'total_subsidy' => $totalSubsidy,
-            'effective_cost' => $effectiveCost,
-            'monthly_energy_generation' => $energyGenerationPerMonth,
-            'yearly_energy_generation' => $energyGenerationPerYear,
+            'total_price' => round($totalPrice, 2),
+            'central_subsidy_amount' => round($centralSubsidyAmount, 2),
+            'state_subsidy_amount' => round($stateSubsidyAmount, 2),
+            'total_subsidy' => round($totalSubsidy, 2),
+            'effective_cost' => round($effectiveCost, 2),
+            'monthly_energy_generation' => round($energyGenerationPerMonth, 2),
+            'yearly_energy_generation' => round($energyGenerationPerYear, 2),
             'unit_rate' => $unitRate,
-            'gbi_amount' => $incostumerAccount,
-            'five_years_gbi' => $fiveYearsGBI,
+            'gbi_amount' => round($gbiAmount, 2),
+            'five_years_gbi' => round($fiveYearsGBI, 2),
+            'yearly_energy_savings' => round($yearlyEnergySavings, 2),
+            'yearly_gbi_income' => round($yearlyGBI, 2),
+            'total_yearly_savings' => round($totalYearlySavings, 2),
+            'roi_years' => $roiYears,
+            'tata_kit_selected' => $tataKit,
         ];
+    }
+
+    public static function generatePdfBinary(array $data, User $user, array $calculations): string
+    {
+        $images = self::loadImages();
+        $systemImage = match ($data['systemType']) {
+            'Off-Grid' => $images['offgrid'],
+            'Hybrid' => $images['hybrid'],
+            default => $images['solar'],
+        };
+
+        $html = view('quotations.template', [
+            'data' => $data,
+            'user' => $user,
+            'calculations' => $calculations,
+            'batteryDetails' => self::getBatteryDetails($data),
+            'inverterDetails' => self::getInverterDetails($data),
+            'panelDetails' => (($data['tataKit'] ?? 'No') === 'Yes') ? 'TATA' : 'Adani/Vikram/Waaree/Equivalent',
+            'images' => $images,
+            'systemImage' => $systemImage,
+            'today' => date('Y-m-d'),
+        ])->render();
+
+        $pdf = Pdf::loadHTML($html);
+        $pdf->setPaper('a4', 'portrait');
+        $pdf->setOptions([
+            'isHtml5ParserEnabled' => true,
+            'isRemoteEnabled' => true,
+            'dpi' => 96,
+            'defaultFont' => 'dejavu sans',
+        ]);
+
+        return $pdf->output();
+    }
+
+    public static function buildWhatsAppShareUrl(Quotation $quotation, ?string $pdfUrl = null): string
+    {
+        $phone = preg_replace('/\D+/', '', (string) $quotation->customer_mobile);
+        if (strlen($phone) === 10) {
+            $phone = '91' . $phone;
+        }
+
+        $paymentMode = ((float) $quotation->capacity <= 3.00)
+            ? 'Pay After Connection (<=3kW)'
+            : 'Pre-Payment (>3kW)';
+
+        $lines = [
+            "Hello {$quotation->customer_name},",
+            "Thank you for choosing *Ztrack Energy*!",
+            "",
+            "*Quotation No:* {$quotation->quotation_number}",
+            "*System:* {$quotation->capacity} kW {$quotation->system_type} ({$quotation->quote_for})",
+            "*Total System Cost:* Rs. " . number_format((float) $quotation->total_amount, 2),
+            "*Total Subsidy:* Rs. " . number_format((float) $quotation->total_subsidy, 2),
+            "*Net Effective Cost:* Rs. " . number_format((float) $quotation->effective_cost, 2),
+            "*Payment Plan:* {$paymentMode}",
+            "*Est. Yearly Savings:* Rs. " . number_format((float) $quotation->total_yearly_savings, 2),
+        ];
+
+        if ($pdfUrl) {
+            $lines[] = "*Download PDF:* {$pdfUrl}";
+        }
+
+        return 'https://wa.me/' . $phone . '?text=' . rawurlencode(implode("\n", $lines));
+    }
+
+    private static function getBatteryDetails(array $data): string
+    {
+        if (($data['systemType'] ?? '') === 'On-Grid') {
+            return 'No battery required';
+        }
+
+        if (($data['battery'] ?? '') === 'VRLA' && isset($data['hour'])) {
+            $count = round(($data['capacity'] * $data['hour'] * 1.5) / 2.4);
+            return "12V 200AH {$count} Nos";
+        }
+
+        if (($data['battery'] ?? '') === 'Li-Ion' && isset($data['hour'])) {
+            $count = round(($data['capacity'] * $data['hour'] * 1.5) / 9.6);
+            return "48V 200AH {$count} Nos";
+        }
+
+        return 'Battery details not specified';
+    }
+
+    private static function getInverterDetails(array $data): string
+    {
+        if (($data['tataKit'] ?? 'No') === 'Yes') {
+            return 'TATA';
+        }
+
+        return match ($data['systemType'] ?? 'On-Grid') {
+            'Hybrid' => 'Deye/Cellcronics/Lux Powertech/Equivalent',
+            'Off-Grid' => 'Luminous/UTL/Eastman/Equivalent',
+            default => 'Sungrow/Luminous/Growatt/Equivalent',
+        };
+    }
+
+    private static function loadImages(): array
+    {
+        $images = ['logo' => '', 'solar' => '', 'offgrid' => '', 'hybrid' => '', 'gbi' => ''];
+        $imageDir = public_path('storage/images/');
+
+        $map = [
+            'logo' => ['logo.jpg', 'image/jpeg'],
+            'solar' => ['solarimg.png', 'image/png'],
+            'offgrid' => ['Offgridsolar.png', 'image/png'],
+            'hybrid' => ['hybrid.png', 'image/png'],
+            'gbi' => ['gbi.png', 'image/png'],
+        ];
+
+        try {
+            foreach ($map as $key => [$file, $mime]) {
+                $full = $imageDir . $file;
+                if (file_exists($full)) {
+                    $images[$key] = "data:{$mime};base64," . base64_encode(file_get_contents($full));
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Error loading quotation template images: ' . $e->getMessage());
+        }
+
+        return $images;
     }
 }

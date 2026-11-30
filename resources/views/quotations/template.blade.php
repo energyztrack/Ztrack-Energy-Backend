@@ -204,8 +204,10 @@ $user = $user ?? (object)['name' => 'System', 'email' => ''];
 $today = $today ?? date('Y-m-d');
 
 // Safe number formatting function
-function formatNumber($value, $decimals = 2) {
-    return number_format(floatval($value ?? 0), $decimals);
+if (!function_exists('formatNumber')) {
+    function formatNumber($value, $decimals = 2) {
+        return number_format(floatval($value ?? 0), $decimals);
+    }
 }
 
 // Determine unit rate

@@ -13,12 +13,14 @@ class ProjectUpdate extends Model
         'project_id',
         'user_id',
         'update_text',
-        'update_type'
+        'update_type',
+        'from_status',
+        'to_status',
+        'metadata',
     ];
 
     protected $casts = [
-        'created_at' => 'datetime',
-        'updated_at' => 'datetime'
+        'metadata' => 'array',
     ];
 
     public function project()

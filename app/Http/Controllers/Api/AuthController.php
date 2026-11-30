@@ -3,284 +3,192 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
 use App\Models\User;
-use Illuminate\Support\Str;
-use Illuminate\Auth\Events\PasswordReset;
-use Laravel\Socialite\Facades\Socialite;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    // Login method
+    /**
+     * Standard email + password login for Admin & Employees (Web Portal + Mobile App).
+     */
     public function login(Request $request)
     {
         $request->validate([
             'email' => 'required|email',
-            'password' => 'required'
+            'password' => 'required|string',
+            'fcm_token' => 'nullable|string|max:512',
         ]);
 
         $user = User::where('email', $request->email)->first();
 
-        if (!$user || !Hash::check($request->password, $user->password)) {
-            return response()->json([
-                'message' => 'Invalid credentials'
-            ], 401);
+        if (!$user || empty($user->password) || !Hash::check($request->password, $user->password)) {
+            return response()->json(['message' => 'Invalid credentials'], 401);
         }
 
-        $token = $user->createToken('auth_token')->plainTextToken;
+        if (!$user->is_active) {
+            return response()->json(['message' => 'Your account is deactivated. Contact Ztrack Admin.'], 403);
+        }
+
+        if ($request->filled('fcm_token')) {
+            $user->update(['fcm_token' => $request->fcm_token]);
+        }
+
+        $token = $user->createToken('ztrack_auth_token')->plainTextToken;
 
         return response()->json([
             'token' => $token,
             'token_type' => 'Bearer',
-            'user' => [
-                'id' => $user->id,
-                'custom_id' => $user->custom_id, // Add custom_id
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-            ],
-            'redirect_to' => $this->getDashboardRoute($user->role)
+            'user' => $this->formatUserPayload($user),
+            'redirect_to' => $this->getDashboardRoute($user),
         ]);
     }
 
-    // Helper method to determine dashboard route
-    private function getDashboardRoute($role)
+    /**
+     * 4-digit PIN + phone login specifically for Field Installers (and PIN-enabled employees).
+     */
+    public function loginWithPin(Request $request)
     {
-        switch ($role) {
-            case 'super_admin':
-                return '/super-admin';
-            case 'admin':
-                return '/admin-dashboard';
-            case 'employee':
-                return '/employee-dashboard';
-            case 'customer':
-                return '/customer-dashboard';
-            default:
-                return '/';
+        $request->validate([
+            'phone' => 'required|string|regex:/^[0-9]{10,15}$/',
+            'pin_code' => 'required|string|regex:/^[0-9]{4}$/',
+            'fcm_token' => 'nullable|string|max:512',
+        ]);
+
+        $user = User::where('phone', $request->phone)->first();
+
+        if (!$user || !$user->verifyPin($request->pin_code)) {
+            return response()->json(['message' => 'Invalid phone number or 4-digit PIN'], 401);
         }
-    }
 
-    // Google Login redirect
-    public function redirectToGoogle()
-    {
-        return Socialite::driver('google')->stateless()->redirect();
-    }
-
-    // Google Login callback
-    public function handleGoogleCallback(Request $request)
-    {
-        try {
-            // Check if this is a mobile/Flutter request (POST with access_token)
-            if ($request->has('access_token')) {
-                $accessToken = $request->input('access_token');
-                
-                // Use the access token to get user info from Google
-                $googleUser = Socialite::driver('google')->userFromToken($accessToken);
-            } 
-            // Check if this is a traditional OAuth redirect (GET request with code)
-            else if ($request->has('code')) {
-                $googleUser = Socialite::driver('google')->stateless()->user();
-            } 
-            else {
-                return response()->json([
-                    'error' => 'Invalid request. Either code or access_token is required.'
-                ], 400);
-            }
-            
-            // Check if user already exists
-            $user = User::where('email', $googleUser->getEmail())->first();
-
-            // If user exists but is not a customer
-            if ($user && $user->role !== 'customer') {
-                return response()->json([
-                    'error' => 'Google authentication is only available for customers.'
-                ], 403);
-            }
-
-            // Create new user or update existing
-            if (!$user) {
-                $user = User::create([
-                    'name' => $googleUser->getName(),
-                    'email' => $googleUser->getEmail(),
-                    'google_id' => $googleUser->getId(),
-                    'role' => 'customer', // Force role to be 'customer'
-                    'password' => Hash::make(Str::random(24)), // Random password
-                    // custom_id will be automatically generated by the model boot method
-                ]);
-            } else {
-                // Update Google ID for existing user
-                $user->update(['google_id' => $googleUser->getId()]);
-            }
-
-            // Create authentication token
-            $token = $user->createToken('auth_token')->plainTextToken;
-
-            return response()->json([
-                'token' => $token,
-                'token_type' => 'Bearer',
-                'user' => [
-                    'id' => $user->id,
-                    'custom_id' => $user->custom_id, // Add custom_id
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'role' => $user->role,
-                ],
-                'message' => 'Google login successful',
-                'redirect_to' => $this->getDashboardRoute($user->role)
-            ]);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'error' => 'Google authentication failed',
-                'message' => $e->getMessage()
-            ], 401);
+        if (!$user->is_active) {
+            return response()->json(['message' => 'Account is deactivated. Contact Ztrack Admin.'], 403);
         }
+
+        if ($request->filled('fcm_token')) {
+            $user->update(['fcm_token' => $request->fcm_token]);
+        }
+
+        $token = $user->createToken('ztrack_pin_token')->plainTextToken;
+
+        return response()->json([
+            'token' => $token,
+            'token_type' => 'Bearer',
+            'user' => $this->formatUserPayload($user),
+            'redirect_to' => $this->getDashboardRoute($user),
+        ]);
     }
 
-    // Logout method
+    /**
+     * Register FCM push token for the authenticated user.
+     */
+    public function registerFcmToken(Request $request)
+    {
+        $validated = $request->validate([
+            'fcm_token' => 'required|string|max:512',
+        ]);
+
+        $user = $request->user();
+        $user->update(['fcm_token' => $validated['fcm_token']]);
+
+        return response()->json([
+            'status' => true,
+            'message' => 'FCM token registered successfully',
+        ]);
+    }
+
+    /**
+     * Update preferred language (en / hi) for bilingual Flutter UI.
+     */
+    public function updateLanguage(Request $request)
+    {
+        $validated = $request->validate([
+            'preferred_language' => 'required|in:en,hi',
+        ]);
+
+        $user = $request->user();
+        $user->update(['preferred_language' => $validated['preferred_language']]);
+        if ($user->employeeProfile) {
+            $user->employeeProfile->update(['preferred_language' => $validated['preferred_language']]);
+        }
+
+        return response()->json([
+            'status' => true,
+            'preferred_language' => $user->preferred_language,
+            'message' => 'Language preference updated',
+        ]);
+    }
+
     public function logout(Request $request)
     {
-        try {
-            // Revoke the token that was used to authenticate the current request
-            $request->user()->currentAccessToken()->delete();
-            
-            return response()->json([
-                'message' => 'Successfully logged out'
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Logout successful'
-            ]);
+        $token = $request->user()?->currentAccessToken();
+        if ($token && method_exists($token, 'delete')) {
+            $token->delete();
         }
+
+        return response()->json(['message' => 'Successfully logged out']);
     }
 
-    // Register method (NEW - Add this method)
-    public function register(Request $request)
-    {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|unique:users,email',
-            'password' => 'required|min:8|confirmed',
-        ]);
-
-        try {
-            // Create user - custom_id will be automatically generated by the model boot method
-            $user = User::create([
-                'name' => $request->name,
-                'email' => $request->email,
-                'password' => Hash::make($request->password),
-                'role' => 'customer',
-            ]);
-
-            $token = $user->createToken('auth_token')->plainTextToken;
-
-            return response()->json([
-                'token' => $token,
-                'token_type' => 'Bearer',
-                'user' => [
-                    'id' => $user->id,
-                    'custom_id' => $user->custom_id, // Include custom_id in response
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'role' => $user->role,
-                ],
-                'message' => 'User registered successfully',
-                'redirect_to' => $this->getDashboardRoute($user->role)
-            ], 201);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Registration failed',
-                'error' => $e->getMessage()
-            ], 500);
-        }
-    }
-
-    // Get current user profile (NEW - Add this method)
     public function user(Request $request)
     {
-        $user = $request->user();
-        
+        $user = $request->user()->load('employeeProfile');
+
         return response()->json([
-            'user' => [
-                'id' => $user->id,
-                'custom_id' => $user->custom_id, // Include custom_id
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-                'created_at' => $user->created_at,
-            ]
+            'user' => $this->formatUserPayload($user),
         ]);
     }
 
-    // Send password reset link (Users only)
-    public function forgotPassword(Request $request)
+    public function notifications(Request $request)
     {
-        $request->validate([
-            'email' => 'required|email'
+        $notifications = $request->user()->notifications()->latest()->limit(50)->get();
+
+        return response()->json([
+            'notifications' => $notifications,
+            'unread_count' => $request->user()->unreadNotifications()->count(),
         ]);
-
-        $user = User::where('email', $request->email)->first();
-
-        if (! $user) {
-            return response()->json([
-                'message' => 'If your email is registered with us, a password reset link has been sent.'
-            ], 200);
-        }
-
-        if ($user->role !== 'user') {
-            return response()->json([
-                'message' => 'Password reset is not allowed for this account. Please contact the administrator.'
-            ], 403);
-        }
-
-        $status = Password::sendResetLink($request->only('email'));
-
-        if ($status === Password::RESET_LINK_SENT) {
-            return response()->json(['message' => __($status)], 200);
-        }
-
-        return response()->json(['message' => 'Unable to send reset link. Please try again later.'], 500);
     }
 
-    // Reset password using token (Users only)
-    public function resetPassword(Request $request)
+    public function markNotificationsRead(Request $request)
     {
-        $request->validate([
-            'token' => 'required',
-            'email' => 'required|email',
-            'password' => 'required|min:8|confirmed'
-        ]);
+        $request->user()->unreadNotifications->markAsRead();
 
-        $user = User::where('email', $request->email)->first();
+        return response()->json(['status' => true, 'message' => 'Notifications marked as read']);
+    }
 
-        if (! $user) {
-            return response()->json(['message' => 'Invalid token or email.'], 404);
+    private function formatUserPayload(User $user): array
+    {
+        return [
+            'id' => $user->id,
+            'custom_id' => $user->custom_id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'phone' => $user->phone,
+            'role' => $user->role,
+            'sub_role' => $user->sub_role,
+            'effective_role' => $user->effectiveRole(),
+            'assigned_pincodes' => $user->assigned_pincodes ?? [],
+            'max_daily_visits' => $user->max_daily_visits,
+            'preferred_language' => $user->preferred_language,
+            'is_active' => $user->is_active,
+            'has_pin' => !empty($user->pin_code),
+            'employee_profile' => $user->employeeProfile,
+            'created_at' => $user->created_at,
+        ];
+    }
+
+    private function getDashboardRoute(User $user): string
+    {
+        if ($user->role === 'admin') {
+            return '/admin/dashboard';
         }
 
-        if ($user->role !== 'user') {
-            return response()->json([
-                'message' => 'Password reset is not allowed for this account. Please contact the administrator.'
-            ], 403);
-        }
-
-        $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function ($user, $password) {
-                $user->password = Hash::make($password);
-                $user->setRememberToken(Str::random(60));
-                $user->save();
-                event(new PasswordReset($user));
-            }
-        );
-
-        if ($status === Password::PASSWORD_RESET) {
-            return response()->json(['message' => 'Password has been reset successfully.'], 200);
-        }
-
-        return response()->json(['message' => __($status)], 500);
+        return match ($user->sub_role) {
+            'tele_sales' => '/tele-sales/dashboard',
+            'sales_executive' => '/sales-executive/dashboard',
+            'installer' => '/installer/dashboard',
+            'documentator' => '/documentator/dashboard',
+            'subsidy_team' => '/subsidy/dashboard',
+            default => '/dashboard',
+        };
     }
 }

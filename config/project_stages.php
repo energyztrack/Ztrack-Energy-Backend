@@ -3,54 +3,34 @@
 return [
     'stages' => [
         1 => [
-            'name' => '15% Advance Payment',
-            'requires_payment' => true,
-            'requires_receiver' => true,
-            'description' => 'Initial advance payment received'   
+            'stage_key' => 'before_site',
+            'name' => 'Before Site Inspection',
+            'name_hi' => 'साइट निरीक्षण (कार्य से पहले)',
         ],
         2 => [
-            'name' => 'Order Booked',
-            'requires_quotation' => true,
-            'description' => 'Quotation provided and order confirmed'
+            'stage_key' => 'structure',
+            'name' => 'Mounting Structure',
+            'name_hi' => 'सोलर स्ट्रक्चर स्थापना',
         ],
         3 => [
-            'name' => 'Registration',
-            'requires_utility_selection' => true,
-            'description' => 'Utility provider registration'
+            'stage_key' => 'panels_clamps',
+            'name' => 'Solar Panels & Clamps',
+            'name_hi' => 'सोलर पैनल और क्लैंप फिटिंग',
         ],
         4 => [
-            'name' => 'Site Survey',
-            'requires_employee_assignment' => true,
-            'description' => 'Site survey conducted'
+            'stage_key' => 'inverter_acdb_dcdb',
+            'name' => 'Inverter, ACDB & DCDB',
+            'name_hi' => 'इन्वर्टर, ACDB और DCDB वायरिंग',
         ],
         5 => [
-            'name' => '80% Payment',
-            'requires_payment' => true,
-            'requires_receiver' => true,
-            'description' => 'Main payment received'
+            'stage_key' => 'earthing_la',
+            'name' => 'Earthing & Lightning Arrester',
+            'name_hi' => 'अर्थिंग और लाइटनिंग अरेस्टर',
         ],
         6 => [
-            'name' => 'Material Delivered',
-            'requires_delivery_date' => true,
-            'requires_delivery_employee' => true,
-            'description' => 'Materials delivered to site'
+            'stage_key' => 'completed_site',
+            'name' => 'Completed Site Handover',
+            'name_hi' => 'पूर्ण साइट और जांच',
         ],
-        7 => [
-            'name' => 'Installation',
-            'requires_installation_dates' => true,
-            'description' => 'System installation completed'
-        ],
-        8 => [
-            'name' => 'Inspection',
-            'requires_inspection_date' => true,
-            'requires_inspection_by' => true,
-            'description' => 'Utility inspection completed'
-        ],
-        9 => [
-            'name' => 'Commissioning & 5% Payment',
-            'requires_payment' => true,
-            'requires_receiver' => true,
-            'description' => 'Final payment and project commissioning'
-        ]
-    ]
+    ],
 ];
