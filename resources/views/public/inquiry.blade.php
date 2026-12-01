@@ -95,11 +95,28 @@
                     </div>
                 </div>
 
-                <div class="grid sm:grid-cols-3 gap-4">
+                <div class="grid sm:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Capacity (kW) *</label>
                         <input type="number" step="0.5" min="1" max="500" x-model="form.capacity_kw" required
                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold focus:ring-2 focus:ring-amber-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Panel Capacity (Wp)</label>
+                        <input type="number" step="5" min="100" max="2000" x-model="form.panel_capacity_wp" placeholder="550"
+                               class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-amber-500 outline-none">
+                    </div>
+                </div>
+
+                <div class="grid sm:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Connection Type *</label>
+                        <select x-model="form.connection_type" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-amber-500 outline-none">
+                            <option value="domestic">Domestic</option>
+                            <option value="commercial">Commercial</option>
+                            <option value="single_phase">Single Phase</option>
+                            <option value="three_phase">Three Phase</option>
+                        </select>
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Property Type *</label>
@@ -192,6 +209,7 @@ function publicInquiryForm() {
             latitude: null,
             longitude: null,
             capacity_kw: 3,
+            panel_capacity_wp: 550,
             connection_type: 'domestic',
             system_type: 'On-Grid',
             property_type: 'RESIDENTIAL',
@@ -221,13 +239,14 @@ function publicInquiryForm() {
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify(this.form)
                 });
-                const data = await res.json();
-                if (!res.ok) {
-                    const firstErr = data.errors ? Object.values(data.errors).flat()[0] : (data.message || 'Submission failed');
+                const json = await res.json();
+                if (!res.ok || json.status === false) {
+                    const firstErr = json.errors ? Object.values(json.errors).flat()[0] : (json.message || 'Submission failed');
                     this.errorMsg = firstErr;
                     return;
                 }
-                this.submittedLead = data.lead;
+                const payload = json.data || json;
+                this.submittedLead = payload.lead;
             } catch (e) {
                 this.errorMsg = 'Network error. Please try again.';
             } finally {

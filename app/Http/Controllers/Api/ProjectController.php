@@ -42,10 +42,9 @@ class ProjectController extends Controller
             $query->where('current_stage', $request->current_stage);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Projects fetched.');
     }
 
     public function show(Request $request, Project $project)
@@ -67,7 +66,7 @@ class ProjectController extends Controller
                 || ($user->sub_role === 'collection_team' && $project->current_stage === 'subsidy_collection');
 
             if (!$isAssigned && !$rolePoolMatch) {
-                return response()->json(['message' => 'Unauthorized access to this project.'], 403);
+                return $this->apiError('Unauthorized access to this project.', 403);
             }
         }
 
@@ -89,10 +88,9 @@ class ProjectController extends Controller
             'updates.user:id,custom_id,name,role,sub_role',
         ]);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'project' => $project,
-        ]);
+        ], 'Project fetched.');
     }
 
     public function updates(Project $project)
@@ -102,6 +100,6 @@ class ProjectController extends Controller
             ->orderByDesc('created_at')
             ->paginate(30);
 
-        return response()->json(['success' => true, 'updates' => $updates]);
+        return $this->apiSuccess(['updates' => $updates], 'Project updates fetched.');
     }
 }

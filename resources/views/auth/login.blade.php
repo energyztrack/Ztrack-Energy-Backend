@@ -47,11 +47,13 @@
         <div class="border-t border-slate-100 pt-4">
             <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Seeded Team Accounts (Quick Fill)</p>
             <div class="grid grid-cols-2 gap-2 text-xs">
+                <button type="button" @click="email='superadmin@ztrackenergy.com';password='SuperAdmin@12345'" class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-left font-medium">Super Admin</button>
                 <button type="button" @click="email='admin@ztrackenergy.com';password='Admin@12345'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Admin</button>
                 <button type="button" @click="email='telesales@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Tele-Sales</button>
                 <button type="button" @click="email='sales@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Sales Exec</button>
                 <button type="button" @click="email='docs@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Documentator</button>
                 <button type="button" @click="email='subsidy@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Subsidy Team</button>
+                <button type="button" @click="email='collection@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Collection Team</button>
                 <button type="button" @click="email='installer@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Installer</button>
             </div>
         </div>

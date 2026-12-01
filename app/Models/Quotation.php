@@ -55,12 +55,18 @@ class Quotation extends Model
 
         static::creating(function (Quotation $quotation) {
             if (empty($quotation->quote_number)) {
-                $prefix = 'ZTQ-' . date('Y') . '-';
-                $last = static::orderBy('id', 'desc')->first();
-                $next = $last ? ($last->id + 1) : 1;
-                $quotation->quote_number = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                $quotation->quote_number = static::nextQuoteNumber();
             }
         });
+    }
+
+    public static function nextQuoteNumber(): string
+    {
+        $prefix = 'ZTQ-' . date('Y') . '-';
+        $last = static::orderBy('id', 'desc')->first();
+        $next = $last ? ($last->id + 1) : 1;
+
+        return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 
     public function createdBy()

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use App\Models\LeadFollowUp;
+use App\Models\Project;
 use App\Models\SiteVisit;
 use App\Models\User;
 use App\Services\AuditLogService;
@@ -61,18 +62,17 @@ class SalesExecutiveController extends Controller
             ];
         })->values();
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'today_booked_visits' => $user->dailyVisitCount(),
             'max_daily_visits' => $user->max_daily_visits,
             'grouped_by_pincode' => $grouped,
             'total_visits' => $leads->count(),
-        ]);
+        ], 'Assigned site visits fetched.');
     }
 
     /**
      * POST /api/executive/visits/{leadId}/validate-selfie
-     * Upload mandatory live GPS + IST datetime thin-bar selfie to R2.
+     * Upload mandatory live GPS + IST datetime thin-bar selfie to R2 at visits/{leadId}/selfie.jpg.
      */
     public function validateSelfie(Request $request, int $leadId)
     {
@@ -91,9 +91,11 @@ class SalesExecutiveController extends Controller
 
         $stored = $this->r2->uploadGeoTaggedPhoto(
             $request->file('selfie'),
-            "leads/{$lead->id}/selfies",
+            "visits/{$lead->id}",
             $lat,
-            $lng
+            $lng,
+            null,
+            "visits/{$lead->id}/selfie.jpg"
         );
 
         $siteVisit = DB::transaction(function () use ($lead, $request, $stored, $lat, $lng, $validated) {
@@ -118,14 +120,12 @@ class SalesExecutiveController extends Controller
             return $visit;
         });
 
-        return response()->json([
-            'success' => true,
-            'message' => 'GPS site selfie verified and stored on R2.',
+        return $this->apiSuccess([
             'site_visit' => $siteVisit,
             'executive_selfie_r2_url' => $stored['url'],
             'stamp_text' => $stored['stamp_text'],
             'size_kb' => $stored['size_kb'],
-        ]);
+        ], 'GPS site selfie verified and stored on R2.');
     }
 
     /**
@@ -137,9 +137,7 @@ class SalesExecutiveController extends Controller
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         if (!$lead->hasValidSiteSelfie()) {
-            return response()->json([
-                'message' => 'Upload your GPS site selfie first before generating an on-site quotation.',
-            ], 422);
+            return $this->apiError('Upload your GPS site selfie first before generating an on-site quotation.', 422);
         }
 
         $validated = $request->validate([
@@ -148,6 +146,7 @@ class SalesExecutiveController extends Controller
             'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
             'no_of_modules' => 'nullable|integer|min:1',
             'inverter_capacity' => 'nullable|string|max:60',
+            'state' => 'nullable|string|max:60',
             'systemType' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
             'quoteFor' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
             'maintenance' => 'nullable|string|max:50',
@@ -168,7 +167,7 @@ class SalesExecutiveController extends Controller
             'generated_stage' => 'on_site_executive',
             'name' => $lead->consumer_name,
             'mobile' => $lead->phone,
-            'state' => in_array($lead->state, ['Delhi', 'UP'], true) ? $lead->state : 'UP',
+            'state' => $validated['state'] ?? ($lead->state ?: 'UP'),
             'quoteFor' => $validated['quoteFor'] ?? $lead->property_type,
             'systemType' => $validated['systemType'] ?? $lead->system_type,
             'capacity' => $capacity,
@@ -250,12 +249,10 @@ class SalesExecutiveController extends Controller
             );
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Visit postponed and tagged back to Tele-Sales for follow-up.',
+        return $this->apiSuccess([
             'follow_up' => $followUp,
             'lead' => $lead->fresh(),
-        ]);
+        ], 'Visit postponed and tagged back to Tele-Sales for follow-up.');
     }
 
     /**
@@ -269,9 +266,24 @@ class SalesExecutiveController extends Controller
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         if (!$lead->hasValidSiteSelfie()) {
-            return response()->json([
-                'message' => 'Mandatory GPS site selfie is missing. Validate selfie first.',
-            ], 422);
+            return $this->apiError('Mandatory GPS site selfie is missing. Validate selfie first.', 422);
+        }
+
+        if ($existingProject = Project::where('lead_id', $lead->id)->with(['lead', 'siteAssessmentForm', 'kycDocuments', 'discrepancies', 'subsidyAndCollection'])->first()) {
+            return $this->apiSuccess([
+                'project' => $existingProject,
+                'discrepancy_detected' => $existingProject->discrepancies->isNotEmpty(),
+                'discrepancy' => $existingProject->discrepancies->first(),
+                'assessment_pdf_r2_url' => $existingProject->siteAssessmentForm?->assessment_pdf_r2_url,
+                'discrepancy_pdf_r2_url' => $existingProject->discrepancies->first()?->discrepancy_pdf_r2_url,
+            ], "Project {$existingProject->project_code} already created.");
+        }
+
+        if (is_string($request->input('custom_fields_json')) && $request->input('custom_fields_json') !== '') {
+            $decoded = json_decode($request->input('custom_fields_json'), true);
+            if (is_array($decoded)) {
+                $request->merge(['custom_fields_json' => $decoded]);
+            }
         }
 
         $validated = $request->validate([
@@ -286,6 +298,7 @@ class SalesExecutiveController extends Controller
             'consumer_signature_image' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
             'consumer_signature_base64' => 'nullable|string',
             'dev_done_by_sign' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
+            'dev_done_by_sign_base64' => 'nullable|string',
 
             // GPS for thin geotag bar
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -335,10 +348,9 @@ class SalesExecutiveController extends Controller
         ]);
 
         if (!$request->hasFile('consumer_signature_image') && empty($validated['consumer_signature_base64'])) {
-            return response()->json([
-                'message' => 'Consumer signature (image or base64 canvas) is mandatory.',
+            return $this->apiError('Consumer signature (image or base64 canvas) is mandatory.', 422, [
                 'errors' => ['consumer_signature_image' => ['Consumer signature is required.']],
-            ], 422);
+            ]);
         }
 
         $customFields = $validated['custom_fields_json'] ?? [];
@@ -378,13 +390,16 @@ class SalesExecutiveController extends Controller
                     $lng
                 )['url'];
             } catch (\InvalidArgumentException $e) {
-                return response()->json(['message' => $e->getMessage()], 422);
+                return $this->apiError($e->getMessage(), 422);
             }
         }
 
-        $devSignUrl = $request->hasFile('dev_done_by_sign')
-            ? $this->r2->uploadGeoTaggedPhoto($request->file('dev_done_by_sign'), "leads/{$lead->id}/assessments/sign", $lat, $lng)['url']
-            : null;
+        $devSignUrl = null;
+        if ($request->hasFile('dev_done_by_sign')) {
+            $devSignUrl = $this->r2->uploadGeoTaggedPhoto($request->file('dev_done_by_sign'), "leads/{$lead->id}/assessments/sign", $lat, $lng)['url'];
+        } elseif (!empty($validated['dev_done_by_sign_base64'])) {
+            $devSignUrl = $this->r2->uploadStampedBase64Image($validated['dev_done_by_sign_base64'], "leads/{$lead->id}/assessments/sign", $lat, $lng)['url'];
+        }
 
         $assessmentInput = [
             'date_of_dev_done' => $validated['date_of_dev_done'] ?? now()->toDateString(),
@@ -437,16 +452,18 @@ class SalesExecutiveController extends Controller
                 'total_value' => $validated['total_value'] ?? null,
                 'installer_id' => $validated['installer_id'] ?? null,
                 'approved_quote_id' => $validated['approved_quote_id'] ?? null,
+                'custom_fields_json' => $customFields ?: null,
             ]
         );
 
-        return response()->json([
-            'success' => true,
-            'message' => "Project {$result['project']->project_code} created (installers_onsite) and pushed to Installers.",
+        return $this->apiSuccess([
             'project' => $result['project'],
             'discrepancy_detected' => $result['discrepancy'] !== null,
             'discrepancy' => $result['discrepancy'],
-        ], 201);
+            'assessment_pdf_r2_url' => $result['project']->siteAssessmentForm?->assessment_pdf_r2_url,
+            'discrepancy_pdf_r2_url' => $result['discrepancy']?->discrepancy_pdf_r2_url,
+            'kyc_documents' => $result['project']->kycDocuments,
+        ], "Project {$result['project']->project_code} created (installers_onsite) and pushed to Installers.", 201);
     }
 
     private function authorizeSalesExecLead($user, Lead $lead): void

@@ -4,7 +4,7 @@
 
 @section('content')
 @php $isAdminLevel = in_array($effectiveRole, ['super_admin', 'admin'], true); @endphp
-<div class="min-h-screen flex bg-slate-100" x-data="ztrackPortal('{{ $apiToken }}', '{{ $effectiveRole }}', '{{ $defaultTab }}')" x-init="init()">
+<div class="min-h-screen flex bg-slate-100" x-data="ztrackPortal('{{ $apiToken }}', '{{ $effectiveRole }}', '{{ $defaultTab }}', {{ isset($focusLeadId) && $focusLeadId ? (int) $focusLeadId : 'null' }})" x-init="init()">
     <!-- Sidebar -->
     <aside class="w-64 bg-slate-900 text-slate-100 flex-shrink-0 hidden md:flex flex-col">
         <div class="p-5 border-b border-slate-800 flex items-center gap-3">
@@ -116,11 +116,12 @@
 </div>
 
 <script>
-function ztrackPortal(apiToken, role, defaultTab) {
+function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null) {
     return {
         token: apiToken,
         role: role,
         tab: defaultTab,
+        focusLeadId: focusLeadId,
         toast: { show: false, message: '', type: 'success' },
 
         // Admin & Super Admin State
@@ -136,6 +137,8 @@ function ztrackPortal(apiToken, role, defaultTab) {
         adminLeads: [],
         leadBucket: 'current',
         adminProjects: [],
+        assignProjectModal: { open: false, project: null, tele_sales_id: '', sales_executive_id: '', installer_id: '', documentator_id: '', subsidy_team_id: '', collection_team_id: '' },
+        projectDetailModal: { open: false, project: null, media: null },
         projectBucket: 'upcoming',
         quotations: [],
         kycVault: [],
@@ -147,29 +150,57 @@ function ztrackPortal(apiToken, role, defaultTab) {
         // Tele-Sales State
         tsLeads: [],
         tsFollowUps: [],
-        tsFilters: { status: '', pincode: '', search: '' },
-        quoteModal: { open: false, lead: null, rate: 55000, statesubsidy: 'Yes', centralsubsidy: 'Yes', tataKit: 'No', result: null },
+        tsDetailModal: { open: false, lead: null },
+        tsFilters: { current_stage: '', pincode: '', search: '' },
+        directLeadModal: {
+            open: false, consumer_name: '', phone: '', address: '', city: '', state: 'UP', pincode: '',
+            whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'domestic',
+            system_type: 'On-Grid', property_type: 'RESIDENTIAL', follow_up_remarks: ''
+        },
+        quoteModal: { open: false, lead: null, capacity: '', panel_capacity_wp: 550, rate: 55000, statesubsidy: 'Yes', centralsubsidy: 'Yes', tataKit: 'No', result: null },
         assignModal: { open: false, lead: null, executives: [], sales_executive_id: '', scheduled_visit_date: new Date().toISOString().slice(0,10), visit_slot: '10:00 AM - 01:00 PM' },
 
         // Sales Exec State
         seVisitsGrouped: [],
+        seDetailModal: { open: false, visit: null },
+        assessmentFormDefs: [],
         selfieModal: { open: false, lead: null, latitude: '28.5355', longitude: '77.3910' },
         revertModal: { open: false, lead: null, callback_date: new Date(Date.now()+86400000).toISOString().slice(0,10), reason: 'need_time', remarks: '' },
         installModal: {
             open: false, lead: null,
+            latitude: '28.5355', longitude: '77.3910',
             site_consumer_name: '', site_phone: '', site_address: '', site_connection_type: 'domestic',
+            date_of_dev_done: new Date().toISOString().slice(0,10),
+            client_name: '', state_name: 'UP', location: '',
             roof_type: 'rcc_flat', no_of_floors: 1, project_capacity: 3, no_of_modules: 6, module_wp: 550,
-            inverter_capacity: '3 kW', inverter_make: 'Sungrow', module_make: 'Tata Power Solar', remark_details: ''
+            inverter_capacity: '3 kW', inverter_make: 'Sungrow', module_make: 'Tata Power Solar',
+            rcc_slab_thickness: '', ac_cable_length: '', dc_cable_length: '', conduit_length: '',
+            earthing_cable_length: '', existing_battery_dg: '', la_cable_length: '',
+            metallic_shed_tilt: '', shed_structure_type: '', shed_tilt_direction: '',
+            structure_type_rcc: '', overhang_possibility: '', structure_height: '',
+            solar_consultant: '', project_coordinator: '', remark_details: '',
+            custom_fields: {}
         },
 
         // Documentator, Subsidy & Collection State
         docProjects: [],
+        docPacketModal: { open: false, project: null },
         subProjects: [],
+        subEdits: {},
         collectionProjects: [],
 
         notify(message, type = 'success') {
             this.toast = { show: true, message, type };
             setTimeout(() => { this.toast.show = false; }, 5000);
+        },
+
+        resolveMediaUrl(url) {
+            if (!url) return '';
+            const raw = String(url).trim();
+            if (raw.startsWith('http://') || raw.startsWith('https://')) {
+                return raw;
+            }
+            return raw.startsWith('/') ? raw : '/' + raw;
         },
 
         async api(url, options = {}) {
@@ -178,17 +209,28 @@ function ztrackPortal(apiToken, role, defaultTab) {
                 headers['Content-Type'] = 'application/json';
             }
             const res = await fetch(url, { ...options, headers });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-                const msg = data.errors ? Object.values(data.errors).flat()[0] : (data.message || 'Request failed');
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json.status === false) {
+                const msg = json.errors ? Object.values(json.errors).flat()[0] : (json.message || 'Request failed');
                 this.notify(msg, 'error');
                 throw new Error(msg);
             }
-            return data;
+            return {
+                status: json.status ?? true,
+                message: json.message ?? '',
+                data: (json.data !== undefined && json.data !== null) ? json.data : json
+            };
         },
 
-        init() {
-            this.switchTab(this.tab);
+        async init() {
+            await this.switchTab(this.tab);
+            if (this.focusLeadId) {
+                if (this.tab === 'telesales_leads') {
+                    await this.openTsLeadDetail(this.focusLeadId);
+                } else if (this.tab === 'sales_visits') {
+                    await this.openSeVisitDetail(this.focusLeadId);
+                }
+            }
         },
 
         async switchTab(nextTab) {
@@ -213,12 +255,12 @@ function ztrackPortal(apiToken, role, defaultTab) {
 
         async loadAdminKpis() {
             const [k, o] = await Promise.all([this.api('/api/admin/overview'), this.api('/api/admin/daily-occupancy')]);
-            this.kpis = k.overview;
-            this.occupancy = o;
+            this.kpis = k.data.overview;
+            this.occupancy = o.data;
         },
         async loadEmployees() {
             const d = await this.api('/api/admin/employees');
-            this.employees = d.employees.data || [];
+            this.employees = d.data.employees.data || [];
         },
         async createEmployee() {
             const payload = {
@@ -234,9 +276,9 @@ function ztrackPortal(apiToken, role, defaultTab) {
                 this.api('/api/admin/inventory'),
                 this.api('/api/admin/inventory/transactions')
             ]);
-            this.inventory = inv.inventory.data || [];
-            this.lowStockAlerts = inv.low_stock_alerts || [];
-            this.invTransactions = tx.transactions.data || [];
+            this.inventory = inv.data.inventory.data || [];
+            this.lowStockAlerts = inv.data.low_stock_alerts || [];
+            this.invTransactions = tx.data.transactions.data || [];
         },
         async createInventory() {
             await this.api('/api/admin/inventory', { method: 'POST', body: JSON.stringify(this.invForm) });
@@ -264,19 +306,63 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async loadAdminLeads() {
             const d = await this.api(`/api/admin/leads?bucket=${this.leadBucket}`);
-            this.adminLeads = d.leads.data || [];
+            this.adminLeads = d.data.leads.data || [];
         },
         async loadAdminProjects() {
-            const d = await this.api(`/api/admin/projects?bucket=${this.projectBucket}`);
-            this.adminProjects = d.projects.data || [];
+            const requests = [this.api(`/api/admin/projects?bucket=${this.projectBucket}`)];
+            if (this.employees.length === 0) {
+                requests.push(this.api('/api/admin/employees?per_page=100'));
+            }
+            const [d, empRes] = await Promise.all(requests);
+            this.adminProjects = d.data.projects.data || [];
+            if (empRes) {
+                this.employees = empRes.data.employees.data || [];
+            }
+        },
+        employeesForRole(subRole) {
+            return (this.employees || []).filter(e => e.sub_role === subRole && e.is_active !== false);
+        },
+        openAssignProjectModal(project) {
+            this.assignProjectModal = {
+                open: true,
+                project,
+                tele_sales_id: project.tele_sales_id ? String(project.tele_sales_id) : '',
+                sales_executive_id: project.sales_executive_id ? String(project.sales_executive_id) : '',
+                installer_id: project.installer_id ? String(project.installer_id) : '',
+                documentator_id: project.documentator_id ? String(project.documentator_id) : '',
+                subsidy_team_id: project.subsidy_team_id ? String(project.subsidy_team_id) : '',
+                collection_team_id: project.collection_team_id ? String(project.collection_team_id) : '',
+            };
+        },
+        async saveProjectAssignments() {
+            const m = this.assignProjectModal;
+            const toIntOrNull = (val) => val ? Number(val) : null;
+            await this.api(`/api/admin/projects/${m.project.id}/assignments`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    tele_sales_id: toIntOrNull(m.tele_sales_id),
+                    sales_executive_id: toIntOrNull(m.sales_executive_id),
+                    installer_id: toIntOrNull(m.installer_id),
+                    documentator_id: toIntOrNull(m.documentator_id),
+                    subsidy_team_id: toIntOrNull(m.subsidy_team_id),
+                    collection_team_id: toIntOrNull(m.collection_team_id),
+                })
+            });
+            this.assignProjectModal.open = false;
+            this.notify('Project team assignments updated!');
+            await this.loadAdminProjects();
+        },
+        async openAdminProject(projectId) {
+            const d = await this.api(`/api/admin/projects/${projectId}`);
+            this.projectDetailModal = { open: true, project: d.data.project, media: d.data.media_summary };
         },
         async loadQuotations() {
             const d = await this.api('/api/admin/quotations');
-            this.quotations = d.quotations.data || [];
+            this.quotations = d.data.quotations.data || [];
         },
         async loadKycVault() {
             const k = await this.api('/api/admin/kyc-vault');
-            this.kycVault = k.kyc_documents.data || [];
+            this.kycVault = k.data.kyc_documents.data || [];
         },
         async verifyKyc(id, status) {
             await this.api(`/api/admin/kyc-vault/${id}/verify`, { method: 'PUT', body: JSON.stringify({ verification_status: status }) });
@@ -285,21 +371,30 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async loadAdminSubsidies() {
             const d = await this.api('/api/admin/subsidies');
-            this.subsidyProjects = d.projects.data || [];
+            this.subsidyProjects = d.data.projects.data || [];
         },
         async loadAuditLogs() {
             const d = await this.api('/api/super-admin/audit-logs');
-            this.auditLogs = d.audit_logs.data || [];
+            this.auditLogs = d.data.audit_logs.data || [];
         },
         async loadFormDefinitions() {
             const d = await this.api('/api/super-admin/form-definitions');
-            this.formDefinitions = d.form_definitions || [];
+            this.formDefinitions = d.data.form_definitions || [];
         },
         async createFormDefinition() {
             await this.api('/api/super-admin/form-definitions', { method: 'POST', body: JSON.stringify(this.newFormDef) });
             this.notify('Dynamic form field added!');
             this.newFormDef.field_key = '';
             this.newFormDef.field_label = '';
+            this.newFormDef.is_required = false;
+            await this.loadFormDefinitions();
+        },
+        async toggleFormDef(def, field) {
+            await this.api(`/api/super-admin/form-definitions/${def.id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ [field]: !def[field] })
+            });
+            this.notify('Dynamic form field updated!');
             await this.loadFormDefinitions();
         },
 
@@ -307,14 +402,52 @@ function ztrackPortal(apiToken, role, defaultTab) {
         async loadTsLeads() {
             const qs = new URLSearchParams(this.tsFilters).toString();
             const d = await this.api(`/api/telesales/leads?${qs}`);
-            this.tsLeads = d.leads.data || [];
+            this.tsLeads = d.data.leads.data || [];
+        },
+        async openTsLeadDetail(leadId) {
+            const d = await this.api(`/api/telesales/leads/${leadId}`);
+            this.tsDetailModal = { open: true, lead: d.data.lead };
+        },
+        openDirectLeadModal() {
+            this.directLeadModal = {
+                open: true, consumer_name: '', phone: '', address: '', city: '', state: 'UP', pincode: '',
+                whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'domestic',
+                system_type: 'On-Grid', property_type: 'RESIDENTIAL', follow_up_remarks: ''
+            };
+        },
+        async submitDirectLead() {
+            const d = await this.api('/api/telesales/leads', {
+                method: 'POST',
+                body: JSON.stringify(this.directLeadModal)
+            });
+            this.directLeadModal.open = false;
+            this.notify(`Lead ${d.data.reference_no || d.data.lead?.reference_no} created!`);
+            await this.loadTsLeads();
         },
         async loadTsFollowUps() {
             const d = await this.api('/api/telesales/follow-ups');
-            this.tsFollowUps = d.follow_ups.data || [];
+            this.tsFollowUps = d.data.follow_ups.data || [];
+        },
+        async updateFollowUpStatus(followUpId, status) {
+            await this.api(`/api/telesales/follow-ups/${followUpId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ status })
+            });
+            this.notify(`Follow-up marked ${status}`);
+            await this.loadTsFollowUps();
         },
         openQuoteModal(lead) {
-            this.quoteModal = { open: true, lead, rate: 55000, statesubsidy: 'Yes', centralsubsidy: 'Yes', tataKit: 'No', result: null };
+            this.quoteModal = {
+                open: true,
+                lead,
+                capacity: lead.capacity_kw || 3,
+                panel_capacity_wp: lead.panel_capacity_wp || 550,
+                rate: 55000,
+                statesubsidy: 'Yes',
+                centralsubsidy: 'Yes',
+                tataKit: 'No',
+                result: null
+            };
         },
         async submitQuoteModal(isOnSite = false) {
             const l = this.quoteModal.lead;
@@ -322,23 +455,27 @@ function ztrackPortal(apiToken, role, defaultTab) {
             const d = await this.api(endpoint, {
                 method: 'POST',
                 body: JSON.stringify({
-                    rate: this.quoteModal.rate,
+                    capacity: Number(this.quoteModal.capacity || l.capacity_kw),
+                    panel_capacity_wp: Number(this.quoteModal.panel_capacity_wp || 550),
+                    rate: Number(this.quoteModal.rate),
                     statesubsidy: this.quoteModal.statesubsidy,
                     centralsubsidy: this.quoteModal.centralsubsidy,
                     tataKit: this.quoteModal.tataKit
                 })
             });
-            this.quoteModal.result = d;
+            this.quoteModal.result = d.data;
             this.notify('PDF Quotation generated on R2!');
+            if (isOnSite) await this.loadSalesVisits(); else await this.loadTsLeads();
         },
         async openAssignModal(lead) {
             const date = new Date().toISOString().slice(0,10);
             const d = await this.api(`/api/telesales/executives/available?pincode=${lead.pincode}&visit_date=${date}`);
+            const executives = d.data.sales_executives || [];
             this.assignModal = {
                 open: true,
                 lead,
-                executives: d.sales_executives || [],
-                sales_executive_id: d.sales_executives?.[0]?.id || '',
+                executives,
+                sales_executive_id: executives?.[0]?.id || '',
                 scheduled_visit_date: date,
                 visit_slot: '10:00 AM - 01:00 PM'
             };
@@ -360,8 +497,25 @@ function ztrackPortal(apiToken, role, defaultTab) {
 
         // Sales Exec
         async loadSalesVisits() {
-            const d = await this.api('/api/executive/visits');
-            this.seVisitsGrouped = d.grouped_by_pincode || [];
+            const [d, f] = await Promise.all([
+                this.api('/api/executive/visits'),
+                this.api('/api/form-definitions?form_name=site_assessment_form').catch(() => ({ data: { form_definitions: [] } }))
+            ]);
+            this.seVisitsGrouped = d.data.grouped_by_pincode || [];
+            this.assessmentFormDefs = f.data.form_definitions || [];
+        },
+        async openSeVisitDetail(leadId) {
+            if (this.seVisitsGrouped.length === 0) {
+                await this.loadSalesVisits();
+            }
+            for (const g of this.seVisitsGrouped) {
+                const found = (g.visits || []).find(v => Number(v.id) === Number(leadId));
+                if (found) {
+                    this.seDetailModal = { open: true, visit: found };
+                    return;
+                }
+            }
+            this.notify('Site visit not found in active assigned visits.', 'error');
         },
         openSelfieModal(lead) {
             this.selfieModal = { open: true, lead, latitude: '28.5355', longitude: '77.3910' };
@@ -396,13 +550,40 @@ function ztrackPortal(apiToken, role, defaultTab) {
             await this.loadSalesVisits();
         },
         openInstallModal(lead) {
-            this.installModal.lead = lead;
-            this.installModal.site_consumer_name = lead.consumer_name;
-            this.installModal.site_phone = lead.phone;
-            this.installModal.site_address = lead.address;
-            this.installModal.site_connection_type = lead.connection_type || 'domestic';
-            this.installModal.project_capacity = lead.capacity_kw;
-            this.installModal.open = true;
+            this.installModal = {
+                open: true,
+                lead,
+                latitude: '28.5355',
+                longitude: '77.3910',
+                site_consumer_name: lead.consumer_name || '',
+                site_phone: lead.phone || '',
+                site_address: lead.address || '',
+                site_connection_type: lead.connection_type || 'domestic',
+                date_of_dev_done: new Date().toISOString().slice(0,10),
+                client_name: lead.consumer_name || '',
+                state_name: lead.state || 'UP',
+                location: lead.address || '',
+                roof_type: 'rcc_flat',
+                no_of_floors: 1,
+                project_capacity: lead.capacity_kw || 3,
+                no_of_modules: 6,
+                module_wp: lead.panel_capacity_wp || 550,
+                inverter_capacity: (lead.capacity_kw || 3) + ' kW',
+                inverter_make: 'Sungrow',
+                module_make: 'Tata Power Solar',
+                rcc_slab_thickness: '', ac_cable_length: '', dc_cable_length: '', conduit_length: '',
+                earthing_cable_length: '', existing_battery_dg: '', la_cable_length: '',
+                metallic_shed_tilt: '', shed_structure_type: '', shed_tilt_direction: '',
+                structure_type_rcc: '', overhang_possibility: '', structure_height: '',
+                solar_consultant: '', project_coordinator: '', remark_details: '',
+                custom_fields: {}
+            };
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(p => {
+                    this.installModal.latitude = p.coords.latitude.toFixed(6);
+                    this.installModal.longitude = p.coords.longitude.toFixed(6);
+                });
+            }
             this.$nextTick(() => this.initSignaturePad());
         },
         initSignaturePad() {
@@ -431,20 +612,29 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async submitProceedToInstallation(e) {
             const fd = new FormData(e.target);
+            const sigInput = e.target.querySelector('input[name="consumer_signature_image"]');
+            const hasSigFile = sigInput && sigInput.files && sigInput.files.length > 0;
             const canvas = this.$refs.sigCanvas;
-            if (canvas) {
+            if (!hasSigFile && canvas) {
                 fd.set('consumer_signature_base64', canvas.toDataURL('image/png'));
+            }
+            if (Object.keys(this.installModal.custom_fields || {}).length > 0) {
+                fd.set('custom_fields_json', JSON.stringify(this.installModal.custom_fields));
             }
             const d = await this.api(`/api/executive/visits/${this.installModal.lead.id}/submit-assessment`, { method: 'POST', body: fd });
             this.installModal.open = false;
-            this.notify(`Project ${d.project.project_code} created and pushed to Installers!`);
+            this.notify(`Project ${d.data.project.project_code} created and pushed to Installers!`);
             await this.loadSalesVisits();
         },
 
         // Documentator, Subsidy & Collection
         async loadDocProjects() {
             const d = await this.api('/api/documentator/projects');
-            this.docProjects = d.projects.data || [];
+            this.docProjects = d.data.projects.data || [];
+        },
+        async openDocPacket(projectId) {
+            const d = await this.api(`/api/documentator/projects/${projectId}`);
+            this.docPacketModal = { open: true, project: d.data.project };
         },
         async submitCompiledPdf(e, projectId) {
             const fd = new FormData(e.target);
@@ -454,7 +644,36 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async loadSubProjects() {
             const d = await this.api('/api/subsidy/projects');
-            this.subProjects = d.projects.data || [];
+            this.subProjects = d.data.projects.data || [];
+            const edits = {};
+            for (const p of this.subProjects) {
+                const s = p.subsidy_and_collection || {};
+                edits[p.id] = {
+                    central_app_no: s.central_app_no || '',
+                    central_subsidy_status: s.central_subsidy_status || 'not_processed',
+                    central_expected_amount: s.central_expected_amount ?? 78000,
+                    central_received_amount: s.central_received_amount ?? 0,
+                    state_app_no: s.state_app_no || '',
+                    state_subsidy_status: s.state_subsidy_status || 'not_processed',
+                    state_expected_amount: s.state_expected_amount ?? 30000,
+                    state_received_amount: s.state_received_amount ?? 0,
+                };
+            }
+            this.subEdits = edits;
+        },
+        async submitSubsidyForm(projectId) {
+            const e = this.subEdits[projectId];
+            if (!e) return;
+            await this.updateSubsidyStatus(projectId, {
+                central_app_no: e.central_app_no || null,
+                central_subsidy_status: e.central_subsidy_status,
+                central_expected_amount: Number(e.central_expected_amount || 0),
+                central_received_amount: Number(e.central_received_amount || 0),
+                state_app_no: e.state_app_no || null,
+                state_subsidy_status: e.state_subsidy_status,
+                state_expected_amount: Number(e.state_expected_amount || 0),
+                state_received_amount: Number(e.state_received_amount || 0),
+            });
         },
         async updateSubsidyStatus(projectId, payload) {
             await this.api(`/api/subsidy/projects/${projectId}/update-status`, {
@@ -466,12 +685,16 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async loadCollectionProjects() {
             const d = await this.api('/api/collection/projects');
-            this.collectionProjects = d.projects.data || [];
+            this.collectionProjects = d.data.projects.data || [];
         },
-        async reconcileCollection(projectId) {
+        async reconcileCollection(projectId, payload = {}) {
             await this.api(`/api/collection/projects/${projectId}/reconcile`, {
                 method: 'PATCH',
-                body: JSON.stringify({ central_subsidy_status: 'received', state_subsidy_status: 'received' })
+                body: JSON.stringify({
+                    central_subsidy_status: 'received',
+                    state_subsidy_status: 'received',
+                    ...payload
+                })
             });
             this.notify('Subsidy reconciled & project closed!');
             await this.loadCollectionProjects();

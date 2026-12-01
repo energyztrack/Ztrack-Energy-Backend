@@ -17,6 +17,11 @@ Route::get('/downloads/media/{type}/{id}', [PortalController::class, 'downloadMe
     ->middleware('signed')
     ->name('media.download');
 
+// Local offline Windows fallback media route (returns 404 in production when R2 is configured)
+Route::get('/media-fallback/{path}', [PortalController::class, 'localFallbackMedia'])
+    ->where('path', '.*')
+    ->name('media.fallback');
+
 // Authenticated Operations Portal + Clean Role Web Routes
 Route::middleware('auth')->group(function () {
     Route::get('/portal', [PortalController::class, 'dashboard'])->name('portal.dashboard');
@@ -37,11 +42,13 @@ Route::middleware('auth')->group(function () {
     Route::prefix('telesales')->middleware('sub_role:tele_sales')->group(function () {
         Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'telesales_leads'))->name('telesales.dashboard');
         Route::get('/leads', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'telesales_leads'))->name('telesales.leads');
+        Route::get('/leads/{lead}', fn (\Illuminate\Http\Request $r, int $lead) => app(PortalController::class)->dashboard($r, 'telesales_leads', $lead))->whereNumber('lead')->name('telesales.leads.show');
         Route::get('/follow-ups', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'telesales_followups'))->name('telesales.followups');
     });
 
     Route::prefix('executive')->middleware('sub_role:sales_executive')->group(function () {
         Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'sales_visits'))->name('executive.dashboard');
         Route::get('/visits', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'sales_visits'))->name('executive.visits');
+        Route::get('/visits/{lead}', fn (\Illuminate\Http\Request $r, int $lead) => app(PortalController::class)->dashboard($r, 'sales_visits', $lead))->whereNumber('lead')->name('executive.visits.show');
     });
 });

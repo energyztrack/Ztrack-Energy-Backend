@@ -40,10 +40,9 @@ class CollectionController extends Controller
             $query->where('current_stage', $request->current_stage);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Collection queue fetched.');
     }
 
     /**
@@ -55,7 +54,7 @@ class CollectionController extends Controller
         $project = Project::findOrFail($id);
 
         if (!$request->user()->isAdmin() && $project->collection_team_id && (int) $project->collection_team_id !== (int) $request->user()->id) {
-            return response()->json(['message' => 'This project is assigned to another Collection Team officer.'], 403);
+            return $this->apiError('This project is assigned to another Collection Team officer.', 403);
         }
 
         $validated = $request->validate([
@@ -71,10 +70,8 @@ class CollectionController extends Controller
         $closed = $this->workflow->reconcileAndCloseProject($project, $request->user(), $validated);
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => "Subsidy reconciled for {$closed->project_code}. Project closed and completed.",
+        return $this->apiSuccess([
             'project' => $closed,
-        ]);
+        ], "Subsidy reconciled for {$closed->project_code}. Project closed and completed.");
     }
 }

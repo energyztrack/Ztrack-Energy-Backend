@@ -23,25 +23,68 @@ class _CollectionScreenState extends State<CollectionScreen> {
     _load();
   }
 
+  void _showMsg(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       final res = await _api.get('/collection/projects');
-      setState(() => _projects = List<dynamic>.from(res.data['projects']['data'] ?? []));
+      final data = _api.unwrapData(res);
+      setState(() => _projects = List<dynamic>.from(data['projects']?['data'] ?? []));
+    } catch (e) {
+      _showMsg(ApiClient.extractErrorMessage(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _reconcile(int projectId) async {
-    await _api.patch('/collection/projects/$projectId/reconcile', data: {
-      'central_subsidy_status': 'received',
-      'state_subsidy_status': 'received',
-    });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Subsidy reconciled & project closed!')));
-      _load();
-    }
+  Future<void> _reconcile(Map<String, dynamic> project) async {
+    final sub = project['subsidy_and_collection'] as Map<String, dynamic>?;
+    final centralCtrl = TextEditingController(text: (sub?['central_expected_amount'] ?? 78000).toString());
+    final stateCtrl = TextEditingController(text: (sub?['state_expected_amount'] ?? 30000).toString());
+    final remarksCtrl = TextEditingController();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reconcile ${project['project_code']}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: centralCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Central Received Amount (Rs.)')),
+            const SizedBox(height: 8),
+            TextField(controller: stateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'State Received Amount (Rs.)')),
+            const SizedBox(height: 8),
+            TextField(controller: remarksCtrl, decoration: const InputDecoration(labelText: 'Collection Remarks')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await _api.patch('/collection/projects/${project['id']}/reconcile', data: {
+                  'central_subsidy_status': 'received',
+                  'state_subsidy_status': 'received',
+                  'central_received_amount': double.tryParse(centralCtrl.text) ?? 0,
+                  'state_received_amount': double.tryParse(stateCtrl.text) ?? 0,
+                  if (remarksCtrl.text.trim().isNotEmpty) 'collection_remarks': remarksCtrl.text.trim(),
+                });
+                _showMsg('Subsidy reconciled & project closed!');
+                _load();
+              } catch (e) {
+                _showMsg(ApiClient.extractErrorMessage(e));
+              }
+            },
+            child: const Text('Reconcile & Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -73,8 +116,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('${p['project_code']} • ${lead?['consumer_name'] ?? ''}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Expanded(child: Text('${p['project_code']} • ${lead?['consumer_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold))),
                               Chip(label: Text((p['current_stage'] ?? '').toString())),
                             ],
                           ),
@@ -88,7 +130,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
-                                onPressed: () => _reconcile(p['id'] as int),
+                                onPressed: () => _reconcile(p),
                                 icon: const Icon(Icons.task_alt),
                                 label: const Text('Reconcile & Close Project'),
                               ),

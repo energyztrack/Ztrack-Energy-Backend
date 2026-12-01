@@ -21,9 +21,7 @@ class ForgotPasswordController extends Controller
 
         if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
             $seconds = RateLimiter::availableIn($throttleKey);
-            return response()->json([
-                'message' => 'Too many attempts. Please try again in ' . $seconds . ' seconds.',
-            ], 429);
+            return $this->apiError('Too many attempts. Please try again in ' . $seconds . ' seconds.', 429);
         }
 
         RateLimiter::hit($throttleKey, 300);
@@ -33,18 +31,13 @@ class ForgotPasswordController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Invalid email address',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->apiError('Invalid email address', 422, ['errors' => $validator->errors()]);
         }
 
         $user = User::where('email', $request->email)->first();
 
         if (!$user || !$user->is_active) {
-            return response()->json([
-                'message' => 'If this email exists in our system, an OTP has been sent.',
-            ], 200);
+            return $this->apiSuccess([], 'If this email exists in our system, an OTP has been sent.');
         }
 
         try {
@@ -63,18 +56,14 @@ class ForgotPasswordController extends Controller
 
             $user->notify(new PasswordResetOtpNotification($otp));
 
-            return response()->json([
-                'message' => 'If this email exists in our system, an OTP has been sent.',
-            ], 200);
+            return $this->apiSuccess([], 'If this email exists in our system, an OTP has been sent.');
         } catch (\Throwable $e) {
             Log::error('Failed to send password reset OTP', [
                 'email' => $request->email,
                 'error' => $e->getMessage(),
             ]);
 
-            return response()->json([
-                'message' => 'Failed to send OTP. Please try again later.',
-            ], 500);
+            return $this->apiError('Failed to send OTP. Please try again later.', 500);
         }
     }
 
@@ -86,10 +75,7 @@ class ForgotPasswordController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->apiError('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
         $otpRecord = DB::table('password_reset_otps')
@@ -97,15 +83,11 @@ class ForgotPasswordController extends Controller
             ->first();
 
         if (!$otpRecord || now()->gt($otpRecord->expires_at)) {
-            return response()->json([
-                'message' => 'OTP has expired or does not exist',
-            ], 400);
+            return $this->apiError('OTP has expired or does not exist', 400);
         }
 
         if (!Hash::check($request->otp, $otpRecord->otp)) {
-            return response()->json([
-                'message' => 'Invalid OTP',
-            ], 400);
+            return $this->apiError('Invalid OTP', 400);
         }
 
         $resetToken = Str::random(60);
@@ -121,9 +103,8 @@ class ForgotPasswordController extends Controller
 
         DB::table('password_reset_otps')->where('email', $request->email)->delete();
 
-        return response()->json([
-            'message' => 'OTP verified successfully',
+        return $this->apiSuccess([
             'reset_token' => $resetToken,
-        ], 200);
+        ], 'OTP verified successfully');
     }
 }

@@ -118,11 +118,10 @@ class AdminController extends Controller
             ];
         });
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'overview' => $kpis,
             'kpis' => $kpis,
-        ]);
+        ], 'Admin overview KPIs fetched.');
     }
 
     /**
@@ -178,10 +177,9 @@ class AdminController extends Controller
             });
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Projects fetched.');
     }
 
     /**
@@ -208,8 +206,7 @@ class AdminController extends Controller
             'updates.user:id,custom_id,name,role,sub_role',
         ])->findOrFail($id);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'project' => $project,
             'stage_badge' => [
                 'current_stage' => $project->current_stage,
@@ -225,7 +222,7 @@ class AdminController extends Controller
                 'installer_proofs' => $project->installerProofs,
                 'equipment_serials' => $project->equipmentSerials,
             ],
-        ]);
+        ], 'Project details fetched.');
     }
 
     /**
@@ -335,11 +332,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Project updated successfully.',
+        return $this->apiSuccess([
             'project' => $updated,
-        ]);
+        ], 'Project updated successfully.');
     }
 
     /**
@@ -426,11 +421,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Project employee assignments updated.',
+        return $this->apiSuccess([
             'project' => $updated,
-        ]);
+        ], 'Project employee assignments updated.');
     }
 
     /**
@@ -455,11 +448,10 @@ class AdminController extends Controller
             });
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'low_stock_alerts' => InventoryItem::lowStock()->get(['id', 'sku', 'item_name', 'category', 'available_quantity', 'low_stock_threshold']),
             'inventory' => $query->paginate($request->integer('per_page', 30)),
-        ]);
+        ], 'Inventory fetched.');
     }
 
     public function storeInventory(Request $request)
@@ -512,11 +504,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Inventory SKU created.',
+        return $this->apiSuccess([
             'item' => $item,
-        ], 201);
+        ], 'Inventory SKU created.', 201);
     }
 
     public function updateInventory(Request $request, int $id)
@@ -576,11 +566,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Inventory item updated.',
+        return $this->apiSuccess([
             'item' => $updated,
-        ]);
+        ], 'Inventory item updated.');
     }
 
     public function resupplyInventory(Request $request, int $id)
@@ -625,12 +613,10 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => "Resupplied {$validated['resupply_quantity']} units to {$result['item']->sku}.",
+        return $this->apiSuccess([
             'item' => $result['item'],
             'transaction' => $result['transaction'],
-        ]);
+        ], "Resupplied {$validated['resupply_quantity']} units to {$result['item']->sku}.");
     }
 
     public function inventoryTransactions(Request $request)
@@ -651,10 +637,9 @@ class AdminController extends Controller
             $query->where('project_id', $request->project_id);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'transactions' => $query->paginate($request->integer('per_page', 30)),
-        ]);
+        ], 'Inventory transactions fetched.');
     }
 
     /**
@@ -690,10 +675,9 @@ class AdminController extends Controller
             return $u;
         });
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'employees' => $employees,
-        ]);
+        ], 'Employees fetched.');
     }
 
     public function storeEmployee(Request $request)
@@ -725,7 +709,7 @@ class AdminController extends Controller
 
         $role = $validated['role'] ?? 'employee';
         if ($role === 'employee' && empty($validated['sub_role'])) {
-            return response()->json(['message' => 'sub_role is required when creating an employee.'], 422);
+            return $this->apiError('sub_role is required when creating an employee.', 422);
         }
 
         $user = DB::transaction(function () use ($validated, $role, $actor) {
@@ -769,11 +753,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Employee created successfully.',
+        return $this->apiSuccess([
             'employee' => $user->load('employeeProfile'),
-        ], 201);
+        ], 'Employee created successfully.', 201);
     }
 
     public function updateEmployee(Request $request, int $id)
@@ -782,7 +764,7 @@ class AdminController extends Controller
         $actor = $request->user();
 
         if (!$actor->isSuperAdmin() && in_array($user->role, ['super_admin', 'admin'], true)) {
-            return response()->json(['message' => 'Only Super Admin can modify Admin or Super Admin accounts.'], 403);
+            return $this->apiError('Only Super Admin can modify Admin or Super Admin accounts.', 403);
         }
 
         $pin = $request->input('pin_code', $request->input('pin'));
@@ -856,11 +838,9 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Employee updated successfully.',
+        return $this->apiSuccess([
             'employee' => $user->fresh('employeeProfile'),
-        ]);
+        ], 'Employee updated successfully.');
     }
 
     public function destroyEmployee(Request $request, int $id)
@@ -869,11 +849,11 @@ class AdminController extends Controller
         $actor = $request->user();
 
         if ((int) $actor->id === (int) $user->id) {
-            return response()->json(['message' => 'You cannot delete your own account.'], 422);
+            return $this->apiError('You cannot delete your own account.', 422);
         }
 
         if (!$actor->isSuperAdmin() && in_array($user->role, ['super_admin', 'admin'], true)) {
-            return response()->json(['message' => 'Only Super Admin can delete Admin accounts.'], 403);
+            return $this->apiError('Only Super Admin can delete Admin accounts.', 403);
         }
 
         DB::transaction(function () use ($user, $actor) {
@@ -889,7 +869,7 @@ class AdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json(['success' => true, 'message' => 'Employee deactivated and removed.']);
+        return $this->apiSuccess([], 'Employee deactivated and removed.');
     }
 
     public function dailyOccupancy(Request $request)
@@ -937,12 +917,11 @@ class AdminController extends Controller
             ];
         });
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'date' => $date,
             'sales_executives' => $salesExecs,
             'installers' => $installers,
-        ]);
+        ], 'Daily occupancy fetched.');
     }
 
     public function leads(Request $request)
@@ -970,8 +949,7 @@ class AdminController extends Controller
             $query->where('pincode', $request->pincode);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'analytics' => [
                 'total' => Lead::count(),
                 'current' => Lead::current()->count(),
@@ -979,7 +957,7 @@ class AdminController extends Controller
                 'lost' => Lead::where('current_stage', 'lost')->count(),
             ],
             'leads' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Admin leads fetched.');
     }
 
     public function quotations(Request $request)
@@ -1002,10 +980,9 @@ class AdminController extends Controller
             $query->where('verification_status', $request->verification_status);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'kyc_documents' => $query->paginate($request->integer('per_page', 30)),
-        ]);
+        ], 'KYC vault fetched.');
     }
 
     public function verifyKycDocument(Request $request, ProjectKycDocument $kycDocument)
@@ -1024,10 +1001,9 @@ class AdminController extends Controller
 
         AuditLogService::record($request->user(), 'VERIFIED_KYC_DOCUMENT', 'project_kyc_documents', $kycDocument->id, $validated);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'kyc_document' => $kycDocument->fresh(),
-        ]);
+        ], 'KYC document verification updated.');
     }
 
     public function subsidyOverview(Request $request)
@@ -1043,10 +1019,9 @@ class AdminController extends Controller
             $query->whereHas('subsidyAndCollection', fn ($q) => $q->where('state_subsidy_status', $request->state_subsidy_status));
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Subsidy overview fetched.');
     }
 
     public function reports(Request $request)
@@ -1066,11 +1041,10 @@ class AdminController extends Controller
         $totalLeads = Lead::count();
         $conversionRate = $totalLeads > 0 ? round((Lead::converted()->count() / $totalLeads) * 100, 2) : 0;
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'lead_conversion_rate_percent' => $conversionRate,
             'by_pincode' => $byPincode,
             'by_payment_mode' => $byPaymentMode,
-        ]);
+        ], 'Reports generated.');
     }
 }

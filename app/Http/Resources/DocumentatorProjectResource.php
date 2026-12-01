@@ -111,15 +111,27 @@ class DocumentatorProjectResource extends JsonResource
                 ] : null,
             ],
 
-            'sales_executive_files' => $kyc ? [
-                'aadhaar_front_r2_url' => $kyc->aadhaar_front_r2_url,
-                'aadhaar_back_r2_url' => $kyc->aadhaar_back_r2_url,
-                'pan_front_r2_url' => $kyc->pan_front_r2_url,
-                'cancelled_cheque_image_r2_url' => $kyc->cancelled_cheque_image_r2_url,
-                'electricity_bill_pdf_r2_url' => $kyc->electricity_bill_pdf_r2_url,
-                'vendor_customer_agreement_pdf_r2_url' => $kyc->vendor_customer_agreement_pdf_r2_url,
-                'installation_site_image_r2_url' => $kyc->installation_site_image_r2_url,
-                'consumer_signature_image_r2_url' => $kyc->consumer_signature_image_r2_url,
+            'sales_executive_files' => ($kyc || $assessment || $lead?->latestSiteVisit) ? [
+                'executive_selfie_r2_url' => $lead?->latestSiteVisit?->executive_selfie_r2_url,
+                'executive_selfie_download_url' => $lead?->latestSiteVisit ? $r2->signedDownloadUrl('visit_selfie', $lead->latestSiteVisit->id) : null,
+                'aadhaar_front_r2_url' => $kyc?->aadhaar_front_r2_url,
+                'aadhaar_front_download_url' => $kyc?->aadhaar_front_r2_url ? $r2->signedDownloadUrl('kyc_aadhaar_front', $kyc->id) : null,
+                'aadhaar_back_r2_url' => $kyc?->aadhaar_back_r2_url,
+                'aadhaar_back_download_url' => $kyc?->aadhaar_back_r2_url ? $r2->signedDownloadUrl('kyc_aadhaar_back', $kyc->id) : null,
+                'pan_front_r2_url' => $kyc?->pan_front_r2_url,
+                'pan_front_download_url' => $kyc?->pan_front_r2_url ? $r2->signedDownloadUrl('kyc_pan_front', $kyc->id) : null,
+                'cancelled_cheque_image_r2_url' => $kyc?->cancelled_cheque_image_r2_url,
+                'cancelled_cheque_download_url' => $kyc?->cancelled_cheque_image_r2_url ? $r2->signedDownloadUrl('kyc_cancelled_cheque', $kyc->id) : null,
+                'electricity_bill_pdf_r2_url' => $kyc?->electricity_bill_pdf_r2_url,
+                'electricity_bill_download_url' => $kyc?->electricity_bill_pdf_r2_url ? $r2->signedDownloadUrl('kyc_electricity_bill', $kyc->id) : null,
+                'vendor_customer_agreement_pdf_r2_url' => $kyc?->vendor_customer_agreement_pdf_r2_url,
+                'agreement_download_url' => $kyc?->vendor_customer_agreement_pdf_r2_url ? $r2->signedDownloadUrl('kyc_agreement', $kyc->id) : null,
+                'installation_site_image_r2_url' => $kyc?->installation_site_image_r2_url,
+                'installation_site_download_url' => $kyc?->installation_site_image_r2_url ? $r2->signedDownloadUrl('kyc_site_image', $kyc->id) : null,
+                'consumer_signature_image_r2_url' => $kyc?->consumer_signature_image_r2_url,
+                'consumer_signature_download_url' => $kyc?->consumer_signature_image_r2_url ? $r2->signedDownloadUrl('kyc_signature', $kyc->id) : null,
+                'dev_done_by_sign_r2_url' => $assessment?->dev_done_by_sign_url,
+                'dev_done_by_sign_download_url' => ($assessment && $assessment->dev_done_by_sign_url) ? $r2->signedDownloadUrl('assessment_dev_sign', $assessment->id) : null,
                 'site_assessment_pdf_r2_url' => $assessment?->assessment_pdf_r2_url,
                 'site_assessment_download_url' => $assessment ? $r2->signedDownloadUrl('site_assessment', $assessment->id) : null,
             ] : null,
@@ -129,6 +141,9 @@ class DocumentatorProjectResource extends JsonResource
                 'notary_document_pdf_r2_url' => $kyc->notary_document_pdf_r2_url,
                 'compiled_download_url' => ($kyc->documentator_compiled_pdf_r2_url)
                     ? $r2->signedDownloadUrl('documentator_compiled', $kyc->id)
+                    : null,
+                'notary_download_url' => ($kyc->notary_document_pdf_r2_url)
+                    ? $r2->signedDownloadUrl('notary', $kyc->id)
                     : null,
             ] : null,
 

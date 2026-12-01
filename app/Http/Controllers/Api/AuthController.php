@@ -31,11 +31,11 @@ class AuthController extends Controller
         $user = $query->with('employeeProfile')->first();
 
         if (!$user || empty($user->password) || !Hash::check($request->password, $user->password)) {
-            return response()->json(['message' => 'Invalid credentials'], 401);
+            return $this->apiError('Invalid credentials', 401);
         }
 
         if (!$user->is_active) {
-            return response()->json(['message' => 'Your account is deactivated. Contact Ztrack Admin.'], 403);
+            return $this->apiError('Your account is deactivated. Contact Ztrack Admin.', 403);
         }
 
         if ($request->filled('fcm_token')) {
@@ -44,12 +44,12 @@ class AuthController extends Controller
 
         $token = $user->createToken('ztrack_auth_token')->plainTextToken;
 
-        return response()->json([
+        return $this->apiSuccess([
             'token' => $token,
             'token_type' => 'Bearer',
             'user' => $this->formatUserPayload($user),
             'redirect_to' => $this->getDashboardRoute($user),
-        ]);
+        ], 'Authenticated successfully.');
     }
 
     /**
@@ -69,11 +69,11 @@ class AuthController extends Controller
         $user = User::with('employeeProfile')->where('phone', $request->phone)->first();
 
         if (!$user || !$user->verifyPin($request->pin_code)) {
-            return response()->json(['message' => 'Invalid phone number or 4-digit PIN'], 401);
+            return $this->apiError('Invalid phone number or 4-digit PIN', 401);
         }
 
         if (!$user->is_active) {
-            return response()->json(['message' => 'Account is deactivated. Contact Ztrack Admin.'], 403);
+            return $this->apiError('Account is deactivated. Contact Ztrack Admin.', 403);
         }
 
         if ($request->filled('fcm_token')) {
@@ -82,12 +82,12 @@ class AuthController extends Controller
 
         $token = $user->createToken('ztrack_pin_token')->plainTextToken;
 
-        return response()->json([
+        return $this->apiSuccess([
             'token' => $token,
             'token_type' => 'Bearer',
             'user' => $this->formatUserPayload($user),
             'redirect_to' => $this->getDashboardRoute($user),
-        ]);
+        ], 'Installer PIN authenticated.');
     }
 
     public function registerFcmToken(Request $request)
@@ -98,10 +98,7 @@ class AuthController extends Controller
 
         $request->user()->update(['fcm_token' => $validated['fcm_token']]);
 
-        return response()->json([
-            'status' => true,
-            'message' => 'FCM token registered successfully',
-        ]);
+        return $this->apiSuccess([], 'FCM token registered successfully');
     }
 
     public function updateLanguage(Request $request)
@@ -113,11 +110,9 @@ class AuthController extends Controller
         $user = $request->user();
         $user->update(['preferred_language' => $validated['preferred_language']]);
 
-        return response()->json([
-            'status' => true,
+        return $this->apiSuccess([
             'preferred_language' => $user->preferred_language,
-            'message' => 'Language preference updated',
-        ]);
+        ], 'Language preference updated');
     }
 
     public function logout(Request $request)
@@ -127,33 +122,33 @@ class AuthController extends Controller
             $token->delete();
         }
 
-        return response()->json(['message' => 'Successfully logged out']);
+        return $this->apiSuccess([], 'Successfully logged out');
     }
 
     public function me(Request $request)
     {
         $user = $request->user()->load('employeeProfile');
 
-        return response()->json([
+        return $this->apiSuccess([
             'user' => $this->formatUserPayload($user),
-        ]);
+        ], 'Authenticated user profile');
     }
 
     public function notifications(Request $request)
     {
         $notifications = $request->user()->notifications()->latest()->limit(50)->get();
 
-        return response()->json([
+        return $this->apiSuccess([
             'notifications' => $notifications,
             'unread_count' => $request->user()->unreadNotifications()->count(),
-        ]);
+        ], 'Notifications fetched');
     }
 
     public function markNotificationsRead(Request $request)
     {
         $request->user()->unreadNotifications->markAsRead();
 
-        return response()->json(['status' => true, 'message' => 'Notifications marked as read']);
+        return $this->apiSuccess([], 'Notifications marked as read');
     }
 
     private function formatUserPayload(User $user): array

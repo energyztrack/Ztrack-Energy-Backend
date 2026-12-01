@@ -17,17 +17,19 @@ class PdfDocumentService
     ) {}
 
     /**
-     * Generate Quotation PDF and store on Cloudflare R2.
+     * Generate Quotation PDF and store on Cloudflare R2 at quotations/{quote_number}.pdf.
      *
      * @return array{path: string, url: string, size_kb: int, disk: string, calculations: array}
      */
-    public function generateQuotationPdf(array $payload, User $creator): array
+    public function generateQuotationPdf(array $payload, User $creator, ?string $quoteNumber = null): array
     {
         $calculations = QuotationCalculatorService::calculateSubsidies($payload);
         $binary = QuotationCalculatorService::generatePdfBinary($payload, $creator, $calculations);
 
-        $safeName = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) ($payload['name'] ?? 'consumer'));
-        $path = 'quotations/quotation_' . now()->format('Ymd_His') . '_' . Str::random(6) . '_' . $safeName . '.pdf';
+        $safeQuote = $quoteNumber
+            ? preg_replace('/[^A-Za-z0-9_-]/', '_', $quoteNumber)
+            : ('quotation_' . now()->format('Ymd_His') . '_' . Str::random(6));
+        $path = "quotations/{$safeQuote}.pdf";
         $stored = $this->r2->storeBinary($binary, $path);
 
         return array_merge($stored, ['calculations' => $calculations]);

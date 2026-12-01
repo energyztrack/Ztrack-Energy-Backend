@@ -73,7 +73,7 @@ class PortalController extends Controller
         return redirect()->route('login');
     }
 
-    public function dashboard(Request $request, ?string $tab = null)
+    public function dashboard(Request $request, ?string $tab = null, ?int $focusLeadId = null)
     {
         $user = Auth::user()->load('employeeProfile');
 
@@ -99,6 +99,7 @@ class PortalController extends Controller
             'effectiveRole' => $effectiveRole,
             'apiToken' => $request->session()->get('ztrack_api_token'),
             'defaultTab' => $tab ?? $request->query('tab', $defaultTab),
+            'focusLeadId' => $focusLeadId,
         ]);
     }
 
@@ -110,11 +111,18 @@ class PortalController extends Controller
         $url = match ($type) {
             'quotation' => Quotation::findOrFail($id)->pdf_r2_url,
             'site_assessment' => SiteAssessmentForm::findOrFail($id)->assessment_pdf_r2_url,
+            'assessment_dev_sign' => SiteAssessmentForm::findOrFail($id)->dev_done_by_sign_url,
             'discrepancy' => ConsumerDetailDiscrepancy::findOrFail($id)->discrepancy_pdf_r2_url,
             'documentator_compiled' => ProjectKycDocument::findOrFail($id)->documentator_compiled_pdf_r2_url,
             'notary' => ProjectKycDocument::findOrFail($id)->notary_document_pdf_r2_url,
+            'kyc_aadhaar_front' => ProjectKycDocument::findOrFail($id)->aadhaar_front_r2_url,
+            'kyc_aadhaar_back' => ProjectKycDocument::findOrFail($id)->aadhaar_back_r2_url,
+            'kyc_pan_front' => ProjectKycDocument::findOrFail($id)->pan_front_r2_url,
+            'kyc_cancelled_cheque' => ProjectKycDocument::findOrFail($id)->cancelled_cheque_image_r2_url,
             'kyc_electricity_bill' => ProjectKycDocument::findOrFail($id)->electricity_bill_pdf_r2_url,
             'kyc_agreement' => ProjectKycDocument::findOrFail($id)->vendor_customer_agreement_pdf_r2_url,
+            'kyc_site_image' => ProjectKycDocument::findOrFail($id)->installation_site_image_r2_url,
+            'kyc_signature' => ProjectKycDocument::findOrFail($id)->consumer_signature_image_r2_url,
             'proof' => ProjectInstallerProof::findOrFail($id)->photo_r2_url,
             'equipment_serial' => ProjectEquipmentSerial::findOrFail($id)->equipment_photo_r2_url,
             'visit_selfie' => SiteVisit::findOrFail($id)->executive_selfie_r2_url,
@@ -129,10 +137,40 @@ class PortalController extends Controller
         $path = $this->r2->extractPathFromUrl($url);
 
         if ($path && Storage::disk($disk)->exists($path)) {
-            return Storage::disk($disk)->download($path, basename($path));
+            $filename = basename($path);
+            $response = Storage::disk($disk)->download($path, $filename, [
+                'Access-Control-Allow-Origin' => '*',
+                'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length',
+                'Cache-Control' => 'private, max-age=3600',
+            ]);
+
+            return $response;
         }
 
-        return redirect()->away($url);
+        return redirect()->away($url, 302, [
+            'Access-Control-Allow-Origin' => '*',
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        ]);
+    }
+
+    /**
+     * Local offline fallback file server (ONLY active when R2_ACCESS_KEY_ID is unconfigured on dev/Windows).
+     */
+    public function localFallbackMedia(string $path)
+    {
+        if ($this->r2->disk() !== 'r2_local_fallback') {
+            abort(404);
+        }
+
+        $cleanPath = ltrim(str_replace('..', '', $path), '/');
+        if ($cleanPath === '' || !Storage::disk('r2_local_fallback')->exists($cleanPath)) {
+            abort(404, 'Fallback media file not found.');
+        }
+
+        return Storage::disk('r2_local_fallback')->response($cleanPath, basename($cleanPath), [
+            'Access-Control-Allow-Origin' => '*',
+            'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length',
+        ]);
     }
 
     private function defaultRouteFor($user): string

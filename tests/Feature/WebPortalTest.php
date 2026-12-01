@@ -60,8 +60,14 @@ class WebPortalTest extends TestCase
         $this->actingAs($teleSales);
 
         $this->get('/telesales/leads')->assertOk();
+        $this->get('/telesales/leads/1')->assertOk();
         $this->get('/admin/dashboard')->assertStatus(403);
         $this->get('/executive/visits')->assertStatus(403);
+
+        $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $this->actingAs($salesExec);
+        $this->get('/executive/visits/1')->assertOk();
+        $this->get('/telesales/leads/1')->assertStatus(403);
     }
 
     public function test_deactivated_user_cannot_login_on_web_portal(): void

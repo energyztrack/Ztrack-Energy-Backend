@@ -19,9 +19,7 @@ class ResetPasswordController extends Controller
 
         if (RateLimiter::tooManyAttempts($resetKey, 5)) {
             $seconds = RateLimiter::availableIn($resetKey);
-            return response()->json([
-                'message' => 'Too many reset attempts. Please try again in ' . $seconds . ' seconds.',
-            ], 429);
+            return $this->apiError('Too many reset attempts. Please try again in ' . $seconds . ' seconds.', 429);
         }
 
         RateLimiter::hit($resetKey, 300);
@@ -33,18 +31,13 @@ class ResetPasswordController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->apiError('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
         $user = User::where('email', $request->email)->where('is_active', true)->first();
 
         if (!$user) {
-            return response()->json([
-                'message' => 'No active user found with this email address.',
-            ], 404);
+            return $this->apiError('No active user found with this email address.', 404);
         }
 
         $tokenRecord = DB::table('password_reset_tokens')
@@ -52,9 +45,7 @@ class ResetPasswordController extends Controller
             ->first();
 
         if (!$tokenRecord || !Hash::check($request->reset_token, $tokenRecord->token)) {
-            return response()->json([
-                'message' => 'Invalid or expired reset token.',
-            ], 400);
+            return $this->apiError('Invalid or expired reset token.', 400);
         }
 
         $user->password = Hash::make($request->password);
@@ -64,9 +55,7 @@ class ResetPasswordController extends Controller
 
         event(new PasswordReset($user));
 
-        return response()->json([
-            'message' => 'Password has been reset successfully.',
-        ], 200);
+        return $this->apiSuccess([], 'Password has been reset successfully.');
     }
 
     public function validateResetToken(Request $request)
@@ -77,10 +66,7 @@ class ResetPasswordController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->apiError('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
         $tokenRecord = DB::table('password_reset_tokens')
@@ -89,9 +75,8 @@ class ResetPasswordController extends Controller
 
         $isValid = $tokenRecord && Hash::check($request->reset_token, $tokenRecord->token);
 
-        return response()->json([
+        return $this->apiSuccess([
             'valid' => $isValid,
-            'message' => $isValid ? 'Token is valid' : 'Token is invalid or expired',
-        ], 200);
+        ], $isValid ? 'Token is valid' : 'Token is invalid or expired');
     }
 }

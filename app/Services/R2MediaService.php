@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -13,13 +14,21 @@ class R2MediaService
     public const MAX_IMAGE_BYTES = 300 * 1024; // 300 KB strict target
 
     /**
-     * Resolve Cloudflare R2 disk when configured or faked in tests; falls back to public locally.
+     * Resolve Cloudflare R2 disk when configured or faked in tests;
+     * logs a warning and falls back to the local test disk if R2_ACCESS_KEY_ID is empty offline.
      */
     public function disk(): string
     {
         $r2Config = config('filesystems.disks.r2', []);
+        $endpoint = (string) ($r2Config['endpoint'] ?? '');
 
-        if (!empty($r2Config['bucket']) && !empty($r2Config['key'])) {
+        $hasR2Creds = !empty($r2Config['key'])
+            && !empty($r2Config['secret'])
+            && !empty($r2Config['bucket'])
+            && $endpoint !== ''
+            && !str_contains($endpoint, '<account_id>');
+
+        if ($hasR2Creds) {
             return 'r2';
         }
 
@@ -32,12 +41,13 @@ class R2MediaService
             // Unconfigured R2 disk locally; fall back cleanly below
         }
 
-        $preferred = config('filesystems.default', 'local');
-        if ($preferred === 's3' && !empty(config('filesystems.disks.s3.bucket')) && !empty(config('filesystems.disks.s3.key'))) {
-            return 's3';
-        }
+        Log::warning('Cloudflare R2 credentials (R2_ACCESS_KEY_ID / R2_ENDPOINT) are not configured. Falling back to local test disk (r2_local_fallback).', [
+            'app_env' => config('app.env'),
+            'has_r2_key' => !empty($r2Config['key']),
+            'r2_endpoint' => $endpoint ?: null,
+        ]);
 
-        return 'public';
+        return 'r2_local_fallback';
     }
 
     /**
@@ -50,12 +60,13 @@ class R2MediaService
         string $directory,
         ?float $latitude = null,
         ?float $longitude = null,
-        ?string $stampLabel = null
+        ?string $stampLabel = null,
+        ?string $exactPath = null
     ): array {
         $manager = ImageManager::gd();
         $image = $manager->read($file->getRealPath());
 
-        return $this->processAndUploadImage($image, $directory, $latitude, $longitude);
+        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath);
     }
 
     /**
@@ -66,9 +77,10 @@ class R2MediaService
         string $directory,
         ?float $latitude = null,
         ?float $longitude = null,
-        ?string $stampLabel = null
+        ?string $stampLabel = null,
+        ?string $exactPath = null
     ): array {
-        return $this->uploadGeoTaggedPhoto($file, $directory, $latitude, $longitude, $stampLabel);
+        return $this->uploadGeoTaggedPhoto($file, $directory, $latitude, $longitude, $stampLabel, $exactPath);
     }
 
     /**
@@ -80,7 +92,8 @@ class R2MediaService
         string $base64Data,
         string $directory,
         ?float $latitude = null,
-        ?float $longitude = null
+        ?float $longitude = null,
+        ?string $exactPath = null
     ): array {
         $raw = $base64Data;
         if (str_contains($raw, ',')) {
@@ -95,7 +108,7 @@ class R2MediaService
         $manager = ImageManager::gd();
         $image = $manager->read($binary);
 
-        return $this->processAndUploadImage($image, $directory, $latitude, $longitude);
+        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath);
     }
 
     /**
@@ -103,14 +116,14 @@ class R2MediaService
      *
      * @return array{path: string, url: string, size_kb: int, mime_type: string, disk: string}
      */
-    public function uploadRawFile(UploadedFile $file, string $directory): array
+    public function uploadRawFile(UploadedFile $file, string $directory, ?string $exactPath = null): array
     {
         $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'pdf');
-        $filename = trim($directory, '/') . '/' . Str::uuid()->toString() . '.' . $ext;
+        $filename = $exactPath ? ltrim($exactPath, '/') : (trim($directory, '/') . '/' . Str::uuid()->toString() . '.' . $ext);
         $disk = $this->disk();
         $contents = file_get_contents($file->getRealPath());
 
-        Storage::disk($disk)->put($filename, $contents, ['visibility' => 'public']);
+        Storage::disk($disk)->put($filename, $contents);
 
         return [
             'path' => $filename,
@@ -124,9 +137,9 @@ class R2MediaService
     /**
      * Backward-compatible alias for uploadRawFile.
      */
-    public function storeRawFile(UploadedFile $file, string $directory): array
+    public function storeRawFile(UploadedFile $file, string $directory, ?string $exactPath = null): array
     {
-        return $this->uploadRawFile($file, $directory);
+        return $this->uploadRawFile($file, $directory, $exactPath);
     }
 
     /**
@@ -137,11 +150,12 @@ class R2MediaService
     public function storeBinary(string $binary, string $path): array
     {
         $disk = $this->disk();
-        Storage::disk($disk)->put($path, $binary, ['visibility' => 'public']);
+        $normalizedPath = ltrim($path, '/');
+        Storage::disk($disk)->put($normalizedPath, $binary);
 
         return [
-            'path' => $path,
-            'url' => $this->url($path, $disk),
+            'path' => $normalizedPath,
+            'url' => $this->url($normalizedPath, $disk),
             'size_kb' => (int) max(1, ceil(strlen($binary) / 1024)),
             'disk' => $disk,
         ];
@@ -177,7 +191,7 @@ class R2MediaService
         }
 
         $targetDisk = $disk ?? $this->disk();
-        $resolved = Storage::disk($targetDisk)->url($path);
+        $resolved = Storage::disk($targetDisk)->url(ltrim($path, '/'));
 
         if (str_starts_with($resolved, '/')) {
             return rtrim((string) config('app.url', 'http://localhost'), '/') . $resolved;
@@ -199,11 +213,18 @@ class R2MediaService
             return ltrim($urlOrPath, '/');
         }
 
+        $publicBase = rtrim((string) config('filesystems.disks.r2.url', ''), '/');
+        if ($publicBase !== '' && str_starts_with($urlOrPath, $publicBase . '/')) {
+            return ltrim(substr($urlOrPath, strlen($publicBase) + 1), '/');
+        }
+
         $parsedPath = (string) parse_url($urlOrPath, PHP_URL_PATH);
         $parsedPath = ltrim($parsedPath, '/');
 
-        if (str_starts_with($parsedPath, 'storage/')) {
-            return substr($parsedPath, strlen('storage/'));
+        foreach (['storage/', 'media-fallback/'] as $prefix) {
+            if (str_starts_with($parsedPath, $prefix)) {
+                return substr($parsedPath, strlen($prefix));
+            }
         }
 
         $bucket = trim((string) config('filesystems.disks.r2.bucket'), '/');
@@ -248,7 +269,7 @@ class R2MediaService
         return sprintf('Lat: %s | Lng: %s | %s', $latStr, $lngStr, $timestamp);
     }
 
-    private function processAndUploadImage($image, string $directory, ?float $latitude, ?float $longitude): array
+    private function processAndUploadImage($image, string $directory, ?float $latitude, ?float $longitude, ?string $exactPath = null): array
     {
         $image->orient()->scaleDown(width: 1440, height: 1440);
 
@@ -256,10 +277,10 @@ class R2MediaService
         $this->applyThinGeoBar($image, $stampText);
 
         $binary = $this->encodeUnderLimit($image);
-        $filename = trim($directory, '/') . '/' . Str::uuid()->toString() . '.jpg';
+        $filename = $exactPath ? ltrim($exactPath, '/') : (trim($directory, '/') . '/' . Str::uuid()->toString() . '.jpg');
         $disk = $this->disk();
 
-        Storage::disk($disk)->put($filename, $binary, ['visibility' => 'public']);
+        Storage::disk($disk)->put($filename, $binary);
 
         return [
             'path' => $filename,

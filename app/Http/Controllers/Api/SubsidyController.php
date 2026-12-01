@@ -43,10 +43,9 @@ class SubsidyController extends Controller
             $query->where('current_stage', $request->current_stage);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Subsidy queue fetched.');
     }
 
     /**
@@ -76,9 +75,7 @@ class SubsidyController extends Controller
         ]);
 
         if (!isset($validated['central_subsidy_status']) && !isset($validated['state_subsidy_status'])) {
-            return response()->json([
-                'message' => 'Provide central_subsidy_status and/or state_subsidy_status.',
-            ], 422);
+            return $this->apiError('Provide central_subsidy_status and/or state_subsidy_status.', 422);
         }
 
         $subsidy = DB::transaction(function () use ($project, $validated, $request) {
@@ -131,11 +128,9 @@ class SubsidyController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Subsidy status updated. Collection Team & Admins notified.',
+        return $this->apiSuccess([
             'subsidy' => $subsidy,
             'project' => $project->fresh(['subsidyAndCollection', 'collectionTeam:id,custom_id,name']),
-        ]);
+        ], 'Subsidy status updated. Collection Team & Admins notified.');
     }
 }

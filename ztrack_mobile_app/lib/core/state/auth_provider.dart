@@ -29,7 +29,8 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       final res = await _api.get('/me');
-      _user = Map<String, dynamic>.from(res.data['user']);
+      final data = _api.unwrapData(res);
+      _user = Map<String, dynamic>.from(data['user']);
       _language = (_user?['preferred_language'] ?? _language).toString();
     } catch (_) {
       await _api.clearToken();
@@ -53,14 +54,15 @@ class AuthProvider extends ChangeNotifier {
 
     try {
       final res = await _api.post(endpoint, data: payload);
-      await _api.saveToken(res.data['token'].toString());
-      _user = Map<String, dynamic>.from(res.data['user']);
+      final data = _api.unwrapData(res);
+      await _api.saveToken(data['token'].toString());
+      _user = Map<String, dynamic>.from(data['user']);
       _language = (_user?['preferred_language'] ?? _language).toString();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('ztrack_lang', _language);
       return true;
     } catch (e) {
-      _error = e.toString().replaceFirst('Exception: ', '');
+      _error = ApiClient.extractErrorMessage(e);
       return false;
     } finally {
       _loading = false;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/auth_provider.dart';
@@ -23,11 +24,25 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
     _load();
   }
 
+  void _showMsg(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _openUrl(String? raw) async {
+    final resolved = ApiClient.resolveMediaUrl(raw);
+    if (resolved == null) return;
+    await launchUrl(Uri.parse(resolved), mode: LaunchMode.externalApplication);
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       final res = await _api.get('/subsidy/projects');
-      setState(() => _projects = List<dynamic>.from(res.data['projects']['data'] ?? []));
+      final data = _api.unwrapData(res);
+      setState(() => _projects = List<dynamic>.from(data['projects']?['data'] ?? []));
+    } catch (e) {
+      _showMsg(ApiClient.extractErrorMessage(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -72,10 +87,12 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                 if (amountCtrl.text.isNotEmpty) {
                   payload['${portalType}_expected_amount'] = double.tryParse(amountCtrl.text) ?? 0;
                 }
-                await _api.patch('/subsidy/projects/$projectId/update-status', data: payload);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Subsidy updated & Collection Team alerted!')));
+                try {
+                  await _api.patch('/subsidy/projects/$projectId/update-status', data: payload);
+                  _showMsg('Subsidy updated & Collection Team alerted!');
                   _load();
+                } catch (e) {
+                  _showMsg(ApiClient.extractErrorMessage(e));
                 }
               },
               child: const Text('Save & Alert Collection'),
@@ -103,6 +120,8 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                   final p = _projects[i] as Map<String, dynamic>;
                   final lead = p['lead'] as Map<String, dynamic>?;
                   final sub = p['subsidy_and_collection'] as Map<String, dynamic>?;
+                  final kyc = p['kyc_documents'] as Map<String, dynamic>?;
+                  final proofs = List<dynamic>.from(p['installer_proofs'] ?? []);
 
                   return Card(
                     margin: const EdgeInsets.only(bottom: 12),
@@ -114,10 +133,28 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('${p['project_code']} • ${lead?['consumer_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Expanded(child: Text('${p['project_code']} • ${lead?['consumer_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold))),
                               Chip(label: Text((p['current_stage'] ?? '').toString())),
                             ],
                           ),
+                          if (kyc?['documentator_compiled_pdf_r2_url'] != null || proofs.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Wrap(
+                                spacing: 6,
+                                children: [
+                                  if (kyc?['documentator_compiled_pdf_r2_url'] != null)
+                                    ActionChip(
+                                      label: const Text('Compiled PDF', style: TextStyle(fontSize: 11)),
+                                      onPressed: () => _openUrl(kyc?['documentator_compiled_pdf_r2_url']?.toString()),
+                                    ),
+                                  ...proofs.map((pr) => ActionChip(
+                                        label: Text(pr['proof_code'].toString(), style: const TextStyle(fontSize: 11)),
+                                        onPressed: () => _openUrl(pr['photo_r2_url']?.toString()),
+                                      )),
+                                ],
+                              ),
+                            ),
                           const SizedBox(height: 8),
                           Row(
                             children: [

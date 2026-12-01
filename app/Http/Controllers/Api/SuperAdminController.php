@@ -20,10 +20,9 @@ class SuperAdminController extends Controller
             ->orderByDesc('created_at')
             ->paginate($request->integer('per_page', 30));
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'admins' => $admins,
-        ]);
+        ], 'Admins fetched.');
     }
 
     public function storeAdmin(Request $request)
@@ -63,11 +62,9 @@ class SuperAdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Admin account created successfully.',
+        return $this->apiSuccess([
             'admin' => $admin,
-        ], 201);
+        ], 'Admin account created successfully.', 201);
     }
 
     public function destroyAdmin(Request $request, int $id)
@@ -75,11 +72,11 @@ class SuperAdminController extends Controller
         $target = User::whereIn('role', ['super_admin', 'admin'])->findOrFail($id);
 
         if ((int) $target->id === (int) $request->user()->id) {
-            return response()->json(['message' => 'You cannot delete your own Super Admin account.'], 422);
+            return $this->apiError('You cannot delete your own Super Admin account.', 422);
         }
 
         if ($target->role === 'super_admin') {
-            return response()->json(['message' => 'Cannot delete another Super Admin account.'], 422);
+            return $this->apiError('Cannot delete another Super Admin account.', 422);
         }
 
         DB::transaction(function () use ($target, $request) {
@@ -95,10 +92,7 @@ class SuperAdminController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Admin account deactivated and removed.',
-        ]);
+        return $this->apiSuccess([], 'Admin account deactivated and removed.');
     }
 
     public function indexFormDefinitions(Request $request)
@@ -113,10 +107,22 @@ class SuperAdminController extends Controller
             $query->where('is_active', filter_var($request->is_active, FILTER_VALIDATE_BOOLEAN));
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'form_definitions' => $query->get(),
-        ]);
+        ], 'Form definitions fetched.');
+    }
+
+    public function activeFormDefinitions(Request $request)
+    {
+        $query = DynamicFormDefinition::active()->orderBy('form_name')->orderBy('sort_order');
+
+        if ($request->filled('form_name')) {
+            $query->where('form_name', $request->form_name);
+        }
+
+        return $this->apiSuccess([
+            'form_definitions' => $query->get(),
+        ], 'Active form definitions fetched.');
     }
 
     public function storeFormDefinition(Request $request)
@@ -137,7 +143,7 @@ class SuperAdminController extends Controller
             ->exists();
 
         if ($exists) {
-            return response()->json(['message' => 'Field key already exists on this form.'], 422);
+            return $this->apiError('Field key already exists on this form.', 422);
         }
 
         $definition = DB::transaction(function () use ($validated, $request) {
@@ -157,11 +163,9 @@ class SuperAdminController extends Controller
             return $def;
         });
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Dynamic form field created.',
+        return $this->apiSuccess([
             'form_definition' => $definition,
-        ], 201);
+        ], 'Dynamic form field created.', 201);
     }
 
     public function updateFormDefinition(Request $request, int $id)
@@ -187,11 +191,9 @@ class SuperAdminController extends Controller
             ]);
         });
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Dynamic form field updated.',
+        return $this->apiSuccess([
             'form_definition' => $definition->fresh(),
-        ]);
+        ], 'Dynamic form field updated.');
     }
 
     public function auditLogs(Request $request)
@@ -211,9 +213,8 @@ class SuperAdminController extends Controller
             $query->where('role', $request->role);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'audit_logs' => $query->paginate($request->integer('per_page', 30)),
-        ]);
+        ], 'Audit logs fetched.');
     }
 }

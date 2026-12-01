@@ -33,7 +33,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     setState(() => _loading = true);
     try {
       final res = await _api.get('/admin/overview');
-      setState(() => _kpis = Map<String, dynamic>.from(res.data['overview']));
+      final data = _api.unwrapData(res);
+      setState(() => _kpis = Map<String, dynamic>.from(data['overview']));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e))),
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }

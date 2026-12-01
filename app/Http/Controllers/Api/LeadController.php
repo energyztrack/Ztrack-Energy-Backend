@@ -28,14 +28,22 @@ class LeadController extends Controller
         $validated = $this->validateLeadPayload($request, 'website_form');
         $lead = $this->createLeadWithRouting($validated, 'website_form');
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Thank you! Your solar inquiry has been registered with Ztrack Energy.',
+        return $this->apiSuccess([
+            'reference_no' => $lead->reference_no,
             'lead' => [
                 'id' => $lead->id,
                 'reference_no' => $lead->reference_no,
                 'custom_id' => $lead->reference_no,
+                'consumer_name' => $lead->consumer_name,
+                'phone' => $lead->phone,
+                'address' => $lead->address,
+                'pincode' => $lead->pincode,
+                'whatsapp_location_link' => $lead->whatsapp_location_link,
                 'capacity_kw' => $lead->capacity_kw,
+                'panel_capacity_wp' => $lead->panel_capacity_wp,
+                'connection_type' => $lead->connection_type,
+                'system_type' => $lead->system_type,
+                'property_type' => $lead->property_type,
                 'payment_mode' => $lead->payment_mode,
                 'payment_mode_label' => $lead->payment_mode === Lead::PAYMENT_POST_CONNECTION
                     ? 'Pay After Connection (<= 3 kW)'
@@ -43,7 +51,7 @@ class LeadController extends Controller
                 'current_stage' => $lead->current_stage,
                 'active_team' => $lead->active_team,
             ],
-        ], 201);
+        ], 'Thank you! Your solar inquiry has been registered with Ztrack Energy.', 201);
     }
 
     /**
@@ -75,8 +83,9 @@ class LeadController extends Controller
             $query->converted();
         }
 
-        if ($request->filled('current_stage')) {
-            $query->where('current_stage', $request->current_stage);
+        $stageFilter = $request->input('current_stage') ?: $request->input('status');
+        if (!empty($stageFilter)) {
+            $query->where('current_stage', $stageFilter);
         }
         if ($request->filled('pincode')) {
             $query->where('pincode', $request->pincode);
@@ -97,10 +106,9 @@ class LeadController extends Controller
             });
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'leads' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Leads queue fetched.');
     }
 
     /**
@@ -117,11 +125,10 @@ class LeadController extends Controller
             'payment_mode' => $lead->payment_mode,
         ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Direct call lead created successfully.',
+        return $this->apiSuccess([
+            'reference_no' => $lead->reference_no,
             'lead' => $lead,
-        ], 201);
+        ], 'Direct call lead created successfully.', 201);
     }
 
     public function show(int $id)
@@ -139,11 +146,10 @@ class LeadController extends Controller
             'project:id,lead_id,project_code,current_stage,active_team,status',
         ])->findOrFail($id);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'lead' => $lead,
             'has_valid_site_selfie' => $lead->hasValidSiteSelfie(),
-        ]);
+        ], 'Lead fetched.');
     }
 
     public function update(Request $request, int $id)
@@ -180,11 +186,9 @@ class LeadController extends Controller
 
         $lead->update($validated);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'lead' => $lead->fresh(),
-            'message' => 'Lead updated successfully.',
-        ]);
+        ], 'Lead updated successfully.');
     }
 
     public function generateQuotation(Request $request, int $id)
@@ -193,9 +197,13 @@ class LeadController extends Controller
 
         $validated = $request->validate([
             'rate' => 'required|numeric|min:1',
+            'capacity' => 'nullable|numeric|min:0.5|max:1000',
             'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
             'no_of_modules' => 'nullable|integer|min:1',
             'inverter_capacity' => 'nullable|string|max:60',
+            'state' => 'nullable|string|max:60',
+            'quoteFor' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
+            'systemType' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
             'maintenance' => 'nullable|string|max:50',
             'statesubsidy' => 'nullable|in:Yes,No',
             'centralsubsidy' => 'nullable|in:Yes,No',
@@ -209,10 +217,10 @@ class LeadController extends Controller
             'generated_stage' => 'tele_sales',
             'name' => $lead->consumer_name,
             'mobile' => $lead->phone,
-            'state' => in_array($lead->state, ['Delhi', 'UP'], true) ? $lead->state : 'UP',
-            'quoteFor' => $lead->property_type,
-            'systemType' => $lead->system_type,
-            'capacity' => $lead->capacity_kw,
+            'state' => $validated['state'] ?? ($lead->state ?: 'UP'),
+            'quoteFor' => $validated['quoteFor'] ?? $lead->property_type,
+            'systemType' => $validated['systemType'] ?? $lead->system_type,
+            'capacity' => $validated['capacity'] ?? $lead->capacity_kw,
             'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? $lead->panel_capacity_wp ?? 550,
             'maintenance' => $validated['maintenance'] ?? '5 Years',
             'statesubsidy' => $validated['statesubsidy'] ?? 'Yes',
@@ -259,12 +267,11 @@ class LeadController extends Controller
             ];
         })->sortByDesc('remaining_slots')->values();
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'date' => $date,
             'pincode' => $pincode,
             'sales_executives' => $executives,
-        ]);
+        ], 'Available executives fetched.');
     }
 
     public function assignVisit(Request $request, int $id)
@@ -287,7 +294,7 @@ class LeadController extends Controller
             ->first();
 
         if (!$salesExec) {
-            return response()->json(['message' => 'Selected user is not an active Sales Executive.'], 422);
+            return $this->apiError('Selected user is not an active Sales Executive.', 422);
         }
 
         $visitDate = $validated['scheduled_visit_date'] ?? $validated['visit_scheduled_date'] ?? now()->toDateString();
@@ -295,18 +302,22 @@ class LeadController extends Controller
         $overridePincode = (bool) ($validated['override_pincode'] ?? false) && $request->user()->isAdmin();
 
         if (!$overridePincode && !empty($pincodes) && !in_array($lead->pincode, $pincodes, true)) {
-            return response()->json([
-                'message' => "Sales Executive {$salesExec->name} does not cover pincode {$lead->pincode}.",
-                'assigned_pincodes' => $pincodes,
-            ], 422);
+            return $this->apiError(
+                "Sales Executive {$salesExec->name} does not cover pincode {$lead->pincode}.",
+                422,
+                ['assigned_pincodes' => $pincodes]
+            );
         }
 
         if (!$salesExec->hasVisitCapacity($visitDate)) {
-            return response()->json([
-                'message' => "Daily visit limit reached for {$salesExec->name} on {$visitDate}.",
-                'max_daily_visits' => $salesExec->max_daily_visits,
-                'booked_visits' => $salesExec->dailyVisitCount($visitDate),
-            ], 422);
+            return $this->apiError(
+                "Daily visit limit reached for {$salesExec->name} on {$visitDate}.",
+                422,
+                [
+                    'max_daily_visits' => $salesExec->max_daily_visits,
+                    'booked_visits' => $salesExec->dailyVisitCount($visitDate),
+                ]
+            );
         }
 
         DB::transaction(function () use ($lead, $salesExec, $visitDate, $validated, $request) {
@@ -345,11 +356,9 @@ class LeadController extends Controller
             ]
         );
 
-        return response()->json([
-            'success' => true,
-            'message' => "Visit assigned to {$salesExec->name} and push notification dispatched.",
+        return $this->apiSuccess([
             'lead' => $lead->fresh(['salesExecutive:id,custom_id,name,phone']),
-        ]);
+        ], "Visit assigned to {$salesExec->name} and push notification dispatched.");
     }
 
     public function revertedFollowUps(Request $request)
@@ -372,10 +381,9 @@ class LeadController extends Controller
             $query->where('status', $request->status);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'follow_ups' => $query->paginate($request->integer('per_page', 20)),
-        ]);
+        ], 'Follow-ups fetched.');
     }
 
     public function handleFollowUp(Request $request, LeadFollowUp $followUp)
@@ -407,11 +415,9 @@ class LeadController extends Controller
             ]);
         }
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'follow_up' => $followUp->fresh('lead'),
-            'message' => 'Follow-up updated successfully',
-        ]);
+        ], 'Follow-up updated successfully');
     }
 
     private function validateLeadPayload(Request $request, string $defaultSource): array
@@ -434,6 +440,12 @@ class LeadController extends Controller
             $mapped['source'] = 'website_form';
         } elseif ($request->input('source') === 'direct_call') {
             $mapped['source'] = 'tele_sales_call';
+        }
+        if (is_string($request->input('custom_fields_json')) && $request->input('custom_fields_json') !== '') {
+            $decoded = json_decode($request->input('custom_fields_json'), true);
+            if (is_array($decoded)) {
+                $mapped['custom_fields_json'] = $decoded;
+            }
         }
         if (!empty($mapped)) {
             $request->merge($mapped);

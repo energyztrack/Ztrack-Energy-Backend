@@ -25,7 +25,7 @@ class DocumentatorController extends Controller
     {
         $user = $request->user();
         $query = Project::with([
-            'lead',
+            'lead.latestSiteVisit',
             'siteAssessmentForm',
             'kycDocuments',
             'discrepancies',
@@ -52,10 +52,9 @@ class DocumentatorController extends Controller
         $projects = $query->paginate($request->integer('per_page', 20));
         $projects->getCollection()->transform(fn (Project $p) => (new DocumentatorProjectResource($p))->toArray($request));
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $projects,
-        ]);
+        ], 'Documentator projects fetched.');
     }
 
     /**
@@ -66,7 +65,7 @@ class DocumentatorController extends Controller
     public function showProject(Request $request, int $id)
     {
         $project = Project::with([
-            'lead',
+            'lead.latestSiteVisit',
             'siteAssessmentForm',
             'kycDocuments',
             'discrepancies',
@@ -77,10 +76,9 @@ class DocumentatorController extends Controller
 
         $this->authorizeDocumentator($request->user(), $project);
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'project' => (new DocumentatorProjectResource($project))->toArray($request),
-        ]);
+        ], 'Documentator project details fetched.');
     }
 
     /**
@@ -101,7 +99,7 @@ class DocumentatorController extends Controller
             'remarks' => 'nullable|string|max:1000',
         ]);
 
-        $compiledFile = $request->file('compiled_pdf') ?? $request->file('documentator_compiled_pdf');
+        $compiledFile = $request->file('documentator_compiled_pdf') ?? $request->file('compiled_pdf');
         if ($compiledFile) {
             $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled");
         } else {
@@ -112,7 +110,7 @@ class DocumentatorController extends Controller
             );
         }
 
-        $notaryFile = $request->file('notary_pdf') ?? $request->file('notary_document_pdf');
+        $notaryFile = $request->file('notary_document_pdf') ?? $request->file('notary_pdf');
         $notaryUrl = null;
         if ($notaryFile) {
             $notaryUrl = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary")['url'];
@@ -126,13 +124,11 @@ class DocumentatorController extends Controller
             isset($validated['subsidy_team_id']) ? (int) $validated['subsidy_team_id'] : null
         );
 
-        return response()->json([
-            'success' => true,
-            'message' => "Compliance PDF submitted to R2. Project {$updated->project_code} forwarded to Subsidy Team.",
+        return $this->apiSuccess([
             'documentator_compiled_pdf_r2_url' => $compiledStored['url'],
             'notary_document_pdf_r2_url' => $notaryUrl,
             'project' => $updated,
-        ]);
+        ], "Compliance PDF submitted to R2. Project {$updated->project_code} forwarded to Subsidy Team.");
     }
 
     private function authorizeDocumentator($user, Project $project): void

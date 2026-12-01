@@ -217,38 +217,60 @@ class ZtrackEndToEndWorkflowTest extends TestCase
 
         // 2. Tele-Sales quote & visit assignment
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/telesales/leads/{$leadId}/quotation", ['rate' => 55000])
+        $tsQuoteRes = $this->postJson("/api/telesales/leads/{$leadId}/quotation", ['rate' => 55000])
             ->assertCreated()
-            ->assertJsonStructure(['pdf_r2_url', 'download_url', 'whatsapp_share_url', 'calculations']);
+            ->assertJsonPath('status', true)
+            ->assertJsonStructure([
+                'status',
+                'message',
+                'data' => ['quotation', 'quote_number', 'pdf_r2_url', 'download_url', 'whatsapp_share_url', 'calculations'],
+                'pdf_r2_url',
+                'download_url',
+                'whatsapp_share_url',
+                'calculations',
+            ]);
+
+        $tsQuoteNo = $tsQuoteRes->json('data.quote_number');
+        Storage::disk('r2')->assertExists("quotations/{$tsQuoteNo}.pdf");
 
         $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
             'sales_executive_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('status', true);
 
         // 3. Sales Executive selfie gate, R2 geotag overlay, on-site quote & discrepancy detection
         Sanctum::actingAs($salesExec);
+        $this->getJson('/api/form-definitions?form_name=site_assessment_form')
+            ->assertOk()
+            ->assertJsonPath('status', true);
         $this->postJson("/api/executive/visits/{$leadId}/submit-assessment", [])->assertStatus(422);
 
         $selfieRes = $this->post("/api/executive/visits/{$leadId}/validate-selfie", [
             'selfie' => UploadedFile::fake()->image('selfie.jpg', 1800, 1200),
             'latitude' => 28.6279,
             'longitude' => 77.3649,
-        ], ['Accept' => 'application/json'])->assertOk();
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('status', true);
 
         $this->assertLessThanOrEqual(300, $selfieRes->json('size_kb'));
         $this->assertStringContainsString('Lat: 28.627900 | Lng: 77.364900 |', $selfieRes->json('stamp_text'));
         $this->assertStringEndsWith(' IST', $selfieRes->json('stamp_text'));
 
         $r2 = app(R2MediaService::class);
-        Storage::disk('r2')->assertExists($r2->extractPathFromUrl($selfieRes->json('executive_selfie_r2_url')));
+        $selfiePath = $r2->extractPathFromUrl($selfieRes->json('data.executive_selfie_r2_url'));
+        $this->assertSame("visits/{$leadId}/selfie.jpg", $selfiePath);
+        Storage::disk('r2')->assertExists($selfiePath);
 
         $quoteRes = $this->postJson("/api/executive/visits/{$leadId}/quotation", ['rate' => 54000])
-            ->assertCreated();
-        $quoteId = $quoteRes->json('quotation_id');
+            ->assertCreated()
+            ->assertJsonPath('status', true);
+        $quoteId = $quoteRes->json('data.quotation_id');
+        Storage::disk('r2')->assertExists("quotations/{$quoteRes->json('data.quote_number')}.pdf");
 
-        // Signed R2 media download check
-        $this->get($quoteRes->json('download_url'))->assertOk();
+        // Signed R2 media download check + CORS-friendly headers
+        $dlRes = $this->get($quoteRes->json('download_url'))->assertOk();
+        $this->assertStringContainsString('Content-Disposition', (string) $dlRes->headers->get('Access-Control-Expose-Headers'));
         $this->get("/downloads/media/quotation/{$quoteId}")->assertStatus(403);
 
         // Submit assessment with intentional consumer name & address mismatch vs Tele-Sales baseline
@@ -403,10 +425,12 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ]);
 
         $this->post("/api/documentator/projects/{$projectId}/submit-pdf", [
-            'compiled_pdf' => UploadedFile::fake()->create('compiled_compliance.pdf', 300, 'application/pdf'),
-            'notary_pdf' => UploadedFile::fake()->create('notary.pdf', 150, 'application/pdf'),
+            'documentator_compiled_pdf' => UploadedFile::fake()->create('compiled_compliance.pdf', 300, 'application/pdf'),
+            'notary_document_pdf' => UploadedFile::fake()->create('notary.pdf', 150, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.project.current_stage', 'subsidy_processing')
             ->assertJsonPath('project.current_stage', 'subsidy_processing')
             ->assertJsonPath('project.active_team', 'subsidy_team');
 
@@ -545,6 +569,26 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         $this->postJson("/api/documentator/projects/{$projectId}/submit-pdf", [
             'remarks' => 'Auto-compiled compliance test.',
         ])->assertOk()
+            ->assertJsonPath('status', true)
             ->assertJsonPath('project.current_stage', 'subsidy_processing');
+    }
+
+    public function test_r2_local_fallback_logs_warning_and_never_uses_public_disk_when_keys_empty(): void
+    {
+        // Clear any faked r2 disk on FilesystemManager so R2MediaService evaluates real config
+        app('filesystem')->forgetDisk('r2');
+        config([
+            'filesystems.disks.r2.key' => '',
+            'filesystems.disks.r2.secret' => '',
+            'filesystems.disks.r2.endpoint' => '',
+        ]);
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $r2 = app(R2MediaService::class);
+        $resolvedDisk = $r2->disk();
+
+        $this->assertSame('r2_local_fallback', $resolvedDisk);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->once();
     }
 }

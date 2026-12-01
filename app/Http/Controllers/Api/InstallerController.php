@@ -52,10 +52,9 @@ class InstallerController extends Controller
             return $project;
         });
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'projects' => $projects,
-        ]);
+        ], 'Assigned installation projects fetched.');
     }
 
     /**
@@ -84,15 +83,14 @@ class InstallerController extends Controller
             ];
         })->values();
 
-        return response()->json([
-            'success' => true,
+        return $this->apiSuccess([
             'project' => $project,
             'proof_checklist' => $proofChecklist,
             'proof_progress_percent' => $project->proofProgressPercent(),
             'missing_proof_codes' => $project->missingProofCodes(),
             'all_proofs_uploaded' => $project->allMandatoryProofsUploaded(),
             'available_inventory_skus' => InventoryItem::orderBy('item_name')->get(['id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity']),
-        ]);
+        ], 'Project work order fetched.');
     }
 
     /**
@@ -127,47 +125,50 @@ class InstallerController extends Controller
             $lng
         );
 
-        $serial = DB::transaction(function () use ($project, $validated, $serialNormalized, $storedPhoto, $request) {
-            $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
+        try {
+            $serial = DB::transaction(function () use ($project, $validated, $serialNormalized, $storedPhoto, $request) {
+                $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
 
-            // ProjectEquipmentSerialObserver::created handles atomic lockForUpdate() stock deduction + inventory_transactions + audit_logs
-            $created = ProjectEquipmentSerial::create([
-                'project_id' => $lockedProject->id,
-                'inventory_item_id' => $validated['inventory_item_id'],
-                'installer_id' => $request->user()->id,
-                'equipment_type' => $validated['equipment_type'],
-                'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? null,
-                'make_and_type' => $validated['make_and_type'] ?? null,
-                'serial_number' => $serialNormalized,
-                'quantity_used' => (int) ($validated['quantity_used'] ?? 1),
-                'equipment_photo_r2_url' => $storedPhoto['url'],
-                'scanned_at' => now(),
-            ]);
-
-            if ($lockedProject->status === 'upcoming') {
-                $lockedProject->update([
-                    'status' => 'undergoing',
-                    'installation_started_at' => $lockedProject->installation_started_at ?? now(),
+                // ProjectEquipmentSerialObserver::created handles atomic lockForUpdate() stock deduction + inventory_transactions + audit_logs
+                $created = ProjectEquipmentSerial::create([
+                    'project_id' => $lockedProject->id,
+                    'inventory_item_id' => $validated['inventory_item_id'],
+                    'installer_id' => $request->user()->id,
+                    'equipment_type' => $validated['equipment_type'],
+                    'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? null,
+                    'make_and_type' => $validated['make_and_type'] ?? null,
+                    'serial_number' => $serialNormalized,
+                    'quantity_used' => (int) ($validated['quantity_used'] ?? 1),
+                    'equipment_photo_r2_url' => $storedPhoto['url'],
+                    'scanned_at' => now(),
                 ]);
-            }
 
-            ProjectUpdate::create([
-                'project_id' => $lockedProject->id,
-                'user_id' => $request->user()->id,
-                'update_text' => "Installer logged {$validated['equipment_type']} serial '{$serialNormalized}' (Qty: {$created->quantity_used}).",
-                'update_type' => 'equipment_serial_logged',
-            ]);
+                if ($lockedProject->status === 'upcoming') {
+                    $lockedProject->update([
+                        'status' => 'undergoing',
+                        'installation_started_at' => $lockedProject->installation_started_at ?? now(),
+                    ]);
+                }
 
-            return $created->fresh('inventoryItem');
-        });
+                ProjectUpdate::create([
+                    'project_id' => $lockedProject->id,
+                    'user_id' => $request->user()->id,
+                    'update_text' => "Installer logged {$validated['equipment_type']} serial '{$serialNormalized}' (Qty: {$created->quantity_used}).",
+                    'update_type' => 'equipment_serial_logged',
+                ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => "Equipment serial '{$serial->serial_number}' logged and warehouse stock deducted.",
+                return $created->fresh('inventoryItem');
+            });
+        } catch (\Throwable $e) {
+            $this->r2->delete($storedPhoto['path']);
+            throw $e;
+        }
+
+        return $this->apiSuccess([
             'equipment_serial' => $serial,
             'equipment_photo_r2_url' => $storedPhoto['url'],
             'inventory_balance_after' => $serial->inventoryItem?->available_quantity,
-        ], 201);
+        ], "Equipment serial '{$serial->serial_number}' logged and warehouse stock deducted.", 201);
     }
 
     /**
@@ -181,7 +182,7 @@ class InstallerController extends Controller
         $this->authorizeInstallerProject($request->user(), $project);
 
         if (!in_array($proofCode, ProjectInstallerProof::PROOF_CODES, true)) {
-            return response()->json(['message' => "Invalid proof code '{$proofCode}'."], 422);
+            return $this->apiError("Invalid proof code '{$proofCode}'.", 422);
         }
 
         $validated = $request->validate([
@@ -246,11 +247,7 @@ class InstallerController extends Controller
             $autoAdvanced = true;
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => $autoAdvanced
-                ? "Proof '{$proofCode}' uploaded. All 21 proofs complete — auto-forwarded to Documentation Team!"
-                : "Proof '{$proofCode}' uploaded with GPS timestamp bar.",
+        return $this->apiSuccess([
             'proof' => $proof,
             'photo_r2_url' => $stored['url'],
             'size_kb' => $stored['size_kb'],
@@ -258,7 +255,9 @@ class InstallerController extends Controller
             'missing_proof_codes' => $freshProject->missingProofCodes(),
             'auto_advanced_to_documentation' => $autoAdvanced,
             'project' => $freshProject,
-        ]);
+        ], $autoAdvanced
+            ? "Proof '{$proofCode}' uploaded. All 21 proofs complete — auto-forwarded to Documentation Team!"
+            : "Proof '{$proofCode}' uploaded with GPS timestamp bar.");
     }
 
     private function authorizeInstallerProject($user, Project $project): void

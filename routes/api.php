@@ -17,9 +17,14 @@ use Illuminate\Support\Facades\Route;
 
 // ================= 1. PUBLIC & AUTHENTICATION ROUTES =================
 Route::get('/health', fn () => response()->json([
-    'status' => 'ok',
-    'service' => 'ztrack-solar-api',
-    'timestamp' => now()->toIso8601String(),
+    'status' => true,
+    'success' => true,
+    'message' => 'Ztrack Solar API healthy',
+    'data' => [
+        'service' => 'ztrack-solar-api',
+        'health' => 'ok',
+        'timestamp' => now()->toIso8601String(),
+    ],
 ]));
 
 Route::post('/public/inquiry', [LeadController::class, 'storePublic'])->middleware('throttle:public-leads');
@@ -45,6 +50,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/profile/language', [AuthController::class, 'updateLanguage']);
     Route::get('/notifications', [AuthController::class, 'notifications']);
     Route::post('/notifications/read-all', [AuthController::class, 'markNotificationsRead']);
+
+    // Shared Dynamic Form Definitions (Read-only for authenticated staff)
+    Route::get('/form-definitions', [SuperAdminController::class, 'activeFormDefinitions']);
 
     // Shared Project Reads (scoped per role)
     Route::prefix('projects')->group(function () {
@@ -89,9 +97,9 @@ Route::middleware('auth:sanctum')->group(function () {
         // Inventory Resupply & Stock Management
         Route::get('/inventory', [AdminController::class, 'indexInventory']);
         Route::post('/inventory', [AdminController::class, 'storeInventory']);
+        Route::get('/inventory/transactions', [AdminController::class, 'inventoryTransactions']);
         Route::put('/inventory/{id}', [AdminController::class, 'updateInventory']);
         Route::post('/inventory/{id}/resupply', [AdminController::class, 'resupplyInventory']);
-        Route::get('/inventory/transactions', [AdminController::class, 'inventoryTransactions']);
 
         // Employees & ID Management
         Route::get('/employees', [AdminController::class, 'indexEmployees']);
