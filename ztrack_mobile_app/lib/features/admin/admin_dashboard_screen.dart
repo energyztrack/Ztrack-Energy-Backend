@@ -4,6 +4,7 @@ import '../../core/l10n/app_strings.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/auth_provider.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
+import '../collection/collection_screen.dart';
 import '../documentator/documentator_screen.dart';
 import '../installer/installer_screen.dart';
 import '../sales_executive/sales_exec_screen.dart';
@@ -31,8 +32,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Future<void> _loadKpis() async {
     setState(() => _loading = true);
     try {
-      final res = await _api.get('/admin/kpis');
-      setState(() => _kpis = Map<String, dynamic>.from(res.data['kpis']));
+      final res = await _api.get('/admin/overview');
+      setState(() => _kpis = Map<String, dynamic>.from(res.data['overview']));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -63,7 +64,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         _KpiTile('Total Leads', '${_kpis!['leads']['total']}', Icons.leaderboard),
                         _KpiTile('Projects', '${_kpis!['projects']['total']}', Icons.solar_power),
                         _KpiTile('Total Capacity', '${_kpis!['projects']['total_capacity_kw']} kW', Icons.bolt),
-                        _KpiTile('Inventory In Stock', '${_kpis!['inventory']['in_stock']}', Icons.inventory_2),
+                        _KpiTile('Warehouse Units', '${_kpis!['inventory']['total_units_available']}', Icons.inventory_2),
                       ],
                     ),
                   const SizedBox(height: 18),
@@ -71,9 +72,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   const SizedBox(height: 8),
                   _navCard('Tele-Sales Desk', 'Lead queue, quotes & pincode visits', Icons.headset_mic, () => const TeleSalesScreen()),
                   _navCard('Sales Executive', 'Site selfies, KYC & assessments', Icons.engineering, () => const SalesExecScreen()),
-                  _navCard('Installer App', 'Bilingual 20-item work order & barcodes', Icons.build_circle, () => const InstallerScreen()),
-                  _navCard('Documentator', 'Agreements, notary & compliance PDFs', Icons.description, () => const DocumentatorScreen()),
+                  _navCard('Installer App', 'Bilingual 21-point proofs & serials', Icons.build_circle, () => const InstallerScreen()),
+                  _navCard('Documentator', 'Compiled compliance PDFs & discrepancies', Icons.description, () => const DocumentatorScreen()),
                   _navCard('Subsidy Team', 'Central PM Surya Ghar & State tracker', Icons.account_balance, () => const SubsidyScreen()),
+                  _navCard('Collection Team', 'Subsidy collection reconciliation', Icons.payments, () => const CollectionScreen()),
                 ],
               ),
             ),

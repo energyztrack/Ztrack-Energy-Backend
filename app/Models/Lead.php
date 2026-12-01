@@ -11,84 +11,97 @@ class Lead extends Model
     use HasFactory, SoftDeletes;
 
     public const CAPACITY_PAYMENT_GATE_KW = 3.00;
-
     public const PAYMENT_POST_CONNECTION = 'post_connection';
     public const PAYMENT_PRE_PAYMENT = 'pre_payment';
 
-    public const STATUSES = [
-        'new',
-        'contacted',
-        'visit_assigned',
-        'visit_completed',
-        'quotation_sent',
+    public const SOURCES = ['website_form', 'tele_sales_call'];
+
+    public const CONNECTION_TYPES = [
+        'single_phase',
+        'three_phase',
+        'domestic',
+        'commercial',
+    ];
+
+    public const STAGES = [
+        'lead',
         'follow_up',
-        'reverted',
-        'converted',
+        'visit_assigned',
+        'installers_onsite',
+        'documentation',
+        'subsidy_processing',
+        'subsidy_collection',
+        'closed',
         'lost',
     ];
 
+    public const TEAMS = [
+        'tele_sales',
+        'sales_executive',
+        'installer',
+        'documentator',
+        'subsidy_team',
+        'collection_team',
+        'none',
+    ];
+
     protected $fillable = [
-        'custom_id',
+        'reference_no',
+        'source',
         'consumer_name',
-        'consumer_phone',
-        'consumer_email',
-        'consumer_address',
+        'phone',
+        'email',
+        'address',
         'city',
         'state',
         'pincode',
-        'whatsapp_location_url',
+        'whatsapp_location_link',
         'latitude',
         'longitude',
         'capacity_kw',
+        'panel_capacity_wp',
+        'connection_type',
         'system_type',
         'property_type',
         'payment_mode',
-        'source',
-        'assigned_tele_sales_id',
-        'assigned_sales_exec_id',
-        'visit_scheduled_date',
+        'current_stage',
+        'active_team',
+        'tele_sales_id',
+        'sales_executive_id',
+        'scheduled_visit_date',
         'visit_slot',
-        'status',
-        'site_selfie_path',
-        'site_selfie_latitude',
-        'site_selfie_longitude',
-        'site_selfie_captured_at',
-        'remarks',
-        'contacted_at',
-        'visit_assigned_at',
-        'visit_completed_at',
-        'converted_at',
+        'next_follow_up_at',
+        'follow_up_remarks',
+        'custom_fields_json',
     ];
 
     protected $casts = [
         'capacity_kw' => 'decimal:2',
-        'latitude' => 'decimal:7',
-        'longitude' => 'decimal:7',
-        'site_selfie_latitude' => 'decimal:7',
-        'site_selfie_longitude' => 'decimal:7',
-        'visit_scheduled_date' => 'date',
-        'site_selfie_captured_at' => 'datetime',
-        'contacted_at' => 'datetime',
-        'visit_assigned_at' => 'datetime',
-        'visit_completed_at' => 'datetime',
-        'converted_at' => 'datetime',
+        'panel_capacity_wp' => 'integer',
+        'latitude' => 'decimal:8',
+        'longitude' => 'decimal:8',
+        'scheduled_visit_date' => 'date',
+        'next_follow_up_at' => 'datetime',
+        'custom_fields_json' => 'array',
     ];
+
+    protected $appends = ['custom_id'];
 
     protected static function boot()
     {
         parent::boot();
 
         static::creating(function (Lead $lead) {
-            if (empty($lead->custom_id)) {
+            if (empty($lead->reference_no)) {
                 $prefix = 'ZTL';
                 $lastLead = static::withTrashed()
-                    ->where('custom_id', 'like', $prefix . '%')
+                    ->where('reference_no', 'like', $prefix . '%')
                     ->orderBy('id', 'desc')
                     ->first();
-                $nextNumber = ($lastLead && $lastLead->custom_id)
-                    ? ((int) substr($lastLead->custom_id, 3)) + 1
+                $nextNumber = ($lastLead && $lastLead->reference_no)
+                    ? ((int) substr($lastLead->reference_no, 3)) + 1
                     : 1;
-                $lead->custom_id = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+                $lead->reference_no = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
             }
         });
 
@@ -99,9 +112,6 @@ class Lead extends Model
         });
     }
 
-    /**
-     * Capacity payment gate: <= 3.00 kW is post_connection; > 3.00 kW is pre_payment.
-     */
     public static function determinePaymentMode(float $capacityKw): string
     {
         return $capacityKw <= self::CAPACITY_PAYMENT_GATE_KW
@@ -109,21 +119,26 @@ class Lead extends Model
             : self::PAYMENT_PRE_PAYMENT;
     }
 
+    public function getCustomIdAttribute(): string
+    {
+        return (string) $this->reference_no;
+    }
+
     public function hasValidSiteSelfie(): bool
     {
-        return !empty($this->site_selfie_path)
-            && $this->site_selfie_latitude !== null
-            && $this->site_selfie_longitude !== null;
+        return $this->siteVisits()
+            ->whereNotNull('executive_selfie_r2_url')
+            ->exists();
     }
 
     public function teleSales()
     {
-        return $this->belongsTo(User::class, 'assigned_tele_sales_id');
+        return $this->belongsTo(User::class, 'tele_sales_id');
     }
 
     public function salesExecutive()
     {
-        return $this->belongsTo(User::class, 'assigned_sales_exec_id');
+        return $this->belongsTo(User::class, 'sales_executive_id');
     }
 
     public function followUps()
@@ -141,14 +156,29 @@ class Lead extends Model
         return $this->hasMany(Quotation::class)->latest();
     }
 
-    public function siteAssessments()
+    public function siteVisits()
     {
-        return $this->hasMany(SiteAssessment::class)->latest();
+        return $this->hasMany(SiteVisit::class)->latest('visited_at');
     }
 
-    public function latestSiteAssessment()
+    public function latestSiteVisit()
     {
-        return $this->hasOne(SiteAssessment::class)->latestOfMany();
+        return $this->hasOne(SiteVisit::class)->latestOfMany('visited_at');
+    }
+
+    public function siteAssessmentForm()
+    {
+        return $this->hasOne(SiteAssessmentForm::class);
+    }
+
+    public function kycDocument()
+    {
+        return $this->hasOne(ProjectKycDocument::class);
+    }
+
+    public function discrepancies()
+    {
+        return $this->hasMany(ConsumerDetailDiscrepancy::class)->latest();
     }
 
     public function project()
@@ -156,9 +186,17 @@ class Lead extends Model
         return $this->hasOne(Project::class);
     }
 
-    public function scopeByStatus($query, string $status)
+    public function scopeForTeleSales($query, int $userId)
     {
-        return $query->where('status', $status);
+        return $query->where(function ($q) use ($userId) {
+            $q->where('tele_sales_id', $userId)
+                ->orWhereNull('tele_sales_id');
+        });
+    }
+
+    public function scopeForSalesExecutive($query, int $userId)
+    {
+        return $query->where('sales_executive_id', $userId);
     }
 
     public function scopeByPincode($query, string $pincode)
@@ -166,39 +204,29 @@ class Lead extends Model
         return $query->where('pincode', $pincode);
     }
 
-    public function scopeForTeleSales($query, int $userId)
+    public function scopeByStage($query, string $stage)
     {
-        return $query->where(function ($q) use ($userId) {
-            $q->where('assigned_tele_sales_id', $userId)
-                ->orWhereNull('assigned_tele_sales_id');
-        });
-    }
-
-    public function scopeForSalesExecutive($query, int $userId)
-    {
-        return $query->where('assigned_sales_exec_id', $userId);
-    }
-
-    public function scopeConverted($query)
-    {
-        return $query->where('status', 'converted');
+        return $query->where('current_stage', $stage);
     }
 
     public function scopeCurrent($query)
     {
-        return $query->whereIn('status', [
-            'new',
-            'contacted',
-            'visit_assigned',
-            'visit_completed',
-            'quotation_sent',
-            'follow_up',
-            'reverted',
+        return $query->whereIn('current_stage', ['lead', 'follow_up', 'visit_assigned']);
+    }
+
+    public function scopeConverted($query)
+    {
+        return $query->whereIn('current_stage', [
+            'installers_onsite',
+            'documentation',
+            'subsidy_processing',
+            'subsidy_collection',
+            'closed',
         ]);
     }
 
     public function scopePast($query)
     {
-        return $query->whereIn('status', ['converted', 'lost']);
+        return $query->whereIn('current_stage', ['closed', 'lost']);
     }
 }

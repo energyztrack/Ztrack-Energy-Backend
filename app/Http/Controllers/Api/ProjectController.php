@@ -5,39 +5,41 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\ProjectUpdate;
-use App\Services\MediaStorageService;
 use Illuminate\Http\Request;
 
 class ProjectController extends Controller
 {
-    public function __construct(
-        private MediaStorageService $media
-    ) {}
-
     public function index(Request $request)
     {
         $user = $request->user();
 
         $query = Project::with([
-            'stages',
-            'installer:id,custom_id,name',
+            'lead:id,reference_no,consumer_name,phone,pincode,capacity_kw,payment_mode',
+            'teleSales:id,custom_id,name',
             'salesExecutive:id,custom_id,name',
+            'installer:id,custom_id,name',
             'documentator:id,custom_id,name',
-            'subsidyUser:id,custom_id,name',
+            'subsidyTeam:id,custom_id,name',
+            'collectionTeam:id,custom_id,name',
+            'subsidyAndCollection',
         ])->latest();
 
-        if ($user->role !== 'admin') {
+        if (!$user->isAdmin()) {
             $query->where(function ($q) use ($user) {
-                $q->where('assigned_to', $user->id)
-                    ->orWhere('assigned_sales_exec_id', $user->id)
-                    ->orWhere('assigned_installer_id', $user->id)
-                    ->orWhere('assigned_documentator_id', $user->id)
-                    ->orWhere('assigned_subsidy_user_id', $user->id);
+                $q->where('tele_sales_id', $user->id)
+                    ->orWhere('sales_executive_id', $user->id)
+                    ->orWhere('installer_id', $user->id)
+                    ->orWhere('documentator_id', $user->id)
+                    ->orWhere('subsidy_team_id', $user->id)
+                    ->orWhere('collection_team_id', $user->id);
             });
         }
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
+        }
+        if ($request->filled('current_stage')) {
+            $query->where('current_stage', $request->current_stage);
         }
 
         return response()->json([
@@ -50,17 +52,19 @@ class ProjectController extends Controller
     {
         $user = $request->user();
 
-        if ($user->role !== 'admin') {
+        if (!$user->isAdmin()) {
             $isAssigned = in_array((int) $user->id, array_filter([
-                (int) $project->assigned_to,
-                (int) $project->assigned_sales_exec_id,
-                (int) $project->assigned_installer_id,
-                (int) $project->assigned_documentator_id,
-                (int) $project->assigned_subsidy_user_id,
+                (int) $project->tele_sales_id,
+                (int) $project->sales_executive_id,
+                (int) $project->installer_id,
+                (int) $project->documentator_id,
+                (int) $project->subsidy_team_id,
+                (int) $project->collection_team_id,
             ]), true);
 
-            $rolePoolMatch = ($user->sub_role === 'documentator' && in_array($project->status, ['documentation_pending', 'documentation_completed'], true))
-                || ($user->sub_role === 'subsidy_team' && in_array($project->status, ['subsidy_in_progress', 'completed'], true));
+            $rolePoolMatch = ($user->sub_role === 'documentator' && $project->current_stage === 'documentation')
+                || ($user->sub_role === 'subsidy_team' && $project->current_stage === 'subsidy_processing')
+                || ($user->sub_role === 'collection_team' && $project->current_stage === 'subsidy_collection');
 
             if (!$isAssigned && !$rolePoolMatch) {
                 return response()->json(['message' => 'Unauthorized access to this project.'], 403);
@@ -68,33 +72,26 @@ class ProjectController extends Controller
         }
 
         $project->load([
-            'lead',
-            'quotation',
+            'lead.siteVisits',
+            'approvedQuote',
+            'teleSales:id,custom_id,name,phone',
             'salesExecutive:id,custom_id,name,phone',
             'installer:id,custom_id,name,phone',
             'documentator:id,custom_id,name,phone',
-            'subsidyUser:id,custom_id,name,phone',
-            'stages.photos',
-            'updates.user:id,custom_id,name,sub_role',
-            'siteAssessment',
+            'subsidyTeam:id,custom_id,name,phone',
+            'collectionTeam:id,custom_id,name,phone',
+            'siteAssessmentForm',
             'kycDocuments',
-            'installationPhotos',
-            'workOrderChecklists.inventoryItem',
-            'subsidyTrackings',
-            'documents',
-            'securityCheque',
+            'discrepancies',
+            'equipmentSerials.inventoryItem',
+            'installerProofs',
+            'subsidyAndCollection',
+            'updates.user:id,custom_id,name,role,sub_role',
         ]);
 
         return response()->json([
             'success' => true,
             'project' => $project,
-            'media_urls' => [
-                'building_photo' => $this->media->url($project->building_photo_path),
-                'roof_photo' => $this->media->url($project->roof_photo_path),
-                'consumer_signature' => $this->media->url($project->consumer_signature_path),
-                'installer_voice_note' => $this->media->url($project->installer_voice_note_path),
-                'security_cheque_photo' => $this->media->url($project->security_cheque_photo_path),
-            ],
         ]);
     }
 

@@ -5,14 +5,16 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use App\Models\Quotation;
-use App\Services\MediaStorageService;
+use App\Services\PdfDocumentService;
 use App\Services\QuotationCalculatorService;
+use App\Services\R2MediaService;
 use Illuminate\Http\Request;
 
 class QuotationController extends Controller
 {
     public function __construct(
-        private MediaStorageService $media
+        private R2MediaService $r2,
+        private PdfDocumentService $pdf
     ) {}
 
     public function generate(Request $request)
@@ -20,13 +22,16 @@ class QuotationController extends Controller
         $validated = $request->validate([
             'lead_id' => 'nullable|exists:leads,id',
             'project_id' => 'nullable|exists:projects,id',
-            'quotation_type' => 'nullable|in:tele_sales,on_site',
+            'generated_stage' => 'nullable|in:tele_sales,on_site_executive',
             'name' => 'required|string|max:255',
             'mobile' => 'required|string|regex:/^[0-9]{10,15}$/',
             'state' => 'required|string|max:60',
             'quoteFor' => 'required|string|in:RESIDENTIAL,COMMERCIAL,RWA',
             'systemType' => 'required|string|in:On-Grid,Off-Grid,Hybrid',
             'capacity' => 'required|numeric|min:0.5|max:1000',
+            'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
+            'no_of_modules' => 'nullable|integer|min:1',
+            'inverter_capacity' => 'nullable|string|max:60',
             'rate' => 'required|numeric|min:1',
             'maintenance' => 'nullable|string|max:50',
             'statesubsidy' => 'nullable|string|in:Yes,No',
@@ -42,67 +47,49 @@ class QuotationController extends Controller
             'statesubsidy' => 'Yes',
             'centralsubsidy' => 'Yes',
             'tataKit' => 'No',
+            'panel_capacity_wp' => 550,
         ], $validated);
 
-        $quotationType = $validated['quotation_type']
-            ?? ($user->sub_role === 'sales_executive' ? 'on_site' : 'tele_sales');
+        $generatedStage = $validated['generated_stage']
+            ?? ($user->sub_role === 'sales_executive' ? 'on_site_executive' : 'tele_sales');
 
-        $calculations = QuotationCalculatorService::calculateSubsidies($payload);
-        $pdfBinary = QuotationCalculatorService::generatePdfBinary($payload, $user, $calculations);
-
-        $filename = 'quotations/quotation_' . time() . '_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $payload['name']) . '.pdf';
-        $stored = $this->media->storeBinary($pdfBinary, $filename);
+        $pdfResult = $this->pdf->generateQuotationPdf($payload, $user);
+        $calculations = $pdfResult['calculations'];
 
         $quotation = Quotation::create([
-            'user_id' => $user->id,
             'lead_id' => $validated['lead_id'] ?? null,
             'project_id' => $validated['project_id'] ?? null,
-            'quotation_type' => $quotationType,
-            'customer_name' => $payload['name'],
-            'customer_mobile' => $payload['mobile'],
-            'state' => $payload['state'],
-            'quote_for' => $payload['quoteFor'],
+            'created_by_user_id' => $user->id,
+            'generated_stage' => $generatedStage,
+            'capacity_kw' => $payload['capacity'],
+            'panel_capacity_wp' => $calculations['panel_capacity_wp'],
+            'no_of_modules' => $calculations['no_of_modules'],
+            'inverter_capacity' => $calculations['inverter_capacity'],
             'system_type' => $payload['systemType'],
-            'capacity' => $payload['capacity'],
+            'quote_for' => $payload['quoteFor'],
+            'state' => $payload['state'],
             'rate' => $payload['rate'],
-            'maintenance_period' => $payload['maintenance'],
-            'tata_kit' => $payload['tataKit'],
-            'battery_type' => $payload['battery'] ?? null,
-            'battery_backup_hours' => $payload['hour'] ?? null,
-            'state_subsidy' => $payload['statesubsidy'],
-            'central_subsidy' => $payload['centralsubsidy'],
-            'central_subsidy_amount' => $calculations['central_subsidy_amount'],
-            'state_subsidy_amount' => $calculations['state_subsidy_amount'],
-            'total_subsidy' => $calculations['total_subsidy'],
-            'effective_cost' => $calculations['effective_cost'],
-            'monthly_energy_generation' => $calculations['monthly_energy_generation'],
-            'yearly_energy_generation' => $calculations['yearly_energy_generation'],
-            'gbi_amount' => $calculations['gbi_amount'],
-            'five_years_gbi' => $calculations['five_years_gbi'],
-            'yearly_energy_savings' => $calculations['yearly_energy_savings'],
-            'yearly_gbi_income' => $calculations['yearly_gbi_income'],
-            'total_yearly_savings' => $calculations['total_yearly_savings'],
-            'roi_years' => $calculations['roi_years'],
-            'file_path' => $stored['path'],
-            'total_amount' => $calculations['total_price'],
+            'base_amount' => $calculations['base_amount'],
+            'gst_amount' => $calculations['gst_amount'],
+            'central_subsidy_est' => $calculations['central_subsidy_amount'],
+            'state_subsidy_est' => $calculations['state_subsidy_amount'],
+            'net_payable' => $calculations['net_payable'],
+            'pdf_r2_url' => $pdfResult['url'],
+            'calculations_json' => $calculations,
         ]);
 
-        if (!empty($validated['lead_id']) && ($lead = Lead::find($validated['lead_id']))) {
-            if (in_array($lead->status, ['new', 'contacted', 'visit_completed'], true)) {
-                $lead->update(['status' => 'quotation_sent']);
-            }
-        }
-
-        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $stored['url']);
+        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $pdfResult['url']);
 
         return response()->json([
             'success' => true,
             'quotation' => $quotation,
             'quotation_id' => $quotation->id,
-            'pdf_url' => $stored['url'],
+            'pdf_r2_url' => $pdfResult['url'],
+            'pdf_url' => $pdfResult['url'],
+            'download_url' => $this->r2->signedDownloadUrl('quotation', $quotation->id),
             'whatsapp_share_url' => $whatsappUrl,
             'calculations' => $calculations,
-            'message' => 'Quotation generated successfully',
+            'message' => 'Quotation generated and uploaded to R2 successfully.',
         ], 201);
     }
 
@@ -113,22 +100,20 @@ class QuotationController extends Controller
             'whatsapp_shared_at' => now(),
         ]);
 
-        $pdfUrl = $this->media->url($quotation->file_path);
-
         return response()->json([
             'success' => true,
             'quotation' => $quotation->fresh(),
-            'whatsapp_share_url' => QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $pdfUrl),
+            'whatsapp_share_url' => QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $quotation->pdf_r2_url),
         ]);
     }
 
     public function index(Request $request)
     {
-        $query = Quotation::with(['user:id,custom_id,name,sub_role', 'lead:id,custom_id,consumer_name,status'])
+        $query = Quotation::with(['createdBy:id,custom_id,name,sub_role', 'lead:id,reference_no,consumer_name,phone,current_stage'])
             ->orderByDesc('created_at');
 
-        if ($request->filled('quotation_type')) {
-            $query->where('quotation_type', $request->quotation_type);
+        if ($request->filled('generated_stage')) {
+            $query->where('generated_stage', $request->generated_stage);
         }
 
         if ($request->filled('lead_id')) {
@@ -143,8 +128,8 @@ class QuotationController extends Controller
 
     public function myQuotations(Request $request)
     {
-        $quotations = Quotation::with('lead:id,custom_id,consumer_name,pincode')
-            ->where('user_id', $request->user()->id)
+        $quotations = Quotation::with('lead:id,reference_no,consumer_name,pincode')
+            ->where('created_by_user_id', $request->user()->id)
             ->orderByDesc('created_at')
             ->paginate($request->integer('per_page', 20));
 
@@ -156,7 +141,7 @@ class QuotationController extends Controller
 
     public function show($id)
     {
-        $quotation = Quotation::with(['user:id,custom_id,name,sub_role', 'lead'])->find($id);
+        $quotation = Quotation::with(['createdBy:id,custom_id,name,sub_role', 'lead'])->find($id);
         if (!$quotation) {
             return response()->json(['success' => false, 'message' => 'Quotation not found'], 404);
         }
@@ -164,8 +149,10 @@ class QuotationController extends Controller
         return response()->json([
             'success' => true,
             'quotation' => $quotation,
-            'pdf_url' => $this->media->url($quotation->file_path),
-            'whatsapp_share_url' => QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $this->media->url($quotation->file_path)),
+            'pdf_r2_url' => $quotation->pdf_r2_url,
+            'pdf_url' => $quotation->pdf_r2_url,
+            'download_url' => $this->r2->signedDownloadUrl('quotation', $quotation->id),
+            'whatsapp_share_url' => QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $quotation->pdf_r2_url),
         ]);
     }
 
@@ -176,7 +163,7 @@ class QuotationController extends Controller
             return response()->json(['success' => false, 'message' => 'Quotation not found'], 404);
         }
 
-        $this->media->delete($quotation->file_path);
+        $this->r2->delete($quotation->pdf_r2_url);
         $quotation->delete();
 
         return response()->json(['success' => true, 'message' => 'Quotation deleted successfully']);

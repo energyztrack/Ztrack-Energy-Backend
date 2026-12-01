@@ -10,119 +10,93 @@ class Project extends Model
 {
     use HasFactory, SoftDeletes;
 
-    public const UPCOMING_STATUSES = [
+    public const STAGES = [
+        'lead',
+        'follow_up',
+        'visit_assigned',
+        'installers_onsite',
+        'documentation',
+        'subsidy_processing',
+        'subsidy_collection',
+        'closed',
+    ];
+
+    public const TEAMS = [
+        'tele_sales',
+        'sales_executive',
+        'installer',
+        'documentator',
+        'subsidy_team',
+        'collection_team',
+        'none',
+    ];
+
+    public const STATUSES = [
         'upcoming',
-        'site_survey_done',
-        'awaiting_payment',
-        'installation_assigned',
+        'undergoing',
+        'completed',
     ];
-
-    public const UNDERGOING_STATUSES = [
-        'installation_in_progress',
-        'installation_completed',
-        'documentation_pending',
-        'documentation_completed',
-        'subsidy_in_progress',
-        'on_hold',
-    ];
-
-    public const COMPLETED_STATUSES = ['completed'];
 
     protected $fillable = [
-        'custom_id',
+        'project_code',
         'lead_id',
-        'quotation_id',
-        'name',
-        'description',
-        'consumer_name',
-        'consumer_phone',
-        'consumer_email',
-        'consumer_address',
-        'pincode',
-        'state',
-        'whatsapp_location_url',
-        'latitude',
-        'longitude',
-        'capacity_kw',
-        'system_type',
-        'property_type',
-        'payment_mode',
-        'utility_provider',
-        'total_value',
-        'advance_payment',
-        'main_payment',
-        'final_payment',
-        'assigned_sales_exec_id',
-        'assigned_installer_id',
-        'assigned_documentator_id',
-        'assigned_subsidy_user_id',
-        'assigned_to',
+        'approved_quote_id',
+        'tele_sales_id',
+        'sales_executive_id',
+        'installer_id',
+        'documentator_id',
+        'subsidy_team_id',
+        'collection_team_id',
+        'current_stage',
+        'active_team',
         'status',
-        'progress',
+        'total_value',
         'estimated_completion',
-        'site_assessment_snapshot',
-        'kyc_paths',
-        'barcode_data',
-        'building_photo_path',
-        'roof_photo_path',
-        'consumer_signature_path',
-        'installer_voice_note_path',
-        'security_cheque_number',
-        'security_cheque_photo_path',
-        'central_subsidy_status',
-        'state_subsidy_status',
         'installation_started_at',
         'installation_completed_at',
         'documentation_completed_at',
-        'subsidy_closed_at',
+        'subsidy_collected_at',
+        'closed_at',
+        'custom_fields_json',
     ];
 
     protected $casts = [
-        'capacity_kw' => 'decimal:2',
-        'latitude' => 'decimal:7',
-        'longitude' => 'decimal:7',
         'total_value' => 'decimal:2',
-        'advance_payment' => 'decimal:2',
-        'main_payment' => 'decimal:2',
-        'final_payment' => 'decimal:2',
-        'progress' => 'integer',
         'estimated_completion' => 'date',
-        'site_assessment_snapshot' => 'array',
-        'kyc_paths' => 'array',
-        'barcode_data' => 'array',
         'installation_started_at' => 'datetime',
         'installation_completed_at' => 'datetime',
         'documentation_completed_at' => 'datetime',
-        'subsidy_closed_at' => 'datetime',
+        'subsidy_collected_at' => 'datetime',
+        'closed_at' => 'datetime',
+        'custom_fields_json' => 'array',
     ];
 
-    protected $appends = ['overall_progress', 'current_stage'];
+    protected $appends = ['custom_id'];
 
     protected static function boot()
     {
         parent::boot();
 
         static::creating(function (Project $project) {
-            if (empty($project->custom_id)) {
+            if (empty($project->project_code)) {
                 $prefix = 'SRP';
                 $lastProject = static::withTrashed()
-                    ->where('custom_id', 'like', $prefix . '%')
+                    ->where('project_code', 'like', $prefix . '%')
                     ->orderBy('id', 'desc')
                     ->first();
 
-                $nextNumber = ($lastProject && $lastProject->custom_id)
-                    ? ((int) substr($lastProject->custom_id, 3)) + 1
+                $nextNumber = ($lastProject && $lastProject->project_code)
+                    ? ((int) substr($lastProject->project_code, 3)) + 1
                     : 1;
 
-                $project->custom_id = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+                $project->project_code = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
             }
         });
+    }
 
-        static::saving(function (Project $project) {
-            if ($project->capacity_kw !== null) {
-                $project->payment_mode = Lead::determinePaymentMode((float) $project->capacity_kw);
-            }
-        });
+    public function getCustomIdAttribute(): string
+    {
+        return (string) $this->project_code;
     }
 
     public function lead()
@@ -130,9 +104,9 @@ class Project extends Model
         return $this->belongsTo(Lead::class);
     }
 
-    public function quotation()
+    public function approvedQuote()
     {
-        return $this->belongsTo(Quotation::class);
+        return $this->belongsTo(Quotation::class, 'approved_quote_id');
     }
 
     public function quotations()
@@ -140,34 +114,64 @@ class Project extends Model
         return $this->hasMany(Quotation::class)->latest();
     }
 
+    public function teleSales()
+    {
+        return $this->belongsTo(User::class, 'tele_sales_id');
+    }
+
     public function salesExecutive()
     {
-        return $this->belongsTo(User::class, 'assigned_sales_exec_id');
+        return $this->belongsTo(User::class, 'sales_executive_id');
     }
 
     public function installer()
     {
-        return $this->belongsTo(User::class, 'assigned_installer_id');
+        return $this->belongsTo(User::class, 'installer_id');
     }
 
     public function documentator()
     {
-        return $this->belongsTo(User::class, 'assigned_documentator_id');
+        return $this->belongsTo(User::class, 'documentator_id');
     }
 
-    public function subsidyUser()
+    public function subsidyTeam()
     {
-        return $this->belongsTo(User::class, 'assigned_subsidy_user_id');
+        return $this->belongsTo(User::class, 'subsidy_team_id');
     }
 
-    public function assignedUser()
+    public function collectionTeam()
     {
-        return $this->belongsTo(User::class, 'assigned_to');
+        return $this->belongsTo(User::class, 'collection_team_id');
     }
 
-    public function stages()
+    public function siteAssessmentForm()
     {
-        return $this->hasMany(ProjectStage::class)->orderBy('order');
+        return $this->hasOne(SiteAssessmentForm::class);
+    }
+
+    public function kycDocuments()
+    {
+        return $this->hasOne(ProjectKycDocument::class);
+    }
+
+    public function discrepancies()
+    {
+        return $this->hasMany(ConsumerDetailDiscrepancy::class)->latest();
+    }
+
+    public function equipmentSerials()
+    {
+        return $this->hasMany(ProjectEquipmentSerial::class)->latest('scanned_at');
+    }
+
+    public function installerProofs()
+    {
+        return $this->hasMany(ProjectInstallerProof::class);
+    }
+
+    public function subsidyAndCollection()
+    {
+        return $this->hasOne(ProjectSubsidyAndCollection::class);
     }
 
     public function updates()
@@ -175,123 +179,41 @@ class Project extends Model
         return $this->hasMany(ProjectUpdate::class)->latest();
     }
 
-    public function siteAssessment()
+    public function uploadedProofCodes(): array
     {
-        return $this->hasOne(SiteAssessment::class)->latestOfMany();
+        return $this->installerProofs()->pluck('proof_code')->unique()->values()->all();
     }
 
-    public function kycDocuments()
+    public function missingProofCodes(): array
     {
-        return $this->hasMany(KycDocument::class);
+        return array_values(array_diff(ProjectInstallerProof::PROOF_CODES, $this->uploadedProofCodes()));
     }
 
-    public function installationPhotos()
+    public function allMandatoryProofsUploaded(): bool
     {
-        return $this->hasMany(InstallationPhoto::class)->latest('server_timestamp');
+        return count($this->missingProofCodes()) === 0;
     }
 
-    public function workOrderChecklists()
+    public function proofProgressPercent(): int
     {
-        return $this->hasMany(WorkOrderChecklist::class)->orderBy('item_number');
-    }
+        $total = count(ProjectInstallerProof::PROOF_CODES);
+        $uploaded = count($this->uploadedProofCodes());
 
-    public function subsidyTrackings()
-    {
-        return $this->hasMany(SubsidyTracking::class);
-    }
-
-    public function centralSubsidy()
-    {
-        return $this->hasOne(SubsidyTracking::class)->where('portal_type', 'central');
-    }
-
-    public function stateSubsidy()
-    {
-        return $this->hasOne(SubsidyTracking::class)->where('portal_type', 'state');
-    }
-
-    public function documents()
-    {
-        return $this->hasMany(Document::class)->latest();
-    }
-
-    public function securityCheque()
-    {
-        return $this->hasOne(SecurityCheque::class);
-    }
-
-    public function inventoryItems()
-    {
-        return $this->hasMany(InventoryItem::class, 'assigned_project_id');
-    }
-
-    public function getOverallProgressAttribute(): int
-    {
-        $stages = $this->relationLoaded('stages') ? $this->stages : $this->stages()->get();
-        $totalStages = $stages->count();
-        if ($totalStages === 0) {
-            return (int) ($this->progress ?? 0);
-        }
-        $completedStages = $stages->where('is_completed', true)->count();
-
-        return (int) round(($completedStages / $totalStages) * 100);
-    }
-
-    public function getCurrentStageAttribute()
-    {
-        $stages = $this->relationLoaded('stages') ? $this->stages : $this->stages()->get();
-
-        return $stages->where('is_completed', false)->first() ?? $stages->last();
-    }
-
-    public function updateProgress(): int
-    {
-        $completedStages = $this->stages()->where('is_completed', true)->count();
-        $totalStages = $this->stages()->count();
-
-        $this->progress = $totalStages > 0 ? (int) round(($completedStages / $totalStages) * 100) : 0;
-        $this->save();
-
-        return $this->progress;
-    }
-
-    public function allStagesCompleted(): bool
-    {
-        $total = $this->stages()->count();
-
-        return $total > 0 && $this->stages()->where('is_completed', false)->count() === 0;
-    }
-
-    public function allBarcodesScanned(): bool
-    {
-        return $this->workOrderChecklists()
-            ->where('requires_barcode', true)
-            ->where(function ($q) {
-                $q->whereNull('barcode_serial')->orWhere('is_verified', false);
-            })
-            ->count() === 0;
-    }
-
-    public function hasAllRequiredKyc(): bool
-    {
-        $required = KycDocument::REQUIRED_TYPES;
-        $uploaded = $this->kycDocuments()->whereIn('doc_type', $required)->pluck('doc_type')->unique()->toArray();
-
-        return count(array_diff($required, $uploaded)) === 0;
+        return $total > 0 ? (int) round(($uploaded / $total) * 100) : 0;
     }
 
     public function scopeUpcoming($query)
     {
-        return $query->whereIn('status', self::UPCOMING_STATUSES);
+        return $query->where('status', 'upcoming');
     }
 
     public function scopeUndergoing($query)
     {
-        return $query->whereIn('status', self::UNDERGOING_STATUSES);
+        return $query->where('status', 'undergoing');
     }
 
     public function scopeCompleted($query)
     {
-        return $query->whereIn('status', self::COMPLETED_STATUSES);
+        return $query->where('status', 'completed');
     }
 }

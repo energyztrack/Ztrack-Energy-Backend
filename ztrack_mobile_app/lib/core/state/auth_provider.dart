@@ -28,7 +28,7 @@ class AuthProvider extends ChangeNotifier {
     }
 
     try {
-      final res = await _api.get('/user');
+      final res = await _api.get('/me');
       _user = Map<String, dynamic>.from(res.data['user']);
       _language = (_user?['preferred_language'] ?? _language).toString();
     } catch (_) {
@@ -43,7 +43,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> loginWithPin(String phone, String pinCode) async {
-    return _performLogin('/login/pin', {'phone': phone.trim(), 'pin_code': pinCode.trim()});
+    return _performLogin('/installer/pin-login', {'phone': phone.trim(), 'pin_code': pinCode.trim()});
   }
 
   Future<bool> _performLogin(String endpoint, Map<String, dynamic> payload) async {

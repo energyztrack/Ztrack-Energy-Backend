@@ -13,7 +13,13 @@ class RolePermissionSeeder extends Seeder
     {
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
-        $permissions = [
+        $superAdminOnlyPermissions = [
+            'super_admin.admins.manage',
+            'super_admin.form_definitions.manage',
+            'super_admin.audit_logs.view',
+        ];
+
+        $operationalPermissions = [
             // Lead & Tele-Sales
             'leads.view',
             'leads.manage',
@@ -33,13 +39,10 @@ class RolePermissionSeeder extends Seeder
             'visits.upload_kyc',
             'visits.convert_to_project',
 
-            // Installer
+            // Installer (NO audio/voice_note permissions)
             'installations.view_assigned',
-            'installations.scan_barcodes',
-            'installations.verify_work_order',
-            'installations.upload_photos',
-            'installations.upload_voice_note',
-            'installations.capture_security_cheque',
+            'installations.log_equipment_serials',
+            'installations.upload_proofs',
 
             // Documentator
             'documentation.view_incoming',
@@ -48,24 +51,31 @@ class RolePermissionSeeder extends Seeder
 
             // Subsidy Team
             'subsidy.view_pending',
-            'subsidy.update_central',
-            'subsidy.update_state',
-            'subsidy.close_project',
+            'subsidy.update_status',
 
-            // Admin
+            // Collection Team
+            'collection.view_projects',
+            'collection.reconcile',
+
+            // Admin Oversight
             'admin.dashboard',
             'admin.employees.manage',
             'admin.inventory.manage',
+            'admin.inventory.resupply',
             'admin.reports.view',
             'admin.projects.manage',
+            'admin.projects.reassign',
         ];
 
-        foreach ($permissions as $permission) {
+        $allPermissions = array_merge($superAdminOnlyPermissions, $operationalPermissions);
+
+        foreach ($allPermissions as $permission) {
             Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']);
         }
 
         $rolePermissions = [
-            'admin' => $permissions,
+            'super_admin' => $allPermissions,
+            'admin' => $operationalPermissions,
             'tele_sales' => [
                 'leads.view',
                 'leads.manage',
@@ -87,11 +97,8 @@ class RolePermissionSeeder extends Seeder
             ],
             'installer' => [
                 'installations.view_assigned',
-                'installations.scan_barcodes',
-                'installations.verify_work_order',
-                'installations.upload_photos',
-                'installations.upload_voice_note',
-                'installations.capture_security_cheque',
+                'installations.log_equipment_serials',
+                'installations.upload_proofs',
             ],
             'documentator' => [
                 'documentation.view_incoming',
@@ -100,9 +107,11 @@ class RolePermissionSeeder extends Seeder
             ],
             'subsidy_team' => [
                 'subsidy.view_pending',
-                'subsidy.update_central',
-                'subsidy.update_state',
-                'subsidy.close_project',
+                'subsidy.update_status',
+            ],
+            'collection_team' => [
+                'collection.view_projects',
+                'collection.reconcile',
             ],
         ];
 

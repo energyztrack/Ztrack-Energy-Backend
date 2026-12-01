@@ -6,9 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use App\Models\LeadFollowUp;
 use App\Models\User;
+use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
-use App\Services\MediaStorageService;
-use App\Services\QuotationCalculatorService;
+use App\Services\ProjectWorkflowService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -16,88 +16,38 @@ class LeadController extends Controller
 {
     public function __construct(
         private FcmNotificationService $fcm,
-        private MediaStorageService $media
+        private ProjectWorkflowService $workflow
     ) {}
 
     /**
-     * Stage 4.1: Public consumer inquiry form API.
-     * Auto-enforces payment gate: <= 3.00 kW => post_connection, > 3.00 kW => pre_payment.
+     * Public Consumer Inquiry Form (POST /api/public/inquiry).
+     * Auto-calculates <= 3.00 kW => post_connection, > 3.00 kW => pre_payment, notifies Tele-Sales.
      */
     public function storePublic(Request $request)
     {
-        $validated = $request->validate([
-            'consumer_name' => 'required|string|max:255',
-            'consumer_phone' => 'required|string|regex:/^[0-9]{10,15}$/',
-            'consumer_email' => 'nullable|email|max:255',
-            'consumer_address' => 'required|string|max:1000',
-            'city' => 'nullable|string|max:100',
-            'state' => 'nullable|string|max:60',
-            'pincode' => 'required|string|regex:/^[0-9]{6}$/',
-            'whatsapp_location_url' => 'nullable|url|max:512',
-            'latitude' => 'nullable|numeric|between:-90,90',
-            'longitude' => 'nullable|numeric|between:-180,180',
-            'capacity_kw' => 'required|numeric|min:0.5|max:1000',
-            'system_type' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
-            'property_type' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
-            'source' => 'nullable|in:website,direct_call,referral,walk_in',
-            'remarks' => 'nullable|string|max:1000',
-        ]);
-
-        $capacity = (float) $validated['capacity_kw'];
-        $paymentMode = Lead::determinePaymentMode($capacity);
-
-        // Auto-route to available tele-sales user covering this pincode (fallback to any active tele_sales)
-        $teleSales = User::active()->bySubRole('tele_sales')->byPincode($validated['pincode'])->first()
-            ?? User::active()->bySubRole('tele_sales')->first();
-
-        $lead = Lead::create([
-            'consumer_name' => $validated['consumer_name'],
-            'consumer_phone' => $validated['consumer_phone'],
-            'consumer_email' => $validated['consumer_email'] ?? null,
-            'consumer_address' => $validated['consumer_address'],
-            'city' => $validated['city'] ?? null,
-            'state' => $validated['state'] ?? 'UP',
-            'pincode' => $validated['pincode'],
-            'whatsapp_location_url' => $validated['whatsapp_location_url'] ?? null,
-            'latitude' => $validated['latitude'] ?? null,
-            'longitude' => $validated['longitude'] ?? null,
-            'capacity_kw' => $capacity,
-            'system_type' => $validated['system_type'] ?? 'On-Grid',
-            'property_type' => $validated['property_type'] ?? 'RESIDENTIAL',
-            'payment_mode' => $paymentMode,
-            'source' => $validated['source'] ?? 'website',
-            'assigned_tele_sales_id' => $teleSales?->id,
-            'status' => 'new',
-            'remarks' => $validated['remarks'] ?? null,
-        ]);
-
-        if ($teleSales) {
-            $this->fcm->notifyUser(
-                $teleSales,
-                'New Solar Consumer Lead',
-                "{$lead->consumer_name} ({$lead->capacity_kw} kW, Pincode {$lead->pincode}) submitted an inquiry.",
-                ['lead_id' => $lead->id, 'custom_id' => $lead->custom_id, 'type' => 'new_lead']
-            );
-        }
+        $validated = $this->validateLeadPayload($request, 'website_form');
+        $lead = $this->createLeadWithRouting($validated, 'website_form');
 
         return response()->json([
             'success' => true,
             'message' => 'Thank you! Your solar inquiry has been registered with Ztrack Energy.',
             'lead' => [
                 'id' => $lead->id,
-                'custom_id' => $lead->custom_id,
+                'reference_no' => $lead->reference_no,
+                'custom_id' => $lead->reference_no,
                 'capacity_kw' => $lead->capacity_kw,
                 'payment_mode' => $lead->payment_mode,
                 'payment_mode_label' => $lead->payment_mode === Lead::PAYMENT_POST_CONNECTION
                     ? 'Pay After Connection (<= 3 kW)'
                     : 'Pre-Payment Required (> 3 kW)',
-                'status' => $lead->status,
+                'current_stage' => $lead->current_stage,
+                'active_team' => $lead->active_team,
             ],
         ], 201);
     }
 
     /**
-     * Stage 4.2: Tele-Sales list leads with filters (status, date, pincode, search).
+     * Tele-Sales Lead Queue (filters: queue [new, follow_up, reverted_follow_up, converted], pincode, date, search).
      */
     public function index(Request $request)
     {
@@ -106,39 +56,43 @@ class LeadController extends Controller
             'teleSales:id,custom_id,name,phone',
             'salesExecutive:id,custom_id,name,phone',
             'latestFollowUp',
-            'quotations:id,lead_id,quotation_number,quotation_type,capacity,effective_cost,file_path,created_at',
+            'quotations:id,lead_id,quote_number,generated_stage,capacity_kw,net_payable,pdf_r2_url,created_at',
         ])->latest();
 
-        if ($user->role !== 'admin') {
-            if ($user->sub_role === 'tele_sales') {
-                $query->forTeleSales($user->id);
-            } elseif ($user->sub_role === 'sales_executive') {
-                $query->forSalesExecutive($user->id);
-            }
+        if (!$user->isAdmin() && $user->sub_role === 'tele_sales') {
+            $query->forTeleSales($user->id);
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $queue = $request->input('queue');
+        if ($queue === 'new') {
+            $query->where('current_stage', 'lead');
+        } elseif ($queue === 'follow_up') {
+            $query->where('current_stage', 'follow_up');
+        } elseif ($queue === 'reverted_follow_up') {
+            $query->where('current_stage', 'follow_up')
+                ->whereHas('followUps', fn ($q) => $q->whereIn('status', ['pending', 'contacted']));
+        } elseif ($queue === 'converted') {
+            $query->converted();
         }
 
+        if ($request->filled('current_stage')) {
+            $query->where('current_stage', $request->current_stage);
+        }
         if ($request->filled('pincode')) {
             $query->where('pincode', $request->pincode);
         }
-
         if ($request->filled('date')) {
             $query->whereDate('created_at', $request->date);
         }
-
         if ($request->filled('payment_mode')) {
             $query->where('payment_mode', $request->payment_mode);
         }
-
         if ($request->filled('search')) {
             $term = '%' . trim($request->search) . '%';
             $query->where(function ($q) use ($term) {
                 $q->where('consumer_name', 'like', $term)
-                    ->orWhere('consumer_phone', 'like', $term)
-                    ->orWhere('custom_id', 'like', $term)
+                    ->orWhere('phone', 'like', $term)
+                    ->orWhere('reference_no', 'like', $term)
                     ->orWhere('pincode', 'like', $term);
             });
         }
@@ -149,87 +103,128 @@ class LeadController extends Controller
         ]);
     }
 
-    public function show(Lead $lead)
+    /**
+     * Tele-Sales creates direct call lead (POST /api/telesales/leads).
+     */
+    public function storeDirect(Request $request)
     {
-        $lead->load([
+        $validated = $this->validateLeadPayload($request, 'tele_sales_call');
+        $lead = $this->createLeadWithRouting($validated, 'tele_sales_call', $request->user());
+
+        AuditLogService::record($request->user(), 'CREATED_TELESALES_LEAD', 'leads', $lead->id, [
+            'reference_no' => $lead->reference_no,
+            'capacity_kw' => $lead->capacity_kw,
+            'payment_mode' => $lead->payment_mode,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Direct call lead created successfully.',
+            'lead' => $lead,
+        ], 201);
+    }
+
+    public function show(int $id)
+    {
+        $lead = Lead::with([
             'teleSales:id,custom_id,name,phone',
-            'salesExecutive:id,custom_id,name,phone,assigned_pincodes',
+            'salesExecutive:id,custom_id,name,phone',
+            'salesExecutive.employeeProfile',
             'followUps.revertedBy:id,custom_id,name',
             'quotations',
-            'siteAssessments',
-            'project:id,custom_id,status,progress',
-        ]);
+            'siteVisits',
+            'siteAssessmentForm',
+            'kycDocument',
+            'discrepancies',
+            'project:id,lead_id,project_code,current_stage,active_team,status',
+        ])->findOrFail($id);
 
         return response()->json([
             'success' => true,
             'lead' => $lead,
-            'site_selfie_url' => $this->media->url($lead->site_selfie_path),
+            'has_valid_site_selfie' => $lead->hasValidSiteSelfie(),
         ]);
     }
 
-    /**
-     * Stage 4.7: Tele-Sales / Admin updates lead status & remarks with workflow guardrails.
-     */
-    public function updateStatus(Request $request, Lead $lead)
+    public function update(Request $request, int $id)
     {
+        $lead = Lead::findOrFail($id);
+
         $validated = $request->validate([
-            'status' => 'required|in:new,contacted,visit_assigned,visit_completed,quotation_sent,follow_up,reverted,converted,lost',
-            'remarks' => 'nullable|string|max:1000',
-            'capacity_kw' => 'nullable|numeric|min:0.5|max:1000',
+            'consumer_name' => 'sometimes|string|max:255',
+            'phone' => 'sometimes|string|regex:/^[0-9]{10,15}$/',
+            'email' => 'nullable|email|max:255',
+            'address' => 'sometimes|string|max:1000',
+            'city' => 'nullable|string|max:100',
+            'state' => 'sometimes|string|max:60',
+            'pincode' => 'sometimes|string|regex:/^[0-9]{6}$/',
+            'whatsapp_location_link' => 'nullable|string|max:1000',
+            'capacity_kw' => 'sometimes|numeric|min:0.5|max:1000',
+            'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
+            'connection_type' => 'sometimes|in:single_phase,three_phase,domestic,commercial',
+            'system_type' => 'sometimes|in:On-Grid,Off-Grid,Hybrid',
+            'property_type' => 'sometimes|in:RESIDENTIAL,COMMERCIAL,RWA',
+            'current_stage' => 'sometimes|in:lead,follow_up,visit_assigned,lost',
+            'next_follow_up_at' => 'nullable|date',
+            'follow_up_remarks' => 'nullable|string|max:1000',
+            'custom_fields_json' => 'nullable|array',
         ]);
 
-        $allowedTransitions = [
-            'new' => ['contacted', 'quotation_sent', 'visit_assigned', 'follow_up', 'lost'],
-            'contacted' => ['quotation_sent', 'visit_assigned', 'follow_up', 'lost'],
-            'quotation_sent' => ['visit_assigned', 'follow_up', 'lost', 'contacted'],
-            'visit_assigned' => ['visit_completed', 'reverted', 'follow_up', 'lost'],
-            'visit_completed' => ['quotation_sent', 'converted', 'reverted', 'follow_up', 'lost'],
-            'reverted' => ['contacted', 'follow_up', 'visit_assigned', 'quotation_sent', 'lost'],
-            'follow_up' => ['contacted', 'visit_assigned', 'quotation_sent', 'lost'],
-            'converted' => ['converted'],
-            'lost' => ['contacted', 'follow_up'],
-        ];
-
-        $nextStatus = $validated['status'];
-        if ($nextStatus !== $lead->status) {
-            $allowed = $allowedTransitions[$lead->status] ?? [];
-            if (!in_array($nextStatus, $allowed, true) && $request->user()->role !== 'admin') {
-                return response()->json([
-                    'message' => "Invalid status transition from '{$lead->status}' to '{$nextStatus}'.",
-                ], 422);
-            }
+        if (isset($validated['custom_fields_json'])) {
+            $this->workflow->validateDynamicFields('lead_form', $validated['custom_fields_json']);
         }
 
-        $updates = [
-            'status' => $nextStatus,
-            'remarks' => $validated['remarks'] ?? $lead->remarks,
-        ];
-
-        if (!empty($validated['capacity_kw'])) {
-            $updates['capacity_kw'] = $validated['capacity_kw'];
+        if ($request->user()->sub_role === 'tele_sales' && !$lead->tele_sales_id) {
+            $validated['tele_sales_id'] = $request->user()->id;
         }
 
-        if ($nextStatus === 'contacted' && !$lead->contacted_at) {
-            $updates['contacted_at'] = now();
-        }
-
-        if ($request->user()->sub_role === 'tele_sales' && !$lead->assigned_tele_sales_id) {
-            $updates['assigned_tele_sales_id'] = $request->user()->id;
-        }
-
-        $lead->update($updates);
+        $lead->update($validated);
 
         return response()->json([
             'success' => true,
             'lead' => $lead->fresh(),
-            'message' => 'Lead status updated successfully',
+            'message' => 'Lead updated successfully.',
         ]);
     }
 
-    /**
-     * Stage 4.4: Get available Sales Executives filtered by pincode + daily visit occupancy.
-     */
-    public function availableSalesExecutives(Request $request)
+    public function generateQuotation(Request $request, int $id)
+    {
+        $lead = Lead::findOrFail($id);
+
+        $validated = $request->validate([
+            'rate' => 'required|numeric|min:1',
+            'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
+            'no_of_modules' => 'nullable|integer|min:1',
+            'inverter_capacity' => 'nullable|string|max:60',
+            'maintenance' => 'nullable|string|max:50',
+            'statesubsidy' => 'nullable|in:Yes,No',
+            'centralsubsidy' => 'nullable|in:Yes,No',
+            'tataKit' => 'nullable|in:Yes,No',
+            'battery' => 'nullable|in:VRLA,Li-Ion',
+            'hour' => 'nullable|integer|min:1|max:24',
+        ]);
+
+        $mergedRequest = new Request(array_merge([
+            'lead_id' => $lead->id,
+            'generated_stage' => 'tele_sales',
+            'name' => $lead->consumer_name,
+            'mobile' => $lead->phone,
+            'state' => in_array($lead->state, ['Delhi', 'UP'], true) ? $lead->state : 'UP',
+            'quoteFor' => $lead->property_type,
+            'systemType' => $lead->system_type,
+            'capacity' => $lead->capacity_kw,
+            'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? $lead->panel_capacity_wp ?? 550,
+            'maintenance' => $validated['maintenance'] ?? '5 Years',
+            'statesubsidy' => $validated['statesubsidy'] ?? 'Yes',
+            'centralsubsidy' => $validated['centralsubsidy'] ?? 'Yes',
+            'tataKit' => $validated['tataKit'] ?? 'No',
+        ], $validated));
+        $mergedRequest->setUserResolver(fn () => $request->user());
+
+        return app(QuotationController::class)->generate($mergedRequest);
+    }
+
+    public function availableExecutives(Request $request)
     {
         $request->validate([
             'pincode' => 'nullable|string|max:10',
@@ -239,7 +234,7 @@ class LeadController extends Controller
         $date = $request->input('visit_date', now()->toDateString());
         $pincode = $request->input('pincode');
 
-        $query = User::active()->bySubRole('sales_executive');
+        $query = User::with('employeeProfile')->active()->bySubRole('sales_executive');
         if ($pincode) {
             $query->byPincode($pincode);
         }
@@ -251,11 +246,13 @@ class LeadController extends Controller
             return [
                 'id' => $exec->id,
                 'custom_id' => $exec->custom_id,
+                'employee_code' => $exec->employeeProfile?->employee_code,
                 'name' => $exec->name,
                 'phone' => $exec->phone,
-                'assigned_pincodes' => $exec->assigned_pincodes ?? [],
+                'assigned_pincodes' => $exec->assigned_pincodes,
                 'visit_date' => $date,
                 'booked_visits' => $booked,
+                'total_visits_assigned' => $exec->totalVisitsAssignedCount(),
                 'max_daily_visits' => $max,
                 'remaining_slots' => max(0, $max - $booked),
                 'is_available' => $booked < $max,
@@ -270,20 +267,22 @@ class LeadController extends Controller
         ]);
     }
 
-    /**
-     * Stage 4.4 + 4.6: Assign visit to a Sales Executive (enforces pincode + daily occupancy + FCM notification).
-     */
-    public function assignVisit(Request $request, Lead $lead)
+    public function assignVisit(Request $request, int $id)
     {
+        $lead = Lead::findOrFail($id);
+
         $validated = $request->validate([
             'sales_executive_id' => 'required|exists:users,id',
+            'scheduled_visit_date' => 'nullable|date',
             'visit_scheduled_date' => 'nullable|date',
             'visit_slot' => 'nullable|string|max:50',
             'remarks' => 'nullable|string|max:500',
             'override_pincode' => 'nullable|boolean',
         ]);
 
-        $salesExec = User::active()->where('id', $validated['sales_executive_id'])
+        $salesExec = User::with('employeeProfile')
+            ->active()
+            ->where('id', $validated['sales_executive_id'])
             ->where('sub_role', 'sales_executive')
             ->first();
 
@@ -291,11 +290,10 @@ class LeadController extends Controller
             return response()->json(['message' => 'Selected user is not an active Sales Executive.'], 422);
         }
 
-        $visitDate = $validated['visit_scheduled_date'] ?? now()->toDateString();
+        $visitDate = $validated['scheduled_visit_date'] ?? $validated['visit_scheduled_date'] ?? now()->toDateString();
+        $pincodes = $salesExec->assigned_pincodes;
+        $overridePincode = (bool) ($validated['override_pincode'] ?? false) && $request->user()->isAdmin();
 
-        // Pincode routing check (unless explicitly overridden by Admin)
-        $pincodes = $salesExec->assigned_pincodes ?? [];
-        $overridePincode = (bool) ($validated['override_pincode'] ?? false) && $request->user()->role === 'admin';
         if (!$overridePincode && !empty($pincodes) && !in_array($lead->pincode, $pincodes, true)) {
             return response()->json([
                 'message' => "Sales Executive {$salesExec->name} does not cover pincode {$lead->pincode}.",
@@ -303,7 +301,6 @@ class LeadController extends Controller
             ], 422);
         }
 
-        // Daily occupancy check
         if (!$salesExec->hasVisitCapacity($visitDate)) {
             return response()->json([
                 'message' => "Daily visit limit reached for {$salesExec->name} on {$visitDate}.",
@@ -313,20 +310,26 @@ class LeadController extends Controller
         }
 
         DB::transaction(function () use ($lead, $salesExec, $visitDate, $validated, $request) {
-            $lead->update([
-                'assigned_tele_sales_id' => $lead->assigned_tele_sales_id ?? $request->user()->id,
-                'assigned_sales_exec_id' => $salesExec->id,
-                'visit_scheduled_date' => $visitDate,
+            $lockedLead = Lead::where('id', $lead->id)->lockForUpdate()->firstOrFail();
+
+            $lockedLead->update([
+                'tele_sales_id' => $lockedLead->tele_sales_id ?? ($request->user()->sub_role === 'tele_sales' ? $request->user()->id : null),
+                'sales_executive_id' => $salesExec->id,
+                'scheduled_visit_date' => $visitDate,
                 'visit_slot' => $validated['visit_slot'] ?? '10:00 AM - 01:00 PM',
-                'visit_assigned_at' => now(),
-                'status' => 'visit_assigned',
-                'remarks' => $validated['remarks'] ?? $lead->remarks,
+                'current_stage' => 'visit_assigned',
+                'active_team' => 'sales_executive',
+                'follow_up_remarks' => $validated['remarks'] ?? $lockedLead->follow_up_remarks,
             ]);
 
-            // Resolve any pending reverted follow-up when reassigned
-            LeadFollowUp::where('lead_id', $lead->id)
+            LeadFollowUp::where('lead_id', $lockedLead->id)
                 ->whereIn('status', ['pending', 'contacted'])
                 ->update(['status' => 'resolved', 'resolved_at' => now()]);
+
+            AuditLogService::record($request->user(), 'ASSIGNED_SITE_VISIT', 'leads', $lockedLead->id, [
+                'sales_executive_id' => $salesExec->id,
+                'scheduled_visit_date' => $visitDate,
+            ]);
         });
 
         $this->fcm->notifyUser(
@@ -335,7 +338,7 @@ class LeadController extends Controller
             "Visit {$lead->consumer_name} ({$lead->capacity_kw} kW) at Pincode {$lead->pincode} on {$visitDate}.",
             [
                 'lead_id' => $lead->id,
-                'custom_id' => $lead->custom_id,
+                'reference_no' => $lead->reference_no,
                 'pincode' => $lead->pincode,
                 'visit_date' => $visitDate,
                 'type' => 'visit_assigned',
@@ -349,43 +352,6 @@ class LeadController extends Controller
         ]);
     }
 
-    /**
-     * Stage 4.3: Tele-Sales generates initial PDF quotation for a lead.
-     */
-    public function generateInitialQuotation(Request $request, Lead $lead)
-    {
-        $validated = $request->validate([
-            'rate' => 'required|numeric|min:1',
-            'maintenance' => 'nullable|string|max:50',
-            'statesubsidy' => 'nullable|in:Yes,No',
-            'centralsubsidy' => 'nullable|in:Yes,No',
-            'tataKit' => 'nullable|in:Yes,No',
-            'battery' => 'nullable|in:VRLA,Li-Ion',
-            'hour' => 'nullable|integer|min:1|max:24',
-        ]);
-
-        $mergedRequest = new Request(array_merge([
-            'lead_id' => $lead->id,
-            'quotation_type' => 'tele_sales',
-            'name' => $lead->consumer_name,
-            'mobile' => $lead->consumer_phone,
-            'state' => in_array($lead->state, ['Delhi', 'UP'], true) ? $lead->state : 'UP',
-            'quoteFor' => $lead->property_type,
-            'systemType' => $lead->system_type,
-            'capacity' => $lead->capacity_kw,
-            'maintenance' => $validated['maintenance'] ?? '5 Years',
-            'statesubsidy' => $validated['statesubsidy'] ?? 'Yes',
-            'centralsubsidy' => $validated['centralsubsidy'] ?? 'Yes',
-            'tataKit' => $validated['tataKit'] ?? 'No',
-        ], $validated));
-        $mergedRequest->setUserResolver(fn () => $request->user());
-
-        return app(QuotationController::class)->generate($mergedRequest);
-    }
-
-    /**
-     * Stage 4.5: Tele-Sales views and handles reverted follow-up leads.
-     */
     public function revertedFollowUps(Request $request)
     {
         $user = $request->user();
@@ -395,10 +361,10 @@ class LeadController extends Controller
             'assignedTo:id,custom_id,name',
         ])->latest();
 
-        if ($user->role !== 'admin') {
+        if (!$user->isAdmin()) {
             $query->where(function ($q) use ($user) {
                 $q->where('assigned_to', $user->id)
-                    ->orWhereHas('lead', fn ($lq) => $lq->where('assigned_tele_sales_id', $user->id));
+                    ->orWhereHas('lead', fn ($lq) => $lq->where('tele_sales_id', $user->id));
             });
         }
 
@@ -428,9 +394,17 @@ class LeadController extends Controller
         ]);
 
         if ($validated['status'] === 'lost') {
-            $followUp->lead->update(['status' => 'lost']);
+            $followUp->lead->update([
+                'current_stage' => 'lost',
+                'active_team' => 'none',
+            ]);
         } elseif ($validated['status'] === 'contacted') {
-            $followUp->lead->update(['status' => 'follow_up', 'contacted_at' => now()]);
+            $followUp->lead->update([
+                'current_stage' => 'follow_up',
+                'active_team' => 'tele_sales',
+                'next_follow_up_at' => $validated['callback_date'] ?? $followUp->lead->next_follow_up_at,
+                'follow_up_remarks' => $validated['remarks'] ?? $followUp->lead->follow_up_remarks,
+            ]);
         }
 
         return response()->json([
@@ -438,5 +412,108 @@ class LeadController extends Controller
             'follow_up' => $followUp->fresh('lead'),
             'message' => 'Follow-up updated successfully',
         ]);
+    }
+
+    private function validateLeadPayload(Request $request, string $defaultSource): array
+    {
+        // Map friendly alias inputs cleanly
+        $mapped = [];
+        if ($request->has('consumer_phone') && !$request->has('phone')) {
+            $mapped['phone'] = $request->input('consumer_phone');
+        }
+        if ($request->has('consumer_email') && !$request->has('email')) {
+            $mapped['email'] = $request->input('consumer_email');
+        }
+        if ($request->has('consumer_address') && !$request->has('address')) {
+            $mapped['address'] = $request->input('consumer_address');
+        }
+        if ($request->has('whatsapp_location_url') && !$request->has('whatsapp_location_link')) {
+            $mapped['whatsapp_location_link'] = $request->input('whatsapp_location_url');
+        }
+        if ($request->input('source') === 'website') {
+            $mapped['source'] = 'website_form';
+        } elseif ($request->input('source') === 'direct_call') {
+            $mapped['source'] = 'tele_sales_call';
+        }
+        if (!empty($mapped)) {
+            $request->merge($mapped);
+        }
+
+        $validated = $request->validate([
+            'consumer_name' => 'required|string|max:255',
+            'phone' => 'required|string|regex:/^[0-9]{10,15}$/',
+            'email' => 'nullable|email|max:255',
+            'address' => 'required|string|max:1000',
+            'city' => 'nullable|string|max:100',
+            'state' => 'nullable|string|max:60',
+            'pincode' => 'required|string|regex:/^[0-9]{6}$/',
+            'whatsapp_location_link' => 'nullable|string|max:1000',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'capacity_kw' => 'required|numeric|min:0.5|max:1000',
+            'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
+            'connection_type' => 'nullable|in:single_phase,three_phase,domestic,commercial',
+            'system_type' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
+            'property_type' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
+            'source' => 'nullable|in:website_form,tele_sales_call',
+            'follow_up_remarks' => 'nullable|string|max:1000',
+            'remarks' => 'nullable|string|max:1000',
+            'custom_fields_json' => 'nullable|array',
+        ]);
+
+        if (!empty($validated['custom_fields_json'])) {
+            $this->workflow->validateDynamicFields('lead_form', $validated['custom_fields_json']);
+        }
+
+        $validated['source'] = $validated['source'] ?? $defaultSource;
+
+        return $validated;
+    }
+
+    private function createLeadWithRouting(array $validated, string $source, ?User $creator = null): Lead
+    {
+        $capacity = (float) $validated['capacity_kw'];
+        $paymentMode = Lead::determinePaymentMode($capacity);
+
+        $teleSales = ($creator && $creator->sub_role === 'tele_sales')
+            ? $creator
+            : (User::active()->bySubRole('tele_sales')->byPincode($validated['pincode'])->first()
+                ?? User::active()->bySubRole('tele_sales')->first());
+
+        $lead = Lead::create([
+            'source' => $source,
+            'consumer_name' => $validated['consumer_name'],
+            'phone' => $validated['phone'],
+            'email' => $validated['email'] ?? null,
+            'address' => $validated['address'],
+            'city' => $validated['city'] ?? null,
+            'state' => $validated['state'] ?? 'UP',
+            'pincode' => $validated['pincode'],
+            'whatsapp_location_link' => $validated['whatsapp_location_link'] ?? null,
+            'latitude' => $validated['latitude'] ?? null,
+            'longitude' => $validated['longitude'] ?? null,
+            'capacity_kw' => $capacity,
+            'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? null,
+            'connection_type' => $validated['connection_type'] ?? 'domestic',
+            'system_type' => $validated['system_type'] ?? 'On-Grid',
+            'property_type' => $validated['property_type'] ?? 'RESIDENTIAL',
+            'payment_mode' => $paymentMode,
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => $teleSales?->id,
+            'follow_up_remarks' => $validated['follow_up_remarks'] ?? $validated['remarks'] ?? null,
+            'custom_fields_json' => $validated['custom_fields_json'] ?? null,
+        ]);
+
+        if ($teleSales && (!$creator || $teleSales->id !== $creator->id)) {
+            $this->fcm->notifyUser(
+                $teleSales,
+                'New Solar Consumer Lead',
+                "{$lead->consumer_name} ({$lead->capacity_kw} kW, Pincode {$lead->pincode}) submitted an inquiry.",
+                ['lead_id' => $lead->id, 'reference_no' => $lead->reference_no, 'type' => 'new_lead']
+            );
+        }
+
+        return $lead;
     }
 }

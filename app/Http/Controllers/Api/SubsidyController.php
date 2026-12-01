@@ -4,42 +4,43 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Project;
-use App\Models\ProjectUpdate;
-use App\Models\SubsidyTracking;
-use App\Services\ProjectWorkflowService;
+use App\Models\ProjectSubsidyAndCollection;
+use App\Services\AuditLogService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class SubsidyController extends Controller
 {
-    public function __construct(
-        private ProjectWorkflowService $workflow
-    ) {}
-
     /**
-     * Stage 7.4: View projects pending or undergoing dual subsidy processing.
+     * GET /api/subsidy/projects
      */
-    public function pendingProjects(Request $request)
+    public function indexProjects(Request $request)
     {
         $user = $request->user();
         $query = Project::with([
-            'subsidyTrackings',
-            'documents',
+            'lead:id,reference_no,consumer_name,phone,address,pincode,state,capacity_kw,payment_mode',
             'kycDocuments',
-        ])->whereIn('status', [
-            'documentation_completed',
-            'subsidy_in_progress',
-            'completed',
+            'subsidyAndCollection',
+            'installerProofs' => fn ($q) => $q->whereIn('proof_code', [
+                'state_subsidy_security_cheque',
+                'central_subsidy_security_cheque',
+            ]),
+        ])->whereIn('current_stage', [
+            'subsidy_processing',
+            'subsidy_collection',
+            'closed',
         ])->latest();
 
-        if ($user->role !== 'admin') {
+        if (!$user->isAdmin()) {
             $query->where(function ($q) use ($user) {
-                $q->where('assigned_subsidy_user_id', $user->id)
-                    ->orWhereNull('assigned_subsidy_user_id');
+                $q->where('subsidy_team_id', $user->id)
+                    ->orWhereNull('subsidy_team_id');
             });
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        if ($request->filled('current_stage')) {
+            $query->where('current_stage', $request->current_stage);
         }
 
         return response()->json([
@@ -49,97 +50,92 @@ class SubsidyController extends Controller
     }
 
     /**
-     * Stage 7.5 & 7.6: Independently update Central (PM Surya Ghar) or State (UPNEDA/Delhi) portal milestones.
+     * PATCH /api/subsidy/projects/{id}/update-status
+     * Updates Central &/or State subsidy statuses/amounts inside DB::transaction() with lockForUpdate().
+     * ProjectSubsidyAndCollectionObserver automatically transitions project to subsidy_collection/collection_team
+     * and dispatches in-app + FCM Push alert to Collection Team & Admins.
      */
-    public function updatePortalStatus(Request $request, Project $project, string $portalType)
+    public function updateStatus(Request $request, int $id)
     {
-        if (!in_array($portalType, ['central', 'state'], true)) {
-            return response()->json(['message' => 'Portal type must be central or state.'], 422);
-        }
+        $project = Project::findOrFail($id);
 
         $validated = $request->validate([
-            'current_status' => 'required|in:not_started,application_submitted,feasibility_approved,installation_uploaded,inspection_scheduled,inspection_approved,redeemed_claimed,disbursed,rejected',
-            'portal_name' => 'nullable|string|max:100',
-            'portal_reference_id' => 'nullable|string|max:100',
-            'subsidy_amount' => 'nullable|numeric|min:0',
-            'disbursement_utr' => 'nullable|string|max:100',
-            'remarks' => 'nullable|string|max:500',
+            'central_app_no' => 'nullable|string|max:100',
+            'central_subsidy_status' => 'nullable|in:not_processed,pending,received',
+            'central_portal_stage' => 'nullable|string|max:60',
+            'central_expected_amount' => 'nullable|numeric|min:0',
+            'central_received_amount' => 'nullable|numeric|min:0',
+
+            'state_app_no' => 'nullable|string|max:100',
+            'state_subsidy_status' => 'nullable|in:not_processed,pending,received',
+            'state_portal_stage' => 'nullable|string|max:60',
+            'state_expected_amount' => 'nullable|numeric|min:0',
+            'state_received_amount' => 'nullable|numeric|min:0',
+
+            'collection_remarks' => 'nullable|string|max:1000',
         ]);
 
-        $tracking = SubsidyTracking::firstOrCreate(
-            ['project_id' => $project->id, 'portal_type' => $portalType],
-            [
-                'portal_name' => $validated['portal_name'] ?? ($portalType === 'central' ? 'PM Surya Ghar Portal' : 'State Solar Portal'),
-                'current_status' => 'not_started',
-                'milestones' => [],
-            ]
-        );
-
-        $milestones = $tracking->milestones ?? [];
-        $milestones[] = [
-            'status' => $validated['current_status'],
-            'portal_reference_id' => $validated['portal_reference_id'] ?? $tracking->portal_reference_id,
-            'remarks' => $validated['remarks'] ?? null,
-            'updated_by' => $request->user()->id,
-            'updated_by_name' => $request->user()->name,
-            'timestamp' => now()->toIso8601String(),
-        ];
-
-        $updates = [
-            'portal_name' => $validated['portal_name'] ?? $tracking->portal_name,
-            'portal_reference_id' => $validated['portal_reference_id'] ?? $tracking->portal_reference_id,
-            'subsidy_amount' => $validated['subsidy_amount'] ?? $tracking->subsidy_amount,
-            'current_status' => $validated['current_status'],
-            'milestones' => $milestones,
-            'disbursement_utr' => $validated['disbursement_utr'] ?? $tracking->disbursement_utr,
-            'remarks' => $validated['remarks'] ?? $tracking->remarks,
-            'updated_by' => $request->user()->id,
-        ];
-
-        if ($validated['current_status'] === 'application_submitted' && !$tracking->applied_at) {
-            $updates['applied_at'] = now();
-        }
-        if (in_array($validated['current_status'], ['inspection_approved', 'redeemed_claimed'], true) && !$tracking->approved_at) {
-            $updates['approved_at'] = now();
-        }
-        if ($validated['current_status'] === 'disbursed' && !$tracking->disbursed_at) {
-            $updates['disbursed_at'] = now();
+        if (!isset($validated['central_subsidy_status']) && !isset($validated['state_subsidy_status'])) {
+            return response()->json([
+                'message' => 'Provide central_subsidy_status and/or state_subsidy_status.',
+            ], 422);
         }
 
-        $tracking->update($updates);
+        $subsidy = DB::transaction(function () use ($project, $validated, $request) {
+            $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
 
-        $project->update([
-            $portalType === 'central' ? 'central_subsidy_status' : 'state_subsidy_status' => $validated['current_status'],
-            'assigned_subsidy_user_id' => $project->assigned_subsidy_user_id ?? $request->user()->id,
-        ]);
+            if (!$lockedProject->subsidy_team_id && $request->user()->sub_role === 'subsidy_team') {
+                $lockedProject->update(['subsidy_team_id' => $request->user()->id]);
+            }
 
-        ProjectUpdate::create([
-            'project_id' => $project->id,
-            'user_id' => $request->user()->id,
-            'update_text' => strtoupper($portalType) . " subsidy status updated to '{$validated['current_status']}'.",
-            'update_type' => 'subsidy_update',
-        ]);
+            $record = ProjectSubsidyAndCollection::where('project_id', $lockedProject->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$record) {
+                $record = ProjectSubsidyAndCollection::create([
+                    'project_id' => $lockedProject->id,
+                    'central_subsidy_status' => 'not_processed',
+                    'state_subsidy_status' => 'not_processed',
+                ]);
+            }
+
+            $before = $record->toArray();
+
+            $updatePayload = array_filter([
+                'central_app_no' => $validated['central_app_no'] ?? null,
+                'central_subsidy_status' => $validated['central_subsidy_status'] ?? null,
+                'central_portal_stage' => $validated['central_portal_stage'] ?? null,
+                'central_expected_amount' => $validated['central_expected_amount'] ?? null,
+                'central_received_amount' => $validated['central_received_amount'] ?? null,
+                'state_app_no' => $validated['state_app_no'] ?? null,
+                'state_subsidy_status' => $validated['state_subsidy_status'] ?? null,
+                'state_portal_stage' => $validated['state_portal_stage'] ?? null,
+                'state_expected_amount' => $validated['state_expected_amount'] ?? null,
+                'state_received_amount' => $validated['state_received_amount'] ?? null,
+                'collection_remarks' => $validated['collection_remarks'] ?? null,
+                'updated_by_user_id' => $request->user()->id,
+            ], fn ($v) => $v !== null);
+
+            // Force status change detection even if same status or changed; observer runs on updated()
+            $record->update($updatePayload);
+
+            AuditLogService::record($request->user(), 'UPDATED_SUBSIDY_STATUS', 'project_subsidy_and_collections', $record->id, [
+                'project_id' => $lockedProject->id,
+                'before' => $before,
+                'after' => $record->fresh()->toArray(),
+            ]);
+
+            return $record->fresh();
+        });
+
+        Cache::forget('ztrack:admin:overview:v1');
 
         return response()->json([
             'success' => true,
-            'message' => ucfirst($portalType) . ' subsidy status updated.',
-            'subsidy_tracking' => $tracking->fresh(),
-            'project' => $project->fresh('subsidyTrackings'),
-        ]);
-    }
-
-    /**
-     * Stage 7.7: Close project once both Central & State subsidies are disbursed (Admin can force-close if state N/A).
-     */
-    public function closeProject(Request $request, Project $project)
-    {
-        $forceClose = $request->boolean('force_close', false) && $request->user()->role === 'admin';
-        $closed = $this->workflow->closeProjectAfterSubsidies($project, $request->user(), $forceClose);
-
-        return response()->json([
-            'success' => true,
-            'message' => "Project {$closed->custom_id} closed successfully.",
-            'project' => $closed,
+            'message' => 'Subsidy status updated. Collection Team & Admins notified.',
+            'subsidy' => $subsidy,
+            'project' => $project->fresh(['subsidyAndCollection', 'collectionTeam:id,custom_id,name']),
         ]);
     }
 }

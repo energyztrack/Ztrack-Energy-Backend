@@ -52,4 +52,11 @@ $app->singleton(
 |
 */
 
+if (PHP_VERSION_ID >= 80600) {
+    set_error_handler(static fn () => true, E_WARNING);
+    class_exists(\Illuminate\Session\ArraySessionHandler::class);
+    class_exists(\Illuminate\Session\FileSessionHandler::class);
+    restore_error_handler();
+}
+
 return $app;

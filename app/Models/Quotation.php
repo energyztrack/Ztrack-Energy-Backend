@@ -10,61 +10,43 @@ class Quotation extends Model
     use HasFactory;
 
     protected $fillable = [
-        'quotation_number',
-        'user_id',
+        'quote_number',
         'lead_id',
         'project_id',
-        'quotation_type',
-        'customer_name',
-        'customer_mobile',
-        'state',
-        'quote_for',
+        'created_by_user_id',
+        'generated_stage',
+        'capacity_kw',
+        'panel_capacity_wp',
+        'no_of_modules',
+        'inverter_capacity',
         'system_type',
-        'capacity',
+        'quote_for',
+        'state',
         'rate',
-        'maintenance_period',
-        'tata_kit',
-        'battery_type',
-        'battery_backup_hours',
-        'state_subsidy',
-        'central_subsidy',
-        'central_subsidy_amount',
-        'state_subsidy_amount',
-        'total_subsidy',
-        'effective_cost',
-        'monthly_energy_generation',
-        'yearly_energy_generation',
-        'gbi_amount',
-        'five_years_gbi',
-        'yearly_energy_savings',
-        'yearly_gbi_income',
-        'total_yearly_savings',
-        'roi_years',
-        'file_path',
-        'total_amount',
+        'base_amount',
+        'gst_amount',
+        'central_subsidy_est',
+        'state_subsidy_est',
+        'net_payable',
+        'pdf_r2_url',
         'shared_via_whatsapp',
         'whatsapp_shared_at',
+        'calculations_json',
     ];
 
     protected $casts = [
-        'capacity' => 'decimal:2',
+        'capacity_kw' => 'decimal:2',
+        'panel_capacity_wp' => 'integer',
+        'no_of_modules' => 'integer',
         'rate' => 'decimal:2',
-        'battery_backup_hours' => 'integer',
-        'central_subsidy_amount' => 'decimal:2',
-        'state_subsidy_amount' => 'decimal:2',
-        'total_subsidy' => 'decimal:2',
-        'effective_cost' => 'decimal:2',
-        'monthly_energy_generation' => 'decimal:2',
-        'yearly_energy_generation' => 'decimal:2',
-        'gbi_amount' => 'decimal:2',
-        'five_years_gbi' => 'decimal:2',
-        'yearly_energy_savings' => 'decimal:2',
-        'yearly_gbi_income' => 'decimal:2',
-        'total_yearly_savings' => 'decimal:2',
-        'roi_years' => 'decimal:2',
-        'total_amount' => 'decimal:2',
+        'base_amount' => 'decimal:2',
+        'gst_amount' => 'decimal:2',
+        'central_subsidy_est' => 'decimal:2',
+        'state_subsidy_est' => 'decimal:2',
+        'net_payable' => 'decimal:2',
         'shared_via_whatsapp' => 'boolean',
         'whatsapp_shared_at' => 'datetime',
+        'calculations_json' => 'array',
     ];
 
     protected static function boot()
@@ -72,18 +54,18 @@ class Quotation extends Model
         parent::boot();
 
         static::creating(function (Quotation $quotation) {
-            if (empty($quotation->quotation_number)) {
+            if (empty($quotation->quote_number)) {
                 $prefix = 'ZTQ-' . date('Y') . '-';
                 $last = static::orderBy('id', 'desc')->first();
                 $next = $last ? ($last->id + 1) : 1;
-                $quotation->quotation_number = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                $quotation->quote_number = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
             }
         });
     }
 
-    public function user()
+    public function createdBy()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
     public function lead()

@@ -41,6 +41,9 @@ class ApiClient {
   Future<Response<dynamic>> put(String path, {dynamic data}) =>
       _dio.put(path, data: data);
 
+  Future<Response<dynamic>> patch(String path, {dynamic data}) =>
+      _dio.patch(path, data: data);
+
   Future<Response<dynamic>> postMultipart(
     String path, {
     required Map<String, dynamic> fields,

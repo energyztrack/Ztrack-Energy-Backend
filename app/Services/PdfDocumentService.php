@@ -1,0 +1,128 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ConsumerDetailDiscrepancy;
+use App\Models\Lead;
+use App\Models\Project;
+use App\Models\SiteAssessmentForm;
+use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Str;
+
+class PdfDocumentService
+{
+    public function __construct(
+        private R2MediaService $r2
+    ) {}
+
+    /**
+     * Generate Quotation PDF and store on Cloudflare R2.
+     *
+     * @return array{path: string, url: string, size_kb: int, disk: string, calculations: array}
+     */
+    public function generateQuotationPdf(array $payload, User $creator): array
+    {
+        $calculations = QuotationCalculatorService::calculateSubsidies($payload);
+        $binary = QuotationCalculatorService::generatePdfBinary($payload, $creator, $calculations);
+
+        $safeName = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) ($payload['name'] ?? 'consumer'));
+        $path = 'quotations/quotation_' . now()->format('Ymd_His') . '_' . Str::random(6) . '_' . $safeName . '.pdf';
+        $stored = $this->r2->storeBinary($binary, $path);
+
+        return array_merge($stored, ['calculations' => $calculations]);
+    }
+
+    /**
+     * Generate Ztrack Site Assessment Form PDF and upload to Cloudflare R2.
+     *
+     * @return array{path: string, url: string, size_kb: int, disk: string}
+     */
+    public function generateSiteAssessmentPdf(SiteAssessmentForm $form, Lead $lead, User $executive): array
+    {
+        $html = view('pdfs.site_assessment', [
+            'form' => $form,
+            'lead' => $lead,
+            'executive' => $executive,
+            'generatedAt' => now('Asia/Kolkata')->format('d-M-Y h:i:s A') . ' IST',
+        ])->render();
+
+        $binary = $this->renderPdf($html);
+        $path = "leads/{$lead->id}/assessments/site_assessment_{$lead->reference_no}_" . Str::uuid()->toString() . '.pdf';
+
+        return $this->r2->storeBinary($binary, $path);
+    }
+
+    /**
+     * Generate Consumer Detail Discrepancy PDF (Tele-Sales vs On-Site) for Documentation Team and store on R2.
+     *
+     * @return array{path: string, url: string, size_kb: int, disk: string}
+     */
+    public function generateConsumerDiscrepancyPdf(
+        Lead $lead,
+        array $telesalesData,
+        array $onsiteData,
+        array $mismatchedFields,
+        User $executive,
+        ?Project $project = null
+    ): array {
+        $html = view('pdfs.consumer_discrepancy', [
+            'lead' => $lead,
+            'project' => $project,
+            'telesalesData' => $telesalesData,
+            'onsiteData' => $onsiteData,
+            'mismatchedFields' => $mismatchedFields,
+            'executive' => $executive,
+            'generatedAt' => now('Asia/Kolkata')->format('d-M-Y h:i:s A') . ' IST',
+        ])->render();
+
+        $binary = $this->renderPdf($html);
+        $path = "leads/{$lead->id}/discrepancies/consumer_mismatch_{$lead->reference_no}_" . Str::uuid()->toString() . '.pdf';
+
+        return $this->r2->storeBinary($binary, $path);
+    }
+
+    /**
+     * Generate Documentator Compiled Compliance Package PDF and upload to Cloudflare R2.
+     *
+     * @return array{path: string, url: string, size_kb: int, disk: string}
+     */
+    public function generateDocumentatorCompiledPdf(Project $project, User $documentator, ?string $remarks = null): array
+    {
+        $project->load([
+            'lead',
+            'siteAssessmentForm',
+            'kycDocuments',
+            'discrepancies',
+            'equipmentSerials',
+            'installerProofs',
+        ]);
+
+        $html = view('pdfs.documentator_compiled', [
+            'project' => $project,
+            'lead' => $project->lead,
+            'documentator' => $documentator,
+            'remarks' => $remarks,
+            'generatedAt' => now('Asia/Kolkata')->format('d-M-Y h:i:s A') . ' IST',
+        ])->render();
+
+        $binary = $this->renderPdf($html);
+        $path = "projects/{$project->id}/documents/compiled_compliance_{$project->project_code}_" . Str::uuid()->toString() . '.pdf';
+
+        return $this->r2->storeBinary($binary, $path);
+    }
+
+    private function renderPdf(string $html): string
+    {
+        $pdf = Pdf::loadHTML($html);
+        $pdf->setPaper('a4', 'portrait');
+        $pdf->setOptions([
+            'isHtml5ParserEnabled' => true,
+            'isRemoteEnabled' => true,
+            'dpi' => 96,
+            'defaultFont' => 'dejavu sans',
+        ]);
+
+        return $pdf->output();
+    }
+}

@@ -10,9 +10,6 @@ use Kreait\Firebase\Messaging\Notification as FcmNotification;
 
 class FcmNotificationService
 {
-    /**
-     * Record notification in database and dispatch FCM push when token & Firebase config are present.
-     */
     public function notifyUser(User $user, string $title, string $body, array $data = []): bool
     {
         try {
@@ -63,6 +60,19 @@ class FcmNotificationService
 
         foreach ($users as $user) {
             $this->notifyUser($user, $title, $body, $data);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    public function notifyAdminsAndSuperAdmins(string $title, string $body, array $data = []): int
+    {
+        $admins = User::active()->whereIn('role', ['super_admin', 'admin'])->get();
+        $count = 0;
+
+        foreach ($admins as $admin) {
+            $this->notifyUser($admin, $title, $body, $data);
             $count++;
         }
 

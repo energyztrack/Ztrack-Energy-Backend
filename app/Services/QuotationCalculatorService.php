@@ -19,8 +19,14 @@ class QuotationCalculatorService
         $centralSubsidy = $data['centralsubsidy'] ?? 'No';
         $tataKit = $data['tataKit'] ?? 'No';
         $rate = (float) $data['rate'];
+        $panelWp = (int) ($data['panel_capacity_wp'] ?? 550);
+        $noOfModules = (int) ($data['no_of_modules'] ?? max(1, (int) ceil(($capacity * 1000) / max(1, $panelWp))));
 
-        $totalPrice = $capacity * $rate;
+        $totalPrice = round($capacity * $rate, 2);
+        // 12% composite solar GST embedded/extracted cleanly for accounting transparency
+        $baseAmount = round($totalPrice / 1.12, 2);
+        $gstAmount = round($totalPrice - $baseAmount, 2);
+
         $energyGenerationPerMonth = $capacity * 120;
         $energyGenerationPerYear = $energyGenerationPerMonth * 12;
 
@@ -44,7 +50,6 @@ class QuotationCalculatorService
                 $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? 78000 : 0;
                 $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
             } else {
-                // Other states follow central PM Surya Ghar benchmark when enabled
                 $centralSubsidyAmount = ($centralSubsidy === 'Yes')
                     ? ($capacity <= 2 ? $capacity * 30000 : ($capacity < 3 ? 60000 + (($capacity - 2) * 18000) : 78000))
                     : 0;
@@ -80,11 +85,17 @@ class QuotationCalculatorService
         $roiYears = $totalYearlySavings > 0 ? round($effectiveCost / $totalYearlySavings, 2) : 0;
 
         return [
-            'total_price' => round($totalPrice, 2),
+            'base_amount' => $baseAmount,
+            'gst_amount' => $gstAmount,
+            'total_price' => $totalPrice,
             'central_subsidy_amount' => round($centralSubsidyAmount, 2),
             'state_subsidy_amount' => round($stateSubsidyAmount, 2),
             'total_subsidy' => round($totalSubsidy, 2),
             'effective_cost' => round($effectiveCost, 2),
+            'net_payable' => round($effectiveCost, 2),
+            'panel_capacity_wp' => $panelWp,
+            'no_of_modules' => $noOfModules,
+            'inverter_capacity' => $data['inverter_capacity'] ?? ($capacity . ' kW'),
             'monthly_energy_generation' => round($energyGenerationPerMonth, 2),
             'yearly_energy_generation' => round($energyGenerationPerYear, 2),
             'unit_rate' => $unitRate,
@@ -133,30 +144,39 @@ class QuotationCalculatorService
 
     public static function buildWhatsAppShareUrl(Quotation $quotation, ?string $pdfUrl = null): string
     {
-        $phone = preg_replace('/\D+/', '', (string) $quotation->customer_mobile);
+        $lead = $quotation->lead;
+        $rawPhone = $lead?->phone ?? '';
+        $name = $lead?->consumer_name ?? 'Valued Consumer';
+
+        $phone = preg_replace('/\D+/', '', (string) $rawPhone);
         if (strlen($phone) === 10) {
             $phone = '91' . $phone;
         }
 
-        $paymentMode = ((float) $quotation->capacity <= 3.00)
+        $paymentMode = ((float) $quotation->capacity_kw <= 3.00)
             ? 'Pay After Connection (<=3kW)'
             : 'Pre-Payment (>3kW)';
 
+        $totalPrice = (float) $quotation->base_amount + (float) $quotation->gst_amount;
+        $totalSubsidy = (float) $quotation->central_subsidy_est + (float) $quotation->state_subsidy_est;
+        $yearlySavings = (float) ($quotation->calculations_json['total_yearly_savings'] ?? 0);
+
         $lines = [
-            "Hello {$quotation->customer_name},",
+            "Hello {$name},",
             "Thank you for choosing *Ztrack Energy*!",
             "",
-            "*Quotation No:* {$quotation->quotation_number}",
-            "*System:* {$quotation->capacity} kW {$quotation->system_type} ({$quotation->quote_for})",
-            "*Total System Cost:* Rs. " . number_format((float) $quotation->total_amount, 2),
-            "*Total Subsidy:* Rs. " . number_format((float) $quotation->total_subsidy, 2),
-            "*Net Effective Cost:* Rs. " . number_format((float) $quotation->effective_cost, 2),
+            "*Quotation No:* {$quotation->quote_number}",
+            "*System:* {$quotation->capacity_kw} kW {$quotation->system_type} ({$quotation->quote_for})",
+            "*Total System Cost:* Rs. " . number_format($totalPrice, 2),
+            "*Total Subsidy:* Rs. " . number_format($totalSubsidy, 2),
+            "*Net Payable Cost:* Rs. " . number_format((float) $quotation->net_payable, 2),
             "*Payment Plan:* {$paymentMode}",
-            "*Est. Yearly Savings:* Rs. " . number_format((float) $quotation->total_yearly_savings, 2),
+            "*Est. Yearly Savings:* Rs. " . number_format($yearlySavings, 2),
         ];
 
-        if ($pdfUrl) {
-            $lines[] = "*Download PDF:* {$pdfUrl}";
+        $downloadUrl = $pdfUrl ?: $quotation->pdf_r2_url;
+        if ($downloadUrl) {
+            $lines[] = "*Download PDF:* {$downloadUrl}";
         }
 
         return 'https://wa.me/' . $phone . '?text=' . rawurlencode(implode("\n", $lines));

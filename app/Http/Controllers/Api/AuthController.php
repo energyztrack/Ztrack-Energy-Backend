@@ -10,17 +10,25 @@ use Illuminate\Support\Facades\Hash;
 class AuthController extends Controller
 {
     /**
-     * Standard email + password login for Admin & Employees (Web Portal + Mobile App).
+     * Staff & Super Admin/Admin login (Web Portal + Mobile App).
      */
     public function login(Request $request)
     {
         $request->validate([
-            'email' => 'required|email',
+            'email' => 'required_without:phone|nullable|email',
+            'phone' => 'required_without:email|nullable|string|max:15',
             'password' => 'required|string',
             'fcm_token' => 'nullable|string|max:512',
         ]);
 
-        $user = User::where('email', $request->email)->first();
+        $query = User::query();
+        if ($request->filled('email')) {
+            $query->where('email', $request->email);
+        } else {
+            $query->where('phone', $request->phone);
+        }
+
+        $user = $query->with('employeeProfile')->first();
 
         if (!$user || empty($user->password) || !Hash::check($request->password, $user->password)) {
             return response()->json(['message' => 'Invalid credentials'], 401);
@@ -45,17 +53,20 @@ class AuthController extends Controller
     }
 
     /**
-     * 4-digit PIN + phone login specifically for Field Installers (and PIN-enabled employees).
+     * Phone + 4-digit PIN login for Field Installers.
      */
-    public function loginWithPin(Request $request)
+    public function installerPinLogin(Request $request)
     {
+        $pin = $request->input('pin_code', $request->input('pin'));
+        $request->merge(['pin_code' => $pin]);
+
         $request->validate([
             'phone' => 'required|string|regex:/^[0-9]{10,15}$/',
             'pin_code' => 'required|string|regex:/^[0-9]{4}$/',
             'fcm_token' => 'nullable|string|max:512',
         ]);
 
-        $user = User::where('phone', $request->phone)->first();
+        $user = User::with('employeeProfile')->where('phone', $request->phone)->first();
 
         if (!$user || !$user->verifyPin($request->pin_code)) {
             return response()->json(['message' => 'Invalid phone number or 4-digit PIN'], 401);
@@ -79,17 +90,13 @@ class AuthController extends Controller
         ]);
     }
 
-    /**
-     * Register FCM push token for the authenticated user.
-     */
     public function registerFcmToken(Request $request)
     {
         $validated = $request->validate([
             'fcm_token' => 'required|string|max:512',
         ]);
 
-        $user = $request->user();
-        $user->update(['fcm_token' => $validated['fcm_token']]);
+        $request->user()->update(['fcm_token' => $validated['fcm_token']]);
 
         return response()->json([
             'status' => true,
@@ -97,9 +104,6 @@ class AuthController extends Controller
         ]);
     }
 
-    /**
-     * Update preferred language (en / hi) for bilingual Flutter UI.
-     */
     public function updateLanguage(Request $request)
     {
         $validated = $request->validate([
@@ -108,9 +112,6 @@ class AuthController extends Controller
 
         $user = $request->user();
         $user->update(['preferred_language' => $validated['preferred_language']]);
-        if ($user->employeeProfile) {
-            $user->employeeProfile->update(['preferred_language' => $validated['preferred_language']]);
-        }
 
         return response()->json([
             'status' => true,
@@ -129,7 +130,7 @@ class AuthController extends Controller
         return response()->json(['message' => 'Successfully logged out']);
     }
 
-    public function user(Request $request)
+    public function me(Request $request)
     {
         $user = $request->user()->load('employeeProfile');
 
@@ -166,11 +167,11 @@ class AuthController extends Controller
             'role' => $user->role,
             'sub_role' => $user->sub_role,
             'effective_role' => $user->effectiveRole(),
-            'assigned_pincodes' => $user->assigned_pincodes ?? [],
+            'assigned_pincodes' => $user->assigned_pincodes,
             'max_daily_visits' => $user->max_daily_visits,
             'preferred_language' => $user->preferred_language,
             'is_active' => $user->is_active,
-            'has_pin' => !empty($user->pin_code),
+            'has_pin' => !empty($user->pin_hash),
             'employee_profile' => $user->employeeProfile,
             'created_at' => $user->created_at,
         ];
@@ -178,17 +179,18 @@ class AuthController extends Controller
 
     private function getDashboardRoute(User $user): string
     {
-        if ($user->role === 'admin') {
+        if (in_array($user->role, ['super_admin', 'admin'], true)) {
             return '/admin/dashboard';
         }
 
         return match ($user->sub_role) {
-            'tele_sales' => '/tele-sales/dashboard',
-            'sales_executive' => '/sales-executive/dashboard',
+            'tele_sales' => '/telesales/dashboard',
+            'sales_executive' => '/executive/dashboard',
             'installer' => '/installer/dashboard',
             'documentator' => '/documentator/dashboard',
             'subsidy_team' => '/subsidy/dashboard',
-            default => '/dashboard',
+            'collection_team' => '/collection/dashboard',
+            default => '/portal',
         };
     }
 }

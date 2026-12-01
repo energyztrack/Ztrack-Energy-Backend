@@ -26,28 +26,42 @@ class WebPortalTest extends TestCase
         $this->get('/portal')->assertRedirect('/login');
     }
 
-    public function test_authenticated_admin_and_all_web_roles_can_access_web_portal_and_logout(): void
+    public function test_authenticated_super_admin_admin_and_all_web_roles_can_access_web_portal_routes(): void
     {
         $accounts = [
-            ['admin@ztrackenergy.com', 'Admin@12345'],
-            ['telesales@ztrackenergy.com', 'Ztrack@123'],
-            ['sales@ztrackenergy.com', 'Ztrack@123'],
-            ['docs@ztrackenergy.com', 'Ztrack@123'],
-            ['subsidy@ztrackenergy.com', 'Ztrack@123'],
+            ['superadmin@ztrackenergy.com', 'SuperAdmin@12345', '/admin/dashboard'],
+            ['admin@ztrackenergy.com', 'Admin@12345', '/admin/dashboard'],
+            ['telesales@ztrackenergy.com', 'Ztrack@123', '/telesales/dashboard'],
+            ['sales@ztrackenergy.com', 'Ztrack@123', '/executive/dashboard'],
+            ['docs@ztrackenergy.com', 'Ztrack@123', '/portal'],
+            ['subsidy@ztrackenergy.com', 'Ztrack@123', '/portal'],
+            ['collection@ztrackenergy.com', 'Ztrack@123', '/portal'],
         ];
 
-        foreach ($accounts as [$email, $password]) {
+        foreach ($accounts as [$email, $password, $expectedRedirect]) {
             $this->post('/login', [
                 'email' => $email,
                 'password' => $password,
-            ])->assertRedirect('/portal');
+            ])->assertRedirect($expectedRedirect);
 
             $this->get('/portal')
                 ->assertOk()
                 ->assertSee('Ztrack Solar Operations Portal');
 
+            $this->get($expectedRedirect)->assertOk();
+
             $this->post('/logout')->assertRedirect('/login');
         }
+    }
+
+    public function test_role_web_routes_enforce_permissions(): void
+    {
+        $teleSales = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
+        $this->actingAs($teleSales);
+
+        $this->get('/telesales/leads')->assertOk();
+        $this->get('/admin/dashboard')->assertStatus(403);
+        $this->get('/executive/visits')->assertStatus(403);
     }
 
     public function test_deactivated_user_cannot_login_on_web_portal(): void

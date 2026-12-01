@@ -23,12 +23,9 @@ class AppStrings {
   String get supplyChecklist => isHindi ? 'सामग्री जांच सूची (16 आइटम)' : 'Supply Verification (16 Items)';
   String get scanBarcode => isHindi ? 'बारकोड स्कैन करें' : 'Scan Barcode';
   String get barcodeVerified => isHindi ? 'सत्यापित' : 'Verified';
-  String get stagesTitle => isHindi ? '6-चरणीय इंस्टॉलेशन फोटो' : '6-Stage Geo-Tagged Photos';
+  String get stagesTitle => isHindi ? '21-बिंदु इंस्टॉलेशन प्रमाण फोटो' : '21-Point Geo-Tagged Proofs';
   String get captureGeoPhoto => isHindi ? 'GPS फोटो अपलोड करें' : 'Capture GPS Photo';
-  String get voiceNoteTitle => isHindi ? 'वॉइस नोट (अधिकतम 10 सेकंड)' : 'Voice Note (Max 10 sec)';
-  String get startRecording => isHindi ? 'रिकॉर्डिंग शुरू करें' : 'Hold / Tap to Record (10s)';
-  String get stopRecording => isHindi ? 'रिकॉर्डिंग रोकें और भेजें' : 'Stop & Upload';
-  String get securityChequeTitle => isHindi ? 'अंतिम सिक्योरिटी चेक अपलोड' : 'Final Security Cheque Gate';
+  String get securityChequeTitle => isHindi ? 'सिक्योरिटी चेक फोटो (राज्य एवं केंद्र)' : 'Security Cheque Photos (State & Central)';
   String get securityChequeLocked => isHindi
       ? 'पहले सभी 4 बारकोड स्कैन और सभी 6 फोटो चरण पूरे करें।'
       : 'Complete all 4 barcode scans and all 6 stage photos to unlock.';
@@ -40,6 +37,7 @@ class AppStrings {
   String get salesExecTitle => isHindi ? 'साइट विजिट शेड्यूल' : 'Assigned Site Visits';
   String get documentatorTitle => isHindi ? 'दस्तावेज़ और नोटरी डेस्क' : 'Documentator Desk';
   String get subsidyTitle => isHindi ? 'दोहरी सब्सिडी ट्रैकर' : 'Dual Subsidy Tracker';
+  String get collectionTitle => isHindi ? 'सब्सिडी संग्रह और मिलान' : 'Collection Reconciliation';
   String get adminTitle => isHindi ? 'एडमिन ओवरसाइट' : 'Admin Oversight';
 }
 

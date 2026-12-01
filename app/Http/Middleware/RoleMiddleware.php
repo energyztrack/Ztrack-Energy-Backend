@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\Auth;
 class RoleMiddleware
 {
     /**
-     * Handle an incoming request using Spatie roles with Ztrack effectiveRole fallback.
-     * Supports comma-separated or pipe-separated roles (e.g. role:admin,tele_sales or role:admin|tele_sales).
+     * Handle an incoming request for top-level roles (`super_admin`, `admin`, `employee`, etc.).
+     * Supports comma-separated or pipe-separated roles.
      */
     public function handle(Request $request, Closure $next, ...$roles)
     {
@@ -24,7 +24,6 @@ class RoleMiddleware
             return response()->json(['message' => 'Account is deactivated. Please contact admin.'], 403);
         }
 
-        // Support pipe-separated roles (Spatie syntax) as well as comma-separated params
         $allowedRoles = [];
         foreach ($roles as $roleParam) {
             foreach (explode('|', $roleParam) as $part) {
@@ -35,16 +34,25 @@ class RoleMiddleware
             }
         }
 
-        // Admin always has full oversight unless restricted otherwise, and also check explicit match
-        if ($user->role === 'admin' || (method_exists($user, 'hasRole') && $user->hasRole('admin'))) {
-            return $next($request);
-        }
-
-        if (method_exists($user, 'hasAnyRole') && $user->hasAnyRole($allowedRoles)) {
+        // super_admin has unrestricted top-level access
+        if ($user->role === 'super_admin' || (method_exists($user, 'hasRole') && $user->hasRole('super_admin'))) {
             return $next($request);
         }
 
         if (in_array($user->role, $allowedRoles, true) || in_array($user->effectiveRole(), $allowedRoles, true)) {
+            return $next($request);
+        }
+
+        // admin has full operational access unless the route is restricted exclusively to super_admin
+        $isSuperAdminOnly = count($allowedRoles) > 0
+            && in_array('super_admin', $allowedRoles, true)
+            && !in_array('admin', $allowedRoles, true);
+
+        if ($user->role === 'admin' && !$isSuperAdminOnly) {
+            return $next($request);
+        }
+
+        if (method_exists($user, 'hasAnyRole') && $user->hasAnyRole($allowedRoles)) {
             return $next($request);
         }
 

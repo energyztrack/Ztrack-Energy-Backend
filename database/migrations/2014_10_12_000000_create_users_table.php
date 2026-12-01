@@ -13,23 +13,21 @@ return new class extends Migration
             $table->string('custom_id', 20)->nullable()->unique();
             $table->string('name');
             $table->string('email')->nullable()->unique();
-            $table->string('phone', 15)->nullable()->unique();
+            $table->string('phone', 15)->unique();
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password')->nullable();
-            $table->enum('role', ['admin', 'employee'])->default('employee');
+            $table->string('pin_hash', 255)->nullable();
+            $table->enum('role', ['super_admin', 'admin', 'employee'])->default('employee');
             $table->enum('sub_role', [
                 'tele_sales',
                 'sales_executive',
                 'installer',
                 'documentator',
                 'subsidy_team',
+                'collection_team',
             ])->nullable();
-            $table->json('assigned_pincodes')->nullable();
-            $table->unsignedInteger('max_daily_visits')->default(5);
-            $table->string('pin_code', 255)->nullable(); // Hashed 4-digit PIN for installer login
-            $table->string('fcm_token', 512)->nullable();
             $table->enum('preferred_language', ['en', 'hi'])->default('en');
-            $table->string('profile_photo')->nullable();
+            $table->string('fcm_token', 512)->nullable();
             $table->boolean('is_active')->default(true);
             $table->rememberToken();
             $table->timestamps();

@@ -14,12 +14,19 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes, HasRoles;
 
+    public const ROLES = [
+        'super_admin',
+        'admin',
+        'employee',
+    ];
+
     public const SUB_ROLES = [
         'tele_sales',
         'sales_executive',
         'installer',
         'documentator',
         'subsidy_team',
+        'collection_team',
     ];
 
     protected $fillable = [
@@ -28,27 +35,22 @@ class User extends Authenticatable
         'email',
         'phone',
         'password',
+        'pin_hash',
         'role',
         'sub_role',
-        'assigned_pincodes',
-        'max_daily_visits',
-        'pin_code',
-        'fcm_token',
         'preferred_language',
-        'profile_photo',
+        'fcm_token',
         'is_active',
     ];
 
     protected $hidden = [
         'password',
-        'pin_code',
+        'pin_hash',
         'remember_token',
     ];
 
     protected $casts = [
         'email_verified_at' => 'datetime',
-        'assigned_pincodes' => 'array',
-        'max_daily_visits' => 'integer',
         'is_active' => 'boolean',
     ];
 
@@ -58,7 +60,11 @@ class User extends Authenticatable
 
         static::creating(function (User $user) {
             if (empty($user->custom_id)) {
-                $prefix = $user->role === 'admin' ? 'SRA' : 'SRE';
+                $prefix = match ($user->role) {
+                    'super_admin' => 'SRS',
+                    'admin' => 'SRA',
+                    default => 'SRE',
+                };
                 $lastUser = static::withTrashed()
                     ->where('custom_id', 'like', $prefix . '%')
                     ->orderBy('id', 'desc')
@@ -73,21 +79,23 @@ class User extends Authenticatable
         });
     }
 
-    /**
-     * Effective role slug used across Ztrack RBAC & Flutter navigation.
-     */
     public function effectiveRole(): string
     {
-        if ($this->role === 'admin') {
-            return 'admin';
+        if (in_array($this->role, ['super_admin', 'admin'], true)) {
+            return $this->role;
         }
 
         return $this->sub_role ?: 'employee';
     }
 
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === 'super_admin';
+    }
+
     public function isAdmin(): bool
     {
-        return $this->role === 'admin';
+        return in_array($this->role, ['super_admin', 'admin'], true);
     }
 
     public function hasSubRole(string ...$subRoles): bool
@@ -101,20 +109,30 @@ class User extends Authenticatable
 
     public function verifyPin(string $pin): bool
     {
-        if (empty($this->pin_code)) {
+        if (empty($this->pin_hash)) {
             return false;
         }
 
-        if (strlen($this->pin_code) === 4) {
-            return hash_equals($this->pin_code, $pin);
+        if (strlen($this->pin_hash) === 4) {
+            return hash_equals($this->pin_hash, $pin);
         }
 
-        return Hash::check($pin, $this->pin_code);
+        return Hash::check($pin, $this->pin_hash);
     }
 
     public function setPin(string $pin): void
     {
-        $this->pin_code = Hash::make($pin);
+        $this->pin_hash = Hash::make($pin);
+    }
+
+    public function getAssignedPincodesAttribute(): array
+    {
+        return $this->employeeProfile?->assigned_pincodes ?? [];
+    }
+
+    public function getMaxDailyVisitsAttribute(): int
+    {
+        return (int) ($this->employeeProfile?->max_daily_visits ?? 5);
     }
 
     public function employeeProfile()
@@ -124,37 +142,42 @@ class User extends Authenticatable
 
     public function teleSalesLeads()
     {
-        return $this->hasMany(Lead::class, 'assigned_tele_sales_id');
+        return $this->hasMany(Lead::class, 'tele_sales_id');
     }
 
     public function salesExecutiveLeads()
     {
-        return $this->hasMany(Lead::class, 'assigned_sales_exec_id');
-    }
-
-    public function assignedProjects()
-    {
-        return $this->hasMany(Project::class, 'assigned_to');
+        return $this->hasMany(Lead::class, 'sales_executive_id');
     }
 
     public function installerProjects()
     {
-        return $this->hasMany(Project::class, 'assigned_installer_id');
+        return $this->hasMany(Project::class, 'installer_id');
     }
 
     public function documentatorProjects()
     {
-        return $this->hasMany(Project::class, 'assigned_documentator_id');
+        return $this->hasMany(Project::class, 'documentator_id');
     }
 
     public function subsidyProjects()
     {
-        return $this->hasMany(Project::class, 'assigned_subsidy_user_id');
+        return $this->hasMany(Project::class, 'subsidy_team_id');
+    }
+
+    public function collectionProjects()
+    {
+        return $this->hasMany(Project::class, 'collection_team_id');
     }
 
     public function quotations()
     {
-        return $this->hasMany(Quotation::class);
+        return $this->hasMany(Quotation::class, 'created_by_user_id');
+    }
+
+    public function auditLogs()
+    {
+        return $this->hasMany(AuditLog::class);
     }
 
     public function dailyVisitCount(?string $date = null): int
@@ -162,9 +185,14 @@ class User extends Authenticatable
         $targetDate = $date ?: now()->toDateString();
 
         return $this->salesExecutiveLeads()
-            ->whereDate('visit_scheduled_date', $targetDate)
-            ->whereNotIn('status', ['lost', 'reverted'])
+            ->whereDate('scheduled_visit_date', $targetDate)
+            ->whereNotIn('current_stage', ['lost', 'follow_up'])
             ->count();
+    }
+
+    public function totalVisitsAssignedCount(): int
+    {
+        return $this->salesExecutiveLeads()->count();
     }
 
     public function hasVisitCapacity(?string $date = null): bool
@@ -184,23 +212,12 @@ class User extends Authenticatable
 
     public function scopeByPincode($query, string $pincode)
     {
-        if ($query->getConnection()->getDriverName() === 'sqlite') {
-            return $query->where('assigned_pincodes', 'like', '%"' . $pincode . '"%');
-        }
-
-        return $query->whereJsonContains('assigned_pincodes', $pincode);
-    }
-
-    public function scopeAvailable($query, ?string $date = null)
-    {
-        $targetDate = $date ?: now()->toDateString();
-
-        return $query->active()
-            ->where(function ($q) use ($targetDate) {
-                $q->whereRaw(
-                    '(SELECT COUNT(*) FROM leads WHERE leads.assigned_sales_exec_id = users.id AND DATE(leads.visit_scheduled_date) = ? AND leads.status NOT IN (?, ?) AND leads.deleted_at IS NULL) < users.max_daily_visits',
-                    [$targetDate, 'lost', 'reverted']
-                );
-            });
+        return $query->whereHas('employeeProfile', function ($q) use ($pincode) {
+            if ($q->getConnection()->getDriverName() === 'sqlite') {
+                $q->where('assigned_pincodes', 'like', '%"' . $pincode . '"%');
+            } else {
+                $q->whereJsonContains('assigned_pincodes', $pincode);
+            }
+        });
     }
 }

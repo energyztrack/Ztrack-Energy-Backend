@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\ConsumerDetailDiscrepancy;
 use App\Models\InventoryItem;
 use App\Models\Lead;
 use App\Models\Project;
-use App\Models\ProjectStage;
+use App\Models\ProjectInstallerProof;
 use App\Models\User;
+use App\Services\R2MediaService;
 use Database\Seeders\InventorySeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\UserSeeder;
@@ -23,7 +25,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('public');
+        Storage::fake('r2');
         $this->seed([
             RolePermissionSeeder::class,
             UserSeeder::class,
@@ -33,20 +35,20 @@ class ZtrackEndToEndWorkflowTest extends TestCase
 
     public function test_capacity_payment_gate_enforces_post_connection_and_pre_payment(): void
     {
-        $res3kw = $this->postJson('/api/leads', [
+        $res3kw = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Rohan Sharma',
-            'consumer_phone' => '9811111111',
-            'consumer_address' => 'Sector 62, Noida',
+            'phone' => '9811111111',
+            'address' => 'Sector 62, Noida',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
         ]);
         $res3kw->assertCreated()
             ->assertJsonPath('lead.payment_mode', 'post_connection');
 
-        $res5kw = $this->postJson('/api/leads', [
+        $res5kw = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Meera Singh',
-            'consumer_phone' => '9822222222',
-            'consumer_address' => 'Sector 18, Noida',
+            'phone' => '9822222222',
+            'address' => 'Sector 18, Noida',
             'pincode' => '201301',
             'capacity_kw' => 5.00,
         ]);
@@ -54,357 +56,495 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertJsonPath('lead.payment_mode', 'pre_payment');
     }
 
-    public function test_installer_can_login_with_four_digit_pin_and_rbac_blocks_cross_role_access(): void
+    public function test_super_admin_admin_governance_installer_pin_and_audio_purge(): void
     {
-        $pinRes = $this->postJson('/api/login/pin', [
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $installer = User::where('sub_role', 'installer')->firstOrFail();
+
+        // Installer PIN login on /api/installer/pin-login
+        $this->postJson('/api/installer/pin-login', [
             'phone' => '9999000005',
             'pin_code' => '1234',
-        ]);
-        $pinRes->assertOk()
-            ->assertJsonPath('user.effective_role', 'installer');
+        ])->assertOk()->assertJsonPath('user.effective_role', 'installer');
 
-        $this->postJson('/api/login/pin', [
+        $this->postJson('/api/installer/pin-login', [
             'phone' => '9999000005',
             'pin_code' => '9999',
         ])->assertStatus(401);
 
-        $installer = User::where('sub_role', 'installer')->first();
+        // Audio recording endpoint completely purged
         Sanctum::actingAs($installer);
+        $this->postJson('/api/installer/projects/1/voice-note', [])->assertStatus(404);
 
-        // Installer must be blocked from Admin & Tele-Sales routes
-        $this->getJson('/api/admin/kpis')->assertStatus(403);
-        $this->getJson('/api/tele-sales/leads')->assertStatus(403);
-    }
+        // Installer blocked from Admin, Super Admin, Tele-Sales, Collection
+        $this->getJson('/api/admin/overview')->assertStatus(403);
+        $this->getJson('/api/super-admin/audit-logs')->assertStatus(403);
+        $this->getJson('/api/telesales/leads')->assertStatus(403);
+        $this->getJson('/api/collection/projects')->assertStatus(403);
 
-    public function test_pincode_and_daily_occupancy_routing_and_revert_flow(): void
-    {
-        $teleSales = User::where('sub_role', 'tele_sales')->first();
-        $noidaExec = User::where('email', 'sales@ztrackenergy.com')->first();
-        $lucknowExec = User::where('email', 'sales.lko@ztrackenergy.com')->first();
+        // Admin blocked from Super Admin exclusive routes and cannot delete another admin
+        Sanctum::actingAs($admin);
+        $this->getJson('/api/super-admin/admins')->assertStatus(403);
+        $this->getJson('/api/super-admin/audit-logs')->assertStatus(403);
+        $this->deleteJson("/api/admin/employees/{$superAdmin->id}")->assertStatus(403);
 
-        $leadRes = $this->postJson('/api/leads', [
-            'consumer_name' => 'Karan Kapoor',
-            'consumer_phone' => '9833333333',
-            'consumer_address' => 'Block C, Noida',
-            'pincode' => '201301',
-            'capacity_kw' => 4.00,
+        // Super Admin creates & deletes Admin + adds dynamic form field + checks audit logs
+        Sanctum::actingAs($superAdmin);
+        $newAdminRes = $this->postJson('/api/super-admin/admins', [
+            'name' => 'Regional Ops Admin',
+            'email' => 'regional.admin@ztrackenergy.com',
+            'phone' => '9899007777',
+            'password' => 'AdminPass@123',
         ])->assertCreated();
 
-        $leadId = $leadRes->json('lead.id');
+        $newAdminId = $newAdminRes->json('admin.id');
+        $this->getJson('/api/super-admin/admins')->assertOk();
+
+        $formRes = $this->postJson('/api/super-admin/form-definitions', [
+            'form_name' => 'site_assessment_form',
+            'field_key' => 'earthing_soil_type',
+            'field_label' => 'Earthing Soil Type',
+            'field_type' => 'text',
+            'is_required' => false,
+        ])->assertCreated();
+
+        $formId = $formRes->json('form_definition.id');
+        $this->putJson("/api/super-admin/form-definitions/{$formId}", ['is_required' => true])->assertOk();
+        $this->putJson("/api/super-admin/form-definitions/{$formId}", ['is_active' => false])->assertOk();
+
+        $this->deleteJson("/api/super-admin/admins/{$newAdminId}")->assertOk();
+
+        $this->getJson('/api/super-admin/audit-logs')
+            ->assertOk()
+            ->assertJsonFragment(['action' => 'CREATED_ADMIN'])
+            ->assertJsonFragment(['action' => 'DELETED_ADMIN']);
+    }
+
+    public function test_pincode_daily_occupancy_routing_and_postpone_follow_up(): void
+    {
+        $teleSales = User::where('sub_role', 'tele_sales')->firstOrFail();
+        $noidaExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $lucknowExec = User::where('email', 'sales.lko@ztrackenergy.com')->firstOrFail();
+
+        $leadId = $this->postJson('/api/public/inquiry', [
+            'consumer_name' => 'Karan Kapoor',
+            'phone' => '9833333333',
+            'address' => 'Block C, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 4.00,
+        ])->assertCreated()->json('lead.id');
+
         Sanctum::actingAs($teleSales);
 
-        // Cannot assign Lucknow exec to Noida pincode 201301
-        $this->postJson("/api/tele-sales/leads/{$leadId}/assign-visit", [
+        // Direct call lead creation
+        $this->postJson('/api/telesales/leads', [
+            'consumer_name' => 'Direct Call Lead',
+            'phone' => '9833333399',
+            'address' => 'Sector 15, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 2.50,
+        ])->assertCreated()->assertJsonPath('lead.source', 'tele_sales_call');
+
+        // Pincode mismatch rejected
+        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
             'sales_executive_id' => $lucknowExec->id,
-            'visit_scheduled_date' => now()->toDateString(),
+            'scheduled_visit_date' => now()->toDateString(),
         ])->assertStatus(422);
 
-        // Valid pincode assignment succeeds and notifies exec
-        $this->postJson("/api/tele-sales/leads/{$leadId}/assign-visit", [
+        // Valid assignment succeeds and notifies exec
+        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
             'sales_executive_id' => $noidaExec->id,
-            'visit_scheduled_date' => now()->toDateString(),
+            'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 
         $this->assertDatabaseHas('notifications', ['notifiable_id' => $noidaExec->id]);
 
-        // Enforce daily occupancy limit
-        $noidaExec->update(['max_daily_visits' => 1]);
+        // Daily occupancy limit check
+        $noidaExec->employeeProfile->update(['max_daily_visits' => 1]);
         $secondLead = Lead::create([
+            'source' => 'website_form',
             'consumer_name' => 'Anita Verma',
-            'consumer_phone' => '9844444444',
-            'consumer_address' => 'Sector 50, Noida',
+            'phone' => '9844444444',
+            'address' => 'Sector 50, Noida',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
-            'payment_mode' => 'post_connection',
+            'connection_type' => 'domestic',
         ]);
 
-        $this->postJson("/api/tele-sales/leads/{$secondLead->id}/assign-visit", [
+        $this->postJson("/api/telesales/leads/{$secondLead->id}/assign-visit", [
             'sales_executive_id' => $noidaExec->id,
-            'visit_scheduled_date' => now()->toDateString(),
+            'scheduled_visit_date' => now()->toDateString(),
         ])->assertStatus(422);
 
-        // Sales Exec reverts first lead back to Tele-Sales
+        // Sales Exec postpones visit -> follow_up + tele_sales
         Sanctum::actingAs($noidaExec);
-        $this->postJson("/api/sales-executive/leads/{$leadId}/revert", [
+        $this->postJson("/api/executive/visits/{$leadId}/follow-up", [
             'callback_date' => now()->addDays(2)->toDateString(),
             'reason' => 'price_concern',
             'remarks' => 'Customer wants revised quote next week.',
         ])->assertOk();
 
-        $this->assertDatabaseHas('leads', ['id' => $leadId, 'status' => 'reverted']);
+        $this->assertDatabaseHas('leads', [
+            'id' => $leadId,
+            'current_stage' => 'follow_up',
+            'active_team' => 'tele_sales',
+        ]);
         $this->assertDatabaseHas('lead_follow_ups', ['lead_id' => $leadId, 'status' => 'pending']);
     }
 
-    public function test_full_end_to_end_solar_lifecycle_from_inquiry_to_dual_subsidy_close(): void
+    public function test_full_end_to_end_lifecycle_r2_discrepancy_inventory_alerts_and_reconciliation(): void
     {
-        $teleSales = User::where('sub_role', 'tele_sales')->first();
-        $salesExec = User::where('email', 'sales@ztrackenergy.com')->first();
-        $installer = User::where('sub_role', 'installer')->first();
-        $documentator = User::where('sub_role', 'documentator')->first();
-        $subsidyUser = User::where('sub_role', 'subsidy_team')->first();
-        $admin = User::where('role', 'admin')->first();
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $admin = User::where('role', 'admin')->firstOrFail();
+        $teleSales = User::where('sub_role', 'tele_sales')->firstOrFail();
+        $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $installer = User::where('sub_role', 'installer')->firstOrFail();
+        $documentator = User::where('sub_role', 'documentator')->firstOrFail();
+        $subsidyUser = User::where('sub_role', 'subsidy_team')->firstOrFail();
+        $collectionUser = User::where('sub_role', 'collection_team')->firstOrFail();
 
-        // 1. Consumer submits inquiry
-        $leadId = $this->postJson('/api/leads', [
+        // 1. Public inquiry (Tele-Sales baseline)
+        $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Suresh Chandra',
-            'consumer_phone' => '9876543210',
-            'consumer_address' => 'D-42, Sector 62, Noida',
+            'phone' => '9876543210',
+            'address' => 'D-42, Sector 62, Noida',
             'state' => 'UP',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
+            'connection_type' => 'domestic',
         ])->assertCreated()->json('lead.id');
 
-        // 2. Tele-Sales generates initial quote & assigns visit
+        // 2. Tele-Sales quote & visit assignment
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/tele-sales/leads/{$leadId}/quotation", ['rate' => 55000])
+        $this->postJson("/api/telesales/leads/{$leadId}/quotation", ['rate' => 55000])
             ->assertCreated()
-            ->assertJsonStructure(['pdf_url', 'whatsapp_share_url', 'calculations']);
+            ->assertJsonStructure(['pdf_r2_url', 'download_url', 'whatsapp_share_url', 'calculations']);
 
-        $this->postJson("/api/tele-sales/leads/{$leadId}/assign-visit", [
+        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
             'sales_executive_id' => $salesExec->id,
-            'visit_scheduled_date' => now()->toDateString(),
+            'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 
-        // 3. Sales Executive gate checks
+        // 3. Sales Executive selfie gate, R2 geotag overlay, on-site quote & discrepancy detection
         Sanctum::actingAs($salesExec);
-        // Gate blocks proceed-to-installation before GPS selfie
-        $this->postJson("/api/sales-executive/leads/{$leadId}/proceed-to-installation", [])
-            ->assertStatus(422);
+        $this->postJson("/api/executive/visits/{$leadId}/submit-assessment", [])->assertStatus(422);
 
-        // Upload mandatory GPS selfie
-        $selfieRes = $this->post("/api/sales-executive/leads/{$leadId}/site-selfie", [
+        $selfieRes = $this->post("/api/executive/visits/{$leadId}/validate-selfie", [
             'selfie' => UploadedFile::fake()->image('selfie.jpg', 1800, 1200),
             'latitude' => 28.6279,
             'longitude' => 77.3649,
-        ], ['Accept' => 'application/json']);
-        $selfieRes->assertOk();
-        $this->assertLessThanOrEqual(300, $selfieRes->json('size_kb'));
-
-        // On-site quotation + WhatsApp share
-        $quoteId = $this->postJson("/api/sales-executive/leads/{$leadId}/quotation", ['rate' => 54000])
-            ->assertCreated()
-            ->json('quotation_id');
-        $this->postJson("/api/quotations/{$quoteId}/share-whatsapp")
-            ->assertOk()
-            ->assertJsonPath('quotation.shared_via_whatsapp', true);
-
-        // Proceed to Installation with full KYC, building/roof photos, signature & Ztrack Site Assessment
-        $convertRes = $this->post("/api/sales-executive/leads/{$leadId}/proceed-to-installation", [
-            'electricity_bill' => UploadedFile::fake()->image('bill.jpg', 800, 600),
-            'cancelled_cheque_1' => UploadedFile::fake()->image('chq1.jpg', 800, 600),
-            'cancelled_cheque_2' => UploadedFile::fake()->image('chq2.jpg', 800, 600),
-            'aadhaar_card' => UploadedFile::fake()->image('aadhaar.jpg', 800, 600),
-            'pan_card' => UploadedFile::fake()->image('pan.jpg', 800, 600),
-            'consumer_signature' => UploadedFile::fake()->image('sig.png', 300, 120),
-            'building_photo' => UploadedFile::fake()->image('building.jpg', 1200, 900),
-            'roof_photo' => UploadedFile::fake()->image('roof.jpg', 1200, 900),
-            'roof_type' => 'rcc_flat',
-            'roof_area_sqft' => 450,
-            'discom_name' => 'PVVNL',
-            'sanctioned_load_kw' => 3.0,
-            'meter_phase' => 'single_phase',
-        ], ['Accept' => 'application/json']);
-
-        $convertRes->assertCreated();
-        $projectId = $convertRes->json('project.id');
-
-        $project = Project::findOrFail($projectId);
-        $this->assertEquals(6, $project->stages()->count());
-        $this->assertEquals(20, $project->workOrderChecklists()->count());
-        $this->assertEquals(2, $project->subsidyTrackings()->count());
-
-        // 4. Installer workflow
-        Sanctum::actingAs($installer);
-
-        // Cannot upload structure photo before scanning all 4 barcodes
-        $this->post("/api/installer/projects/{$projectId}/stages/structure/photo", [
-            'photo' => UploadedFile::fake()->image('structure.jpg', 1000, 800),
-            'latitude' => 28.6279,
-            'longitude' => 77.3649,
-        ], ['Accept' => 'application/json'])->assertStatus(422);
-
-        // Scan 4 mandatory barcodes (panel, inverter, acdb, dcdb)
-        $barcodes = [
-            1 => 'ZTPNL-550W-0001',
-            2 => 'ZTINV-3KW-0001',
-            3 => 'ZTACDB-1PH-0001',
-            4 => 'ZTDCDB-1IN1OUT-0001',
-        ];
-        foreach ($barcodes as $itemNo => $serial) {
-            $this->postJson("/api/installer/projects/{$projectId}/scan-barcode", [
-                'item_number' => $itemNo,
-                'barcode_serial' => $serial,
-            ])->assertOk();
-        }
-
-        // Duplicate barcode on another project must be rejected
-        $otherProject = Project::factory()->create(['assigned_installer_id' => $installer->id]);
-        $this->postJson("/api/installer/projects/{$otherProject->id}/scan-barcode", [
-            'item_number' => 1,
-            'barcode_serial' => 'ZTPNL-550W-0001',
-        ])->assertStatus(422);
-
-        // Verify 16 supply items
-        $supplyItems = collect(range(5, 20))->map(fn ($n) => ['item_number' => $n, 'is_verified' => true])->all();
-        $this->postJson("/api/installer/projects/{$projectId}/supply-checklist", ['items' => $supplyItems])
-            ->assertOk();
-
-        // Security cheque locked until all 6 stage photos are complete
-        $this->post("/api/installer/projects/{$projectId}/security-cheque", [
-            'cheque_number' => 'CHQ998877',
-            'photo' => UploadedFile::fake()->image('cheque.jpg', 900, 600),
-        ], ['Accept' => 'application/json'])->assertStatus(422);
-
-        // Upload all 6 geo-tagged stage photos
-        foreach (ProjectStage::SOLAR_STAGES as $stage) {
-            $res = $this->post("/api/installer/projects/{$projectId}/stages/{$stage['stage_key']}/photo", [
-                'photo' => UploadedFile::fake()->image($stage['stage_key'] . '.jpg', 1200, 900),
-                'latitude' => 28.6280,
-                'longitude' => 77.3650,
-            ], ['Accept' => 'application/json']);
-            $res->assertOk();
-            $this->assertLessThanOrEqual(300, $res->json('size_kb'));
-        }
-
-        // Voice note validation (>10s rejected, <=10s accepted)
-        $this->post("/api/installer/projects/{$projectId}/voice-note", [
-            'voice_note' => UploadedFile::fake()->create('long.mp3', 200, 'audio/mpeg'),
-            'duration_seconds' => 15,
-        ], ['Accept' => 'application/json'])->assertStatus(422);
-
-        $this->post("/api/installer/projects/{$projectId}/voice-note", [
-            'voice_note' => UploadedFile::fake()->create('ok.mp3', 120, 'audio/mpeg'),
-            'duration_seconds' => 8,
-            'stage_key' => 'completed_site',
         ], ['Accept' => 'application/json'])->assertOk();
 
-        // Capture Security Cheque -> auto-transfers to Documentators
-        $this->post("/api/installer/projects/{$projectId}/security-cheque", [
-            'cheque_number' => 'CHQ998877',
-            'bank_name' => 'HDFC Bank',
-            'photo' => UploadedFile::fake()->image('cheque.jpg', 900, 600),
+        $this->assertLessThanOrEqual(300, $selfieRes->json('size_kb'));
+        $this->assertStringContainsString('Lat: 28.627900 | Lng: 77.364900 |', $selfieRes->json('stamp_text'));
+        $this->assertStringEndsWith(' IST', $selfieRes->json('stamp_text'));
+
+        $r2 = app(R2MediaService::class);
+        Storage::disk('r2')->assertExists($r2->extractPathFromUrl($selfieRes->json('executive_selfie_r2_url')));
+
+        $quoteRes = $this->postJson("/api/executive/visits/{$leadId}/quotation", ['rate' => 54000])
+            ->assertCreated();
+        $quoteId = $quoteRes->json('quotation_id');
+
+        // Signed R2 media download check
+        $this->get($quoteRes->json('download_url'))->assertOk();
+        $this->get("/downloads/media/quotation/{$quoteId}")->assertStatus(403);
+
+        // Submit assessment with intentional consumer name & address mismatch vs Tele-Sales baseline
+        $convertRes = $this->post("/api/executive/visits/{$leadId}/submit-assessment", [
+            'aadhaar_front' => UploadedFile::fake()->image('aadhaar_f.jpg', 800, 600),
+            'aadhaar_back' => UploadedFile::fake()->image('aadhaar_b.jpg', 800, 600),
+            'pan_front' => UploadedFile::fake()->image('pan.jpg', 800, 600),
+            'cancelled_cheque_image' => UploadedFile::fake()->image('cheque.jpg', 800, 600),
+            'electricity_bill_pdf' => UploadedFile::fake()->create('bill.pdf', 150, 'application/pdf'),
+            'vendor_customer_agreement_pdf' => UploadedFile::fake()->create('agreement.pdf', 180, 'application/pdf'),
+            'installation_site_image' => UploadedFile::fake()->image('site.jpg', 1200, 900),
+            'consumer_signature_image' => UploadedFile::fake()->image('sig.png', 300, 120),
+            'site_consumer_name' => 'Suresh Chandra Verma', // Mismatch!
+            'site_phone' => '9876543210',
+            'site_address' => 'D-42A, Sector 62, Noida', // Mismatch!
+            'site_connection_type' => 'domestic',
+            'roof_type' => 'rcc_flat',
+            'no_of_floors' => 2,
+            'project_capacity' => 3.00,
+            'no_of_modules' => 6,
+            'module_wp' => 550,
+            'inverter_capacity' => '3 kW',
+            'inverter_make' => 'Sungrow',
+            'module_make' => 'Tata Power Solar',
+            'approved_quote_id' => $quoteId,
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $convertRes->assertJsonPath('discrepancy_detected', true);
+        $projectId = $convertRes->json('project.id');
+
+        // Original leads baseline preserved untouched
+        $this->assertDatabaseHas('leads', [
+            'id' => $leadId,
+            'consumer_name' => 'Suresh Chandra',
+            'address' => 'D-42, Sector 62, Noida',
+            'current_stage' => 'installers_onsite',
+            'active_team' => 'installer',
+        ]);
+
+        // Discrepancy PDF created on R2
+        $discrepancy = ConsumerDetailDiscrepancy::where('lead_id', $leadId)->firstOrFail();
+        $this->assertEquals(['consumer_name', 'address'], $discrepancy->mismatched_fields);
+        Storage::disk('r2')->assertExists($r2->extractPathFromUrl($discrepancy->discrepancy_pdf_r2_url));
+
+        // 4. Admin Inventory Resupply + Installer Equipment Serial Auto-Deduction + 21 Proofs
+        Sanctum::actingAs($admin);
+        $panelSku = InventoryItem::where('category', 'solar_panel')->firstOrFail();
+        $initialQty = $panelSku->available_quantity;
+
+        $this->postJson("/api/admin/inventory/{$panelSku->id}/resupply", [
+            'resupply_quantity' => 25,
+            'supplier_invoice_no' => 'INV-2026-991',
+            'remarks' => 'New Tata 550W batch',
+        ])->assertOk()->assertJsonPath('item.available_quantity', $initialQty + 25);
+
+        $this->assertDatabaseHas('inventory_transactions', [
+            'inventory_item_id' => $panelSku->id,
+            'transaction_type' => 'resupply_in',
+            'quantity_change' => 25,
+            'balance_after' => $initialQty + 25,
+        ]);
+
+        Sanctum::actingAs($installer);
+        $serialRes = $this->post("/api/installer/projects/{$projectId}/equipment-serials", [
+            'inventory_item_id' => $panelSku->id,
+            'equipment_type' => 'solar_panel',
+            'panel_capacity_wp' => 550,
+            'make_and_type' => 'Tata Power Solar TP550M',
+            'serial_number' => 'ZTPNL-SITE-001',
+            'quantity_used' => 6,
+            'equipment_photo' => UploadedFile::fake()->image('panel_serial.jpg', 1000, 800),
+            'latitude' => 28.6281,
+            'longitude' => 77.3651,
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $serialRes->assertJsonPath('inventory_balance_after', $initialQty + 25 - 6);
+        $this->assertDatabaseHas('inventory_transactions', [
+            'inventory_item_id' => $panelSku->id,
+            'project_id' => $projectId,
+            'transaction_type' => 'installer_out',
+            'quantity_change' => -6,
+            'balance_after' => $initialQty + 25 - 6,
+        ]);
+
+        // Duplicate serial rejected
+        $this->post("/api/installer/projects/{$projectId}/equipment-serials", [
+            'inventory_item_id' => $panelSku->id,
+            'equipment_type' => 'solar_panel',
+            'serial_number' => 'ZTPNL-SITE-001',
+            'quantity_used' => 1,
+            'equipment_photo' => UploadedFile::fake()->image('dup.jpg', 800, 600),
+            'latitude' => 28.6281,
+            'longitude' => 77.3651,
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // Log inverter serial for Documentator resource verification
+        $inverterSku = InventoryItem::where('category', 'solar_inverter')->firstOrFail();
+        $this->post("/api/installer/projects/{$projectId}/equipment-serials", [
+            'inventory_item_id' => $inverterSku->id,
+            'equipment_type' => 'solar_inverter',
+            'make_and_type' => 'Sungrow SG3.0RS',
+            'serial_number' => 'ZTINV-SITE-001',
+            'quantity_used' => 1,
+            'equipment_photo' => UploadedFile::fake()->image('inv_serial.jpg', 1000, 800),
+            'latitude' => 28.6281,
+            'longitude' => 77.3651,
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        // Upload all 21 mandatory geotagged proof photos
+        $proofCodes = ProjectInstallerProof::PROOF_CODES;
+        $lastCode = array_pop($proofCodes);
+
+        foreach ($proofCodes as $code) {
+            $res = $this->post("/api/installer/projects/{$projectId}/proofs/{$code}", [
+                'photo' => UploadedFile::fake()->image("{$code}.jpg", 900, 700),
+                'latitude' => 28.6280,
+                'longitude' => 77.3650,
+            ], ['Accept' => 'application/json'])->assertOk();
+            $this->assertLessThanOrEqual(300, $res->json('size_kb'));
+            $this->assertFalse($res->json('auto_advanced_to_documentation'));
+        }
+
+        // 21st proof triggers automatic handoff to Documentator
+        $finalProofRes = $this->post("/api/installer/projects/{$projectId}/proofs/{$lastCode}", [
+            'photo' => UploadedFile::fake()->image("{$lastCode}.jpg", 900, 700),
             'latitude' => 28.6280,
             'longitude' => 77.3650,
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $finalProofRes->assertJsonPath('auto_advanced_to_documentation', true)
+            ->assertJsonPath('project.current_stage', 'documentation')
+            ->assertJsonPath('project.active_team', 'documentator');
+
+        // 5. Documentator inspects DocumentatorProjectResource & submits compiled PDF
+        Sanctum::actingAs($documentator);
+        $docView = $this->getJson("/api/documentator/projects/{$projectId}")->assertOk();
+        $docView->assertJsonPath('project.discrepancy.has_mismatch', true)
+            ->assertJsonCount(1, 'project.panel_serials')
+            ->assertJsonCount(1, 'project.inverter_serials')
+            ->assertJsonStructure([
+                'project' => [
+                    'panel_serials',
+                    'inverter_serials',
+                    'earthing_pit_connection_photos',
+                    'security_cheques' => [
+                        'state_subsidy_security_cheque',
+                        'central_subsidy_security_cheque',
+                    ],
+                    'discrepancy' => ['discrepancy_pdf_r2_url', 'download_url'],
+                    'sales_executive_files',
+                ],
+            ]);
+
+        $this->post("/api/documentator/projects/{$projectId}/submit-pdf", [
+            'compiled_pdf' => UploadedFile::fake()->create('compiled_compliance.pdf', 300, 'application/pdf'),
+            'notary_pdf' => UploadedFile::fake()->create('notary.pdf', 150, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertOk()
-            ->assertJsonPath('project.status', 'documentation_pending');
+            ->assertJsonPath('project.current_stage', 'subsidy_processing')
+            ->assertJsonPath('project.active_team', 'subsidy_team');
 
-        // 5. Documentator workflow
-        Sanctum::actingAs($documentator);
-        // Gate blocks forwarding before Agreement & Notary PDFs uploaded
-        $this->postJson("/api/documentator/projects/{$projectId}/forward-subsidy")
-            ->assertStatus(422);
-
-        $this->post("/api/documentator/projects/{$projectId}/documents", [
-            'doc_type' => 'agreement',
-            'file' => UploadedFile::fake()->create('agreement.pdf', 200, 'application/pdf'),
-        ], ['Accept' => 'application/json'])->assertCreated();
-
-        $this->post("/api/documentator/projects/{$projectId}/documents", [
-            'doc_type' => 'notary',
-            'file' => UploadedFile::fake()->create('notary.pdf', 150, 'application/pdf'),
-        ], ['Accept' => 'application/json'])->assertCreated();
-
-        $this->postJson("/api/documentator/projects/{$projectId}/forward-subsidy")
-            ->assertOk()
-            ->assertJsonPath('project.status', 'subsidy_in_progress');
-
-        // 6. Subsidy Team dual portal tracking & close gate
+        // 6. Subsidy Team updates status -> Observer moves to subsidy_collection & notifies Collection Team + Admins
         Sanctum::actingAs($subsidyUser);
-        $this->putJson("/api/subsidy/projects/{$projectId}/central", [
-            'current_status' => 'disbursed',
-            'portal_reference_id' => 'PMSG-2026-001',
-            'subsidy_amount' => 78000,
-        ])->assertOk();
+        $this->patchJson("/api/subsidy/projects/{$projectId}/update-status", [
+            'central_app_no' => 'PMSG-2026-001',
+            'central_subsidy_status' => 'pending',
+            'central_portal_stage' => 'inspection_approved',
+            'central_expected_amount' => 78000,
+            'state_app_no' => 'UPNEDA-2026-001',
+            'state_subsidy_status' => 'pending',
+            'state_expected_amount' => 30000,
+        ])->assertOk()
+            ->assertJsonPath('project.current_stage', 'subsidy_collection')
+            ->assertJsonPath('project.active_team', 'collection_team');
 
-        // Cannot close project until State subsidy is also disbursed
-        $this->postJson("/api/subsidy/projects/{$projectId}/close")->assertStatus(422);
+        // Collection Team, Admin & Super Admin all received in-app alert notifications
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $collectionUser->id]);
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $admin->id]);
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $superAdmin->id]);
 
-        $this->putJson("/api/subsidy/projects/{$projectId}/state", [
-            'current_status' => 'disbursed',
-            'portal_reference_id' => 'UPNEDA-2026-001',
-            'subsidy_amount' => 30000,
-        ])->assertOk();
-
-        $this->postJson("/api/subsidy/projects/{$projectId}/close")
-            ->assertOk()
+        // 7. Collection Team reconciles & closes project
+        Sanctum::actingAs($collectionUser);
+        $this->patchJson("/api/collection/projects/{$projectId}/reconcile", [
+            'central_received_amount' => 78000,
+            'state_received_amount' => 30000,
+            'central_subsidy_status' => 'received',
+            'state_subsidy_status' => 'received',
+            'collection_remarks' => 'Both subsidies credited and verified.',
+        ])->assertOk()
+            ->assertJsonPath('project.current_stage', 'closed')
+            ->assertJsonPath('project.active_team', 'none')
             ->assertJsonPath('project.status', 'completed');
 
-        // 7. Admin KPIs, Vault & Reports verification
+        // 8. Admin project reassignment/unassignment + overview KPIs + employee workload
         Sanctum::actingAs($admin);
-        $this->getJson('/api/admin/kpis?refresh=1')
-            ->assertOk()
-            ->assertJsonPath('kpis.projects.completed', 1)
-            ->assertJsonPath('kpis.subsidies.central_disbursed', 1)
-            ->assertJsonPath('kpis.subsidies.state_disbursed', 1);
+        $this->patchJson("/api/admin/projects/{$projectId}/assignments", [
+            'installer_id' => null, // Unassign cleanly
+            'collection_team_id' => $collectionUser->id,
+        ])->assertOk()->assertJsonPath('project.installer_id', null);
 
-        $this->getJson('/api/admin/kyc-vault')->assertOk();
-        $this->getJson('/api/admin/security-cheques')->assertOk();
-        $this->getJson('/api/admin/daily-occupancy')->assertOk();
-        $this->getJson('/api/admin/reports')->assertOk();
+        $this->getJson('/api/admin/overview?refresh=1')
+            ->assertOk()
+            ->assertJsonPath('overview.projects.completed', 1)
+            ->assertJsonPath('overview.subsidies.received', 2)
+            ->assertJsonPath('overview.subsidies.total_received_amount', 108000);
+
+        $this->getJson('/api/admin/employees')
+            ->assertOk()
+            ->assertJsonFragment(['name' => $salesExec->name, 'total_visits_assigned' => 1]);
     }
 
-    public function test_admin_crud_inventory_protection_fcm_language_and_kpis_cache(): void
+    public function test_insufficient_inventory_rollback_dynamic_form_validation_and_admin_edits(): void
     {
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
         $admin = User::where('role', 'admin')->firstOrFail();
-        Sanctum::actingAs($admin);
+        $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $installer = User::where('sub_role', 'installer')->firstOrFail();
 
-        // Create Employee with 4-digit PIN
-        $empRes = $this->postJson('/api/admin/employees', [
-            'name' => 'Test Field Installer',
-            'email' => 'field.inst@ztrackenergy.com',
-            'phone' => '9899001122',
-            'password' => 'Pass@1234',
-            'role' => 'employee',
-            'sub_role' => 'installer',
-            'assigned_pincodes' => ['201301'],
-            'max_daily_visits' => 4,
-            'pin_code' => '4321',
-            'preferred_language' => 'hi',
+        // Super Admin adds a required dynamic field on site_assessment_form
+        Sanctum::actingAs($superAdmin);
+        $this->postJson('/api/super-admin/form-definitions', [
+            'form_name' => 'site_assessment_form',
+            'field_key' => 'shadow_free_area_verified',
+            'field_label' => 'Shadow Free Area Verified',
+            'field_type' => 'text',
+            'is_required' => true,
+            'is_active' => true,
         ])->assertCreated();
 
-        $empId = $empRes->json('employee.id');
+        $leadId = $this->postJson('/api/public/inquiry', [
+            'consumer_name' => 'Kavita Joshi',
+            'phone' => '9855555555',
+            'address' => 'Sector 44, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 5.00,
+        ])->assertCreated()->json('lead.id');
 
-        // Login with newly created PIN & toggle language + register FCM token
-        $this->postJson('/api/login/pin', [
-            'phone' => '9899001122',
-            'pin_code' => '4321',
-            'fcm_token' => 'fake-fcm-device-token-123',
-        ])->assertOk()->assertJsonPath('user.preferred_language', 'hi');
+        Sanctum::actingAs($salesExec);
+        $this->post("/api/executive/visits/{$leadId}/validate-selfie", [
+            'selfie' => UploadedFile::fake()->image('selfie2.jpg', 900, 700),
+            'latitude' => 28.5800,
+            'longitude' => 77.3300,
+        ], ['Accept' => 'application/json'])->assertOk();
 
-        $newEmp = User::findOrFail($empId);
-        Sanctum::actingAs($newEmp);
-        $this->postJson('/api/fcm-token', ['fcm_token' => 'updated-fcm-token-456'])->assertOk();
-        $this->putJson('/api/profile/language', ['preferred_language' => 'en'])
-            ->assertOk()
-            ->assertJsonPath('preferred_language', 'en');
+        // Missing required dynamic custom field must fail with 422
+        $basePayload = [
+            'aadhaar_front' => UploadedFile::fake()->image('af.jpg', 600, 400),
+            'aadhaar_back' => UploadedFile::fake()->image('ab.jpg', 600, 400),
+            'pan_front' => UploadedFile::fake()->image('pf.jpg', 600, 400),
+            'cancelled_cheque_image' => UploadedFile::fake()->image('cc.jpg', 600, 400),
+            'electricity_bill_pdf' => UploadedFile::fake()->create('bill.pdf', 100, 'application/pdf'),
+            'vendor_customer_agreement_pdf' => UploadedFile::fake()->create('agr.pdf', 100, 'application/pdf'),
+            'installation_site_image' => UploadedFile::fake()->image('site.jpg', 800, 600),
+            'consumer_signature_image' => UploadedFile::fake()->image('sig.png', 300, 120),
+            'roof_type' => 'rcc_flat',
+        ];
+        $this->post("/api/executive/visits/{$leadId}/submit-assessment", $basePayload, ['Accept' => 'application/json'])
+            ->assertStatus(422);
 
-        // Admin Inventory CRUD
+        // With required dynamic field -> succeeds
+        $convertRes = $this->post("/api/executive/visits/{$leadId}/submit-assessment", array_merge($basePayload, [
+            'custom_fields_json' => ['shadow_free_area_verified' => 'Yes, 650 sqft clear'],
+        ]), ['Accept' => 'application/json'])->assertCreated();
+
+        $projectId = $convertRes->json('project.id');
+
+        // Insufficient warehouse stock triggers rollback
         Sanctum::actingAs($admin);
-        $invRes = $this->postJson('/api/admin/inventory', [
-            'barcode_serial' => 'ZTPNL-TEST-9999',
-            'equipment_type' => 'solar_panel',
-            'brand' => 'Waaree',
-            'capacity_spec' => '545Wp',
-        ])->assertCreated();
+        $sku = InventoryItem::where('category', 'data_logger')->firstOrFail();
+        $this->putJson("/api/admin/inventory/{$sku->id}", ['available_quantity' => 2])->assertOk();
 
-        $invId = $invRes->json('item.id');
-        $this->putJson("/api/admin/inventory/{$invId}", ['status' => 'reserved'])->assertOk();
-        $this->deleteJson("/api/admin/inventory/{$invId}")->assertOk();
+        Sanctum::actingAs($installer);
+        $this->post("/api/installer/projects/{$projectId}/equipment-serials", [
+            'inventory_item_id' => $sku->id,
+            'equipment_type' => 'data_logger',
+            'serial_number' => 'ZTDLG-ROLLBACK-01',
+            'quantity_used' => 5,
+            'equipment_photo' => UploadedFile::fake()->image('dlg.jpg', 800, 600),
+            'latitude' => 28.5800,
+            'longitude' => 77.3300,
+        ], ['Accept' => 'application/json'])->assertStatus(422);
 
-        // Admin KPIs 60s cache + employee deactivation (403) + soft delete (401)
-        $this->getJson('/api/admin/kpis')->assertOk()->assertJsonPath('kpis.cache_ttl_seconds', 60);
+        // Verify rollback: stock stays 2 and serial was NOT saved
+        $this->assertDatabaseHas('inventory_items', ['id' => $sku->id, 'available_quantity' => 2]);
+        $this->assertDatabaseMissing('project_equipment_serials', ['serial_number' => 'ZTDLG-ROLLBACK-01']);
 
-        $this->putJson("/api/admin/employees/{$empId}", ['is_active' => false])->assertOk();
-        $this->postJson('/api/login/pin', [
-            'phone' => '9899001122',
-            'pin_code' => '4321',
-        ])->assertStatus(403);
+        // Admin project edit & Documentator auto-compiled PDF
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/admin/projects/{$projectId}", [
+            'total_value' => 295000,
+            'central_expected_amount' => 78000,
+        ])->assertOk()->assertJsonPath('project.total_value', '295000.00');
 
-        $this->deleteJson("/api/admin/employees/{$empId}")->assertOk();
-        $this->postJson('/api/login/pin', [
-            'phone' => '9899001122',
-            'pin_code' => '4321',
-        ])->assertStatus(401);
+        $this->postJson("/api/documentator/projects/{$projectId}/submit-pdf", [
+            'remarks' => 'Auto-compiled compliance test.',
+        ])->assertOk()
+            ->assertJsonPath('project.current_stage', 'subsidy_processing');
     }
 }

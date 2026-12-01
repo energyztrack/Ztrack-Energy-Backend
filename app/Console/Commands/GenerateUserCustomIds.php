@@ -17,7 +17,11 @@ class GenerateUserCustomIds extends Command
         $users = User::whereNull('custom_id')->get();
 
         foreach ($users as $user) {
-            $prefix = $user->role === 'admin' ? 'SRA' : 'SRE';
+            $prefix = match ($user->role) {
+                'super_admin' => 'SRS',
+                'admin' => 'SRA',
+                default => 'SRE',
+            };
 
             $lastUser = User::withTrashed()
                 ->where('custom_id', 'like', $prefix . '%')

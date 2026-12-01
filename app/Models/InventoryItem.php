@@ -9,81 +9,48 @@ class InventoryItem extends Model
 {
     use HasFactory;
 
-    public const EQUIPMENT_TYPES = [
-        'solar_panel',
-        'solar_inverter',
-        'acdb_box',
-        'dcdb_box',
-        'earthing_kit',
-        'la_arrester',
-        'cable',
-        'structure',
-        'other',
-    ];
-
     protected $fillable = [
-        'barcode_serial',
-        'equipment_type',
-        'brand',
-        'model_number',
-        'capacity_spec',
-        'status',
-        'assigned_project_id',
-        'assigned_to_user_id',
-        'dispatched_at',
-        'installed_at',
-        'added_by',
-        'notes',
+        'sku',
+        'item_name',
+        'category',
+        'panel_capacity_wp',
+        'make_model',
+        'unit',
+        'available_quantity',
+        'low_stock_threshold',
+        'updated_by',
     ];
 
     protected $casts = [
-        'dispatched_at' => 'datetime',
-        'installed_at' => 'datetime',
+        'panel_capacity_wp' => 'integer',
+        'available_quantity' => 'integer',
+        'low_stock_threshold' => 'integer',
     ];
 
-    public function assignedProject()
+    protected $appends = ['is_low_stock'];
+
+    public function getIsLowStockAttribute(): bool
     {
-        return $this->belongsTo(Project::class, 'assigned_project_id');
+        return (int) $this->available_quantity <= (int) $this->low_stock_threshold;
     }
 
-    public function assignedUser()
+    public function updatedBy()
     {
-        return $this->belongsTo(User::class, 'assigned_to_user_id');
+        return $this->belongsTo(User::class, 'updated_by');
     }
 
-    public function addedBy()
+    public function transactions()
     {
-        return $this->belongsTo(User::class, 'added_by');
+        return $this->hasMany(InventoryTransaction::class)->latest('created_at');
     }
 
-    public function scopeInStock($query)
+    public function equipmentSerials()
     {
-        return $query->where('status', 'in_stock');
+        return $this->hasMany(ProjectEquipmentSerial::class);
     }
 
-    public function scopeByEquipmentType($query, string $type)
+    public function scopeLowStock($query)
     {
-        return $query->where('equipment_type', $type);
-    }
-
-    /**
-     * Ensure a barcode serial is globally unique across both inventory and project work orders.
-     */
-    public static function isBarcodeAvailableForProject(string $serial, int $projectId): bool
-    {
-        $usedInWorkOrder = WorkOrderChecklist::where('barcode_serial', $serial)
-            ->where('project_id', '!=', $projectId)
-            ->exists();
-
-        if ($usedInWorkOrder) {
-            return false;
-        }
-
-        $inventory = static::where('barcode_serial', $serial)->first();
-        if ($inventory && $inventory->assigned_project_id && (int) $inventory->assigned_project_id !== $projectId) {
-            return false;
-        }
-
-        return true;
+        return $query->whereColumn('available_quantity', '<=', 'low_stock_threshold');
     }
 }

@@ -8,31 +8,31 @@ use Illuminate\Console\Command;
 class GenerateProjectCustomIds extends Command
 {
     protected $signature = 'generate:project-custom-ids';
-    protected $description = 'Generate custom IDs for existing projects';
+    protected $description = 'Generate project codes for existing projects';
 
     public function handle()
     {
-        $this->info('Generating custom IDs for projects...');
+        $this->info('Generating project codes for projects...');
 
-        $projects = Project::whereNull('custom_id')->get();
+        $projects = Project::whereNull('project_code')->get();
 
         foreach ($projects as $project) {
             $prefix = 'SRP';
             $lastProject = Project::withTrashed()
-                ->where('custom_id', 'like', $prefix . '%')
+                ->where('project_code', 'like', $prefix . '%')
                 ->orderBy('id', 'desc')
                 ->first();
 
-            $nextNumber = ($lastProject && $lastProject->custom_id)
-                ? ((int) substr($lastProject->custom_id, 3)) + 1
+            $nextNumber = ($lastProject && $lastProject->project_code)
+                ? ((int) substr($lastProject->project_code, 3)) + 1
                 : 1;
 
-            $project->custom_id = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+            $project->project_code = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
             $project->save();
 
-            $this->info("Generated custom ID {$project->custom_id} for project: {$project->name}");
+            $this->info("Generated project code {$project->project_code} for project #{$project->id}");
         }
 
-        $this->info('Custom IDs generated successfully for all projects!');
+        $this->info('Project codes generated successfully for all projects!');
     }
 }

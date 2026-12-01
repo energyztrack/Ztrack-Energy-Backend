@@ -31,8 +31,8 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
-        _api.get('/tele-sales/leads'),
-        _api.get('/tele-sales/follow-ups'),
+        _api.get('/telesales/leads'),
+        _api.get('/telesales/follow-ups'),
       ]);
       setState(() {
         _leads = List<dynamic>.from(results[0].data['leads']['data'] ?? []);
@@ -59,7 +59,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final res = await _api.post('/tele-sales/leads/${lead['id']}/quotation', data: {
+              final res = await _api.post('/telesales/leads/${lead['id']}/quotation', data: {
                 'rate': double.tryParse(rateCtrl.text) ?? 55000,
                 'statesubsidy': 'Yes',
                 'centralsubsidy': 'Yes',
@@ -68,7 +68,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: const Text('Quotation generated!'),
+                    content: const Text('Quotation uploaded to R2!'),
                     action: wa != null
                         ? SnackBarAction(
                             label: 'WhatsApp',
@@ -89,7 +89,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
 
   Future<void> _assignVisit(Map<String, dynamic> lead) async {
     final today = DateTime.now().toIso8601String().substring(0, 10);
-    final res = await _api.get('/tele-sales/sales-executives/available', query: {
+    final res = await _api.get('/telesales/executives/available', query: {
       'pincode': lead['pincode'],
       'visit_date': today,
     });
@@ -131,9 +131,9 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                 child: ElevatedButton.icon(
                   onPressed: () async {
                     Navigator.pop(ctx);
-                    await _api.post('/tele-sales/leads/${lead['id']}/assign-visit', data: {
+                    await _api.post('/telesales/leads/${lead['id']}/assign-visit', data: {
                       'sales_executive_id': selectedId,
-                      'visit_scheduled_date': today,
+                      'scheduled_visit_date': today,
                     });
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Visit assigned & FCM notification sent!')));
@@ -163,7 +163,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
             controller: _tabController,
             tabs: [
               Tab(text: 'Leads (${_leads.length})'),
-              Tab(text: 'Reverted (${_followUps.length})'),
+              Tab(text: 'Follow-Ups (${_followUps.length})'),
             ],
           ),
           Expanded(
@@ -190,7 +190,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Text('${l['custom_id']} • ${l['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                        Text('${l['reference_no']} • ${l['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
                                         Chip(
                                           backgroundColor: isPost ? Colors.green[50] : Colors.amber[50],
                                           label: Text(
@@ -200,7 +200,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                                         ),
                                       ],
                                     ),
-                                    Text('${l['consumer_phone']} | PIN ${l['pincode']} | Status: ${l['status']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+                                    Text('${l['phone']} | PIN ${l['pincode']} | Stage: ${l['current_stage']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
                                     const SizedBox(height: 10),
                                     Row(
                                       children: [

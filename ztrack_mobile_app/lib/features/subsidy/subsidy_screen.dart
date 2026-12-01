@@ -34,16 +34,10 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
   }
 
   Future<void> _updatePortal(int projectId, String portalType) async {
-    const statuses = [
-      'application_submitted',
-      'feasibility_approved',
-      'installation_uploaded',
-      'inspection_approved',
-      'redeemed_claimed',
-      'disbursed',
-    ];
-    String selected = statuses.first;
-    final refCtrl = TextEditingController();
+    const statuses = ['not_processed', 'pending', 'received'];
+    String selected = 'pending';
+    final appNoCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
 
     await showDialog(
       context: context,
@@ -59,7 +53,9 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                 onChanged: (v) => setS(() => selected = v!),
               ),
               const SizedBox(height: 10),
-              TextField(controller: refCtrl, decoration: const InputDecoration(labelText: 'Portal Reference ID')),
+              TextField(controller: appNoCtrl, decoration: const InputDecoration(labelText: 'Application No')),
+              const SizedBox(height: 10),
+              TextField(controller: amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Expected Amount (Rs.)')),
             ],
           ),
           actions: [
@@ -67,32 +63,27 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
             ElevatedButton(
               onPressed: () async {
                 Navigator.pop(ctx);
-                await _api.put('/subsidy/projects/$projectId/$portalType', data: {
-                  'current_status': selected,
-                  'portal_reference_id': refCtrl.text.isNotEmpty ? refCtrl.text.trim() : null,
-                });
-                _load();
+                final payload = <String, dynamic>{
+                  '${portalType}_subsidy_status': selected,
+                };
+                if (appNoCtrl.text.isNotEmpty) {
+                  payload['${portalType}_app_no'] = appNoCtrl.text.trim();
+                }
+                if (amountCtrl.text.isNotEmpty) {
+                  payload['${portalType}_expected_amount'] = double.tryParse(amountCtrl.text) ?? 0;
+                }
+                await _api.patch('/subsidy/projects/$projectId/update-status', data: payload);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Subsidy updated & Collection Team alerted!')));
+                  _load();
+                }
               },
-              child: const Text('Save'),
+              child: const Text('Save & Alert Collection'),
             ),
           ],
         ),
       ),
     );
-  }
-
-  Future<void> _closeProject(int projectId) async {
-    try {
-      await _api.post('/subsidy/projects/$projectId/close');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Project closed!')));
-        _load();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.red, content: Text('Both Central & State must be disbursed: $e')));
-      }
-    }
   }
 
   @override
@@ -110,6 +101,9 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                 itemCount: _projects.length,
                 itemBuilder: (_, i) {
                   final p = _projects[i] as Map<String, dynamic>;
+                  final lead = p['lead'] as Map<String, dynamic>?;
+                  final sub = p['subsidy_and_collection'] as Map<String, dynamic>?;
+
                   return Card(
                     margin: const EdgeInsets.only(bottom: 12),
                     child: Padding(
@@ -120,8 +114,8 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('${p['custom_id']} • ${p['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              Chip(label: Text(p['status'].toString())),
+                              Text('${p['project_code']} • ${lead?['consumer_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Chip(label: Text((p['current_stage'] ?? '').toString())),
                             ],
                           ),
                           const SizedBox(height: 8),
@@ -130,29 +124,18 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                               Expanded(
                                 child: OutlinedButton(
                                   onPressed: () => _updatePortal(p['id'] as int, 'central'),
-                                  child: Text('Central: ${p['central_subsidy_status']}', style: const TextStyle(fontSize: 11)),
+                                  child: Text('Central: ${sub?['central_subsidy_status'] ?? 'not_processed'}', style: const TextStyle(fontSize: 11)),
                                 ),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: OutlinedButton(
                                   onPressed: () => _updatePortal(p['id'] as int, 'state'),
-                                  child: Text('State: ${p['state_subsidy_status']}', style: const TextStyle(fontSize: 11)),
+                                  child: Text('State: ${sub?['state_subsidy_status'] ?? 'not_processed'}', style: const TextStyle(fontSize: 11)),
                                 ),
                               ),
                             ],
                           ),
-                          if (p['status'] != 'completed') ...[
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: () => _closeProject(p['id'] as int),
-                                icon: const Icon(Icons.task_alt),
-                                label: const Text('Close Project'),
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),

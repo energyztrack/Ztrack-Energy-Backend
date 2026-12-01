@@ -3,119 +3,145 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Document;
+use App\Http\Resources\DocumentatorProjectResource;
 use App\Models\Project;
-use App\Services\MediaStorageService;
+use App\Services\PdfDocumentService;
 use App\Services\ProjectWorkflowService;
+use App\Services\R2MediaService;
 use Illuminate\Http\Request;
 
 class DocumentatorController extends Controller
 {
     public function __construct(
-        private MediaStorageService $media,
+        private R2MediaService $r2,
+        private PdfDocumentService $pdf,
         private ProjectWorkflowService $workflow
     ) {}
 
     /**
-     * Stage 7.1: View incoming completed installation project packets.
+     * GET /api/documentator/projects
      */
-    public function incomingProjects(Request $request)
+    public function indexProjects(Request $request)
     {
         $user = $request->user();
         $query = Project::with([
-            'documents',
+            'lead',
+            'siteAssessmentForm',
             'kycDocuments',
-            'securityCheque',
+            'discrepancies',
+            'equipmentSerials',
+            'installerProofs',
             'installer:id,custom_id,name',
-        ])->whereIn('status', [
-            'installation_completed',
-            'documentation_pending',
-            'documentation_completed',
+        ])->whereIn('current_stage', [
+            'documentation',
+            'subsidy_processing',
+            'subsidy_collection',
         ])->latest();
 
-        if ($user->role !== 'admin') {
+        if (!$user->isAdmin()) {
             $query->where(function ($q) use ($user) {
-                $q->where('assigned_documentator_id', $user->id)
-                    ->orWhereNull('assigned_documentator_id');
+                $q->where('documentator_id', $user->id)
+                    ->orWhereNull('documentator_id');
             });
         }
 
-        return response()->json([
-            'success' => true,
-            'projects' => $query->paginate($request->integer('per_page', 20)),
-        ]);
-    }
-
-    /**
-     * Stage 7.2: Upload Agreement, Notary, and Compliance PDFs.
-     */
-    public function uploadDocument(Request $request, Project $project)
-    {
-        $this->authorizeDocumentator($request->user(), $project);
-
-        $validated = $request->validate([
-            'doc_type' => 'required|in:agreement,notary,compliance,net_metering,commissioning_certificate,other',
-            'title' => 'nullable|string|max:150',
-            'file' => 'required|file|mimes:pdf,jpeg,jpg,png|max:15360',
-            'remarks' => 'nullable|string|max:500',
-        ]);
-
-        $stored = $this->media->storeRawFile($request->file('file'), "projects/{$project->id}/documents/{$validated['doc_type']}");
-
-        $document = Document::create([
-            'project_id' => $project->id,
-            'doc_type' => $validated['doc_type'],
-            'title' => $validated['title'] ?? ucfirst(str_replace('_', ' ', $validated['doc_type'])),
-            'file_path' => $stored['path'],
-            'mime_type' => $stored['mime_type'],
-            'file_size_kb' => $stored['size_kb'],
-            'uploaded_by' => $request->user()->id,
-            'remarks' => $validated['remarks'] ?? null,
-        ]);
-
-        if (!$project->assigned_documentator_id && $request->user()->sub_role === 'documentator') {
-            $project->update(['assigned_documentator_id' => $request->user()->id]);
+        if ($request->filled('current_stage')) {
+            $query->where('current_stage', $request->current_stage);
         }
 
+        $projects = $query->paginate($request->integer('per_page', 20));
+        $projects->getCollection()->transform(fn (Project $p) => (new DocumentatorProjectResource($p))->toArray($request));
+
         return response()->json([
             'success' => true,
-            'message' => ucfirst($validated['doc_type']) . ' document uploaded successfully.',
-            'document' => $document,
-            'file_url' => $stored['url'],
-        ], 201);
+            'projects' => $projects,
+        ]);
     }
 
     /**
-     * Stage 7.3: Forward verified document packet to Subsidy Acquisition Team.
+     * GET /api/documentator/projects/{id}
+     * Returns DocumentatorProjectResource with downloadable URLs for Panel Serials, Inverter Serial,
+     * Earthing Pit Connection Photos, Both Security Cheque Images, Discrepancy PDF, and Sales Executive files.
      */
-    public function forwardToSubsidy(Request $request, Project $project)
+    public function showProject(Request $request, int $id)
     {
+        $project = Project::with([
+            'lead',
+            'siteAssessmentForm',
+            'kycDocuments',
+            'discrepancies',
+            'equipmentSerials',
+            'installerProofs',
+            'installer:id,custom_id,name',
+        ])->findOrFail($id);
+
+        $this->authorizeDocumentator($request->user(), $project);
+
+        return response()->json([
+            'success' => true,
+            'project' => (new DocumentatorProjectResource($project))->toArray($request),
+        ]);
+    }
+
+    /**
+     * POST /api/documentator/projects/{id}/submit-pdf
+     * Uploads compiled compliance PDF (and optional notary PDF) to R2 and forwards project to Subsidy Team.
+     */
+    public function submitPdf(Request $request, int $id)
+    {
+        $project = Project::findOrFail($id);
         $this->authorizeDocumentator($request->user(), $project);
 
         $validated = $request->validate([
-            'subsidy_user_id' => 'nullable|exists:users,id',
+            'compiled_pdf' => 'nullable|file|mimes:pdf|max:20480',
+            'documentator_compiled_pdf' => 'nullable|file|mimes:pdf|max:20480',
+            'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'subsidy_team_id' => 'nullable|exists:users,id',
+            'remarks' => 'nullable|string|max:1000',
         ]);
+
+        $compiledFile = $request->file('compiled_pdf') ?? $request->file('documentator_compiled_pdf');
+        if ($compiledFile) {
+            $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled");
+        } else {
+            $compiledStored = $this->pdf->generateDocumentatorCompiledPdf(
+                $project,
+                $request->user(),
+                $validated['remarks'] ?? null
+            );
+        }
+
+        $notaryFile = $request->file('notary_pdf') ?? $request->file('notary_document_pdf');
+        $notaryUrl = null;
+        if ($notaryFile) {
+            $notaryUrl = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary")['url'];
+        }
 
         $updated = $this->workflow->forwardToSubsidyTeam(
             $project,
             $request->user(),
-            $validated['subsidy_user_id'] ?? null
+            $compiledStored['url'],
+            $notaryUrl,
+            isset($validated['subsidy_team_id']) ? (int) $validated['subsidy_team_id'] : null
         );
 
         return response()->json([
             'success' => true,
-            'message' => "Project {$updated->custom_id} forwarded to Subsidy Acquisition Team.",
+            'message' => "Compliance PDF submitted to R2. Project {$updated->project_code} forwarded to Subsidy Team.",
+            'documentator_compiled_pdf_r2_url' => $compiledStored['url'],
+            'notary_document_pdf_r2_url' => $notaryUrl,
             'project' => $updated,
         ]);
     }
 
     private function authorizeDocumentator($user, Project $project): void
     {
-        if ($user->role === 'admin') {
+        if ($user->isAdmin()) {
             return;
         }
 
-        if ($project->assigned_documentator_id && (int) $project->assigned_documentator_id !== (int) $user->id) {
+        if ($project->documentator_id && (int) $project->documentator_id !== (int) $user->id) {
             abort(403, 'This project is assigned to another Documentator.');
         }
     }

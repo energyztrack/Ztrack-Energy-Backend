@@ -55,7 +55,7 @@
                 <div class="text-center py-8 space-y-4">
                     <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center text-3xl font-bold">&#10003;</div>
                     <h3 class="text-2xl font-bold text-slate-900">Inquiry Registered!</h3>
-                    <p class="text-slate-600 text-sm">Your Ztrack Reference ID is <span class="font-mono font-bold text-slate-900" x-text="submittedLead.custom_id"></span></p>
+                    <p class="text-slate-600 text-sm">Your Ztrack Reference ID is <span class="font-mono font-bold text-slate-900" x-text="submittedLead.reference_no || submittedLead.custom_id"></span></p>
                     <div class="inline-block px-4 py-2 rounded-xl text-sm font-semibold"
                          :class="submittedLead.payment_mode === 'post_connection' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
                          x-text="submittedLead.payment_mode_label"></div>
@@ -90,7 +90,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-700 mb-1">Mobile Number (WhatsApp) *</label>
-                        <input type="tel" x-model="form.consumer_phone" required pattern="[0-9]{10,15}" placeholder="10-digit mobile number"
+                        <input type="tel" x-model="form.phone" required pattern="[0-9]{10,15}" placeholder="10-digit mobile number"
                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none">
                     </div>
                 </div>
@@ -144,7 +144,7 @@
 
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">Installation Address *</label>
-                    <textarea x-model="form.consumer_address" rows="2" required placeholder="House/Plot No, Sector/Colony, Landmark"
+                    <textarea x-model="form.address" rows="2" required placeholder="House/Plot No, Sector/Colony, Landmark"
                               class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"></textarea>
                 </div>
 
@@ -155,7 +155,7 @@
                             &#128205; Use Current GPS
                         </button>
                     </div>
-                    <input type="url" x-model="form.whatsapp_location_url" placeholder="https://maps.google.com/?q=..."
+                    <input type="url" x-model="form.whatsapp_location_link" placeholder="https://maps.google.com/?q=..."
                            class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-amber-500 outline-none">
                 </div>
 
@@ -183,18 +183,19 @@ function publicInquiryForm() {
         submittedLead: null,
         form: {
             consumer_name: '',
-            consumer_phone: '',
-            consumer_address: '',
+            phone: '',
+            address: '',
             city: '',
             state: 'UP',
             pincode: '',
-            whatsapp_location_url: '',
+            whatsapp_location_link: '',
             latitude: null,
             longitude: null,
             capacity_kw: 3,
+            connection_type: 'domestic',
             system_type: 'On-Grid',
             property_type: 'RESIDENTIAL',
-            source: 'website',
+            source: 'website_form',
             remarks: ''
         },
         detectLocation() {
@@ -206,7 +207,7 @@ function publicInquiryForm() {
                 (pos) => {
                     this.form.latitude = pos.coords.latitude.toFixed(6);
                     this.form.longitude = pos.coords.longitude.toFixed(6);
-                    this.form.whatsapp_location_url = `https://maps.google.com/?q=${this.form.latitude},${this.form.longitude}`;
+                    this.form.whatsapp_location_link = `https://maps.google.com/?q=${this.form.latitude},${this.form.longitude}`;
                 },
                 () => { this.errorMsg = 'Unable to fetch GPS location. You can paste your WhatsApp/Google Maps URL manually.'; }
             );
@@ -215,7 +216,7 @@ function publicInquiryForm() {
             this.submitting = true;
             this.errorMsg = '';
             try {
-                const res = await fetch('/api/leads', {
+                const res = await fetch('/api/public/inquiry', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify(this.form)
@@ -236,8 +237,8 @@ function publicInquiryForm() {
         resetForm() {
             this.submittedLead = null;
             this.form.consumer_name = '';
-            this.form.consumer_phone = '';
-            this.form.consumer_address = '';
+            this.form.phone = '';
+            this.form.address = '';
             this.form.pincode = '';
             this.form.remarks = '';
         }

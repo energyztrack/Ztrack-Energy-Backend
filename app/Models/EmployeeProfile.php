@@ -11,26 +11,32 @@ class EmployeeProfile extends Model
 
     protected $fillable = [
         'user_id',
-        'sub_role',
-        'designation',
-        'department',
+        'employee_code',
         'assigned_pincodes',
         'max_daily_visits',
-        'daily_capacity_kw_limit',
-        'preferred_language',
-        'emergency_contact',
-        'address',
-        'vehicle_number',
+        'designation',
+        'department',
         'joining_date',
-        'notes',
     ];
 
     protected $casts = [
         'assigned_pincodes' => 'array',
         'max_daily_visits' => 'integer',
-        'daily_capacity_kw_limit' => 'decimal:2',
         'joining_date' => 'date',
     ];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::creating(function (EmployeeProfile $profile) {
+            if (empty($profile->employee_code)) {
+                $last = static::orderBy('id', 'desc')->first();
+                $next = $last ? ($last->id + 1) : 1;
+                $profile->employee_code = 'ZEMP-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+            }
+        });
+    }
 
     public function user()
     {

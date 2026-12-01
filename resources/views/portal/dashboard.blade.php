@@ -3,6 +3,7 @@
 @section('title', 'Ztrack Energy — Operations Portal')
 
 @section('content')
+@php $isAdminLevel = in_array($effectiveRole, ['super_admin', 'admin'], true); @endphp
 <div class="min-h-screen flex bg-slate-100" x-data="ztrackPortal('{{ $apiToken }}', '{{ $effectiveRole }}', '{{ $defaultTab }}')" x-init="init()">
     <!-- Sidebar -->
     <aside class="w-64 bg-slate-900 text-slate-100 flex-shrink-0 hidden md:flex flex-col">
@@ -15,37 +16,48 @@
         </div>
 
         <nav class="flex-1 p-3 space-y-1 text-sm overflow-y-auto">
-            @if ($effectiveRole === 'admin')
-                <div class="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Admin Oversight</div>
-                <button @click="switchTab('admin_kpis')" :class="tab==='admin_kpis' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Dashboard KPIs &amp; Occupancy</button>
+            @if ($effectiveRole === 'super_admin')
+                <div class="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-amber-400">Super Admin Governance</div>
+                <button @click="switchTab('admin_audit')" :class="tab==='admin_audit' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">System Audit Logs</button>
+                <button @click="switchTab('admin_forms')" :class="tab==='admin_forms' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Dynamic Form Fields</button>
+            @endif
+
+            @if ($isAdminLevel)
+                <div class="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Admin Oversight</div>
+                <button @click="switchTab('admin_kpis')" :class="tab==='admin_kpis' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Overview &amp; Occupancy</button>
                 <button @click="switchTab('admin_employees')" :class="tab==='admin_employees' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Employees &amp; PINs</button>
-                <button @click="switchTab('admin_inventory')" :class="tab==='admin_inventory' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Inventory &amp; Barcodes</button>
+                <button @click="switchTab('admin_inventory')" :class="tab==='admin_inventory' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Warehouse &amp; Resupply</button>
                 <button @click="switchTab('admin_leads')" :class="tab==='admin_leads' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">All Leads</button>
-                <button @click="switchTab('admin_projects')" :class="tab==='admin_projects' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Projects Lifecycle</button>
+                <button @click="switchTab('admin_projects')" :class="tab==='admin_projects' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Projects &amp; Assignments</button>
                 <button @click="switchTab('admin_quotations')" :class="tab==='admin_quotations' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Quotations Browser</button>
-                <button @click="switchTab('admin_kyc')" :class="tab==='admin_kyc' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">KYC Vault &amp; Cheques</button>
+                <button @click="switchTab('admin_kyc')" :class="tab==='admin_kyc' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">KYC Document Vault</button>
                 <button @click="switchTab('admin_subsidies')" :class="tab==='admin_subsidies' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Subsidy Overview</button>
             @endif
 
-            @if (in_array($effectiveRole, ['admin', 'tele_sales']))
+            @if ($isAdminLevel || $effectiveRole === 'tele_sales')
                 <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Tele-Sales</div>
                 <button @click="switchTab('telesales_leads')" :class="tab==='telesales_leads' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Lead Queue &amp; Visits</button>
-                <button @click="switchTab('telesales_followups')" :class="tab==='telesales_followups' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Reverted Follow-Ups</button>
+                <button @click="switchTab('telesales_followups')" :class="tab==='telesales_followups' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Follow-Ups Queue</button>
             @endif
 
-            @if (in_array($effectiveRole, ['admin', 'sales_executive']))
+            @if ($isAdminLevel || $effectiveRole === 'sales_executive')
                 <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Sales Executive</div>
                 <button @click="switchTab('sales_visits')" :class="tab==='sales_visits' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Assigned Site Visits</button>
             @endif
 
-            @if (in_array($effectiveRole, ['admin', 'documentator']))
+            @if ($isAdminLevel || $effectiveRole === 'documentator')
                 <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Documentation</div>
                 <button @click="switchTab('doc_incoming')" :class="tab==='doc_incoming' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Documentator Desk</button>
             @endif
 
-            @if (in_array($effectiveRole, ['admin', 'subsidy_team']))
+            @if ($isAdminLevel || $effectiveRole === 'subsidy_team')
                 <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Subsidy Team</div>
                 <button @click="switchTab('subsidy_queue')" :class="tab==='subsidy_queue' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Dual Subsidy Tracker</button>
+            @endif
+
+            @if ($isAdminLevel || $effectiveRole === 'collection_team')
+                <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Collection Team</div>
+                <button @click="switchTab('collection_queue')" :class="tab==='collection_queue' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Subsidy Reconciliation</button>
             @endif
         </nav>
 
@@ -63,7 +75,6 @@
 
     <!-- Main Workspace -->
     <div class="flex-1 flex flex-col min-w-0">
-        <!-- Mobile Header -->
         <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between sticky top-0 z-20">
             <div class="flex items-center gap-3">
                 <span class="md:hidden w-8 h-8 rounded-lg bg-amber-500 text-slate-950 font-black flex items-center justify-center">Z</span>
@@ -83,7 +94,6 @@
             </div>
         </header>
 
-        <!-- Toast Alert -->
         <div x-show="toast.show" x-cloak class="mx-6 mt-4 p-3.5 rounded-xl text-sm font-medium flex items-center justify-between"
              :class="toast.type === 'error' ? 'bg-red-50 text-red-800 border border-red-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'">
             <span x-text="toast.message"></span>
@@ -91,13 +101,13 @@
         </div>
 
         <main class="flex-1 p-4 sm:p-6 space-y-6 overflow-y-auto">
-            @if ($effectiveRole === 'admin')
+            @if ($isAdminLevel)
                 @include('portal.partials.admin')
             @endif
-            @if (in_array($effectiveRole, ['admin', 'tele_sales']))
+            @if ($isAdminLevel || $effectiveRole === 'tele_sales')
                 @include('portal.partials.telesales')
             @endif
-            @if (in_array($effectiveRole, ['admin', 'sales_executive']))
+            @if ($isAdminLevel || $effectiveRole === 'sales_executive')
                 @include('portal.partials.sales_executive')
             @endif
             @include('portal.partials.operations')
@@ -113,28 +123,33 @@ function ztrackPortal(apiToken, role, defaultTab) {
         tab: defaultTab,
         toast: { show: false, message: '', type: 'success' },
 
-        // Admin State
+        // Admin & Super Admin State
         kpis: null,
         occupancy: { sales_executives: [], installers: [], date: '' },
         employees: [],
         empForm: { name: '', email: '', phone: '', password: 'Ztrack@123', role: 'employee', sub_role: 'sales_executive', pincodes_csv: '201301,110001', max_daily_visits: 5, pin_code: '' },
         inventory: [],
-        invForm: { barcode_serial: '', equipment_type: 'solar_panel', brand: '', model_number: '', capacity_spec: '' },
+        lowStockAlerts: [],
+        invTransactions: [],
+        invForm: { sku: '', item_name: '', category: 'solar_panel', panel_capacity_wp: 550, make_model: '', available_quantity: 20, low_stock_threshold: 10 },
+        resupplyModal: { open: false, item: null, resupply_quantity: 10, supplier_invoice_no: '', remarks: '' },
         adminLeads: [],
         leadBucket: 'current',
         adminProjects: [],
         projectBucket: 'upcoming',
         quotations: [],
         kycVault: [],
-        securityCheques: [],
         subsidyProjects: [],
+        auditLogs: [],
+        formDefinitions: [],
+        newFormDef: { form_name: 'site_assessment_form', field_key: '', field_label: '', field_type: 'text', is_required: false },
 
         // Tele-Sales State
         tsLeads: [],
         tsFollowUps: [],
         tsFilters: { status: '', pincode: '', search: '' },
         quoteModal: { open: false, lead: null, rate: 55000, statesubsidy: 'Yes', centralsubsidy: 'Yes', tataKit: 'No', result: null },
-        assignModal: { open: false, lead: null, executives: [], sales_executive_id: '', visit_scheduled_date: new Date().toISOString().slice(0,10), visit_slot: '10:00 AM - 01:00 PM' },
+        assignModal: { open: false, lead: null, executives: [], sales_executive_id: '', scheduled_visit_date: new Date().toISOString().slice(0,10), visit_slot: '10:00 AM - 01:00 PM' },
 
         // Sales Exec State
         seVisitsGrouped: [],
@@ -142,16 +157,15 @@ function ztrackPortal(apiToken, role, defaultTab) {
         revertModal: { open: false, lead: null, callback_date: new Date(Date.now()+86400000).toISOString().slice(0,10), reason: 'need_time', remarks: '' },
         installModal: {
             open: false, lead: null,
-            roof_type: 'rcc_flat', roof_area_sqft: 500, floors_count: 1, structure_type: 'standard',
-            roof_orientation: 'south', discom_name: 'PVVNL', sanctioned_load_kw: 5, meter_phase: 'single_phase',
-            remarks: ''
+            site_consumer_name: '', site_phone: '', site_address: '', site_connection_type: 'domestic',
+            roof_type: 'rcc_flat', no_of_floors: 1, project_capacity: 3, no_of_modules: 6, module_wp: 550,
+            inverter_capacity: '3 kW', inverter_make: 'Sungrow', module_make: 'Tata Power Solar', remark_details: ''
         },
 
-        // Documentator & Subsidy State
+        // Documentator, Subsidy & Collection State
         docProjects: [],
-        docUpload: { projectId: null, doc_type: 'agreement', title: '' },
         subProjects: [],
-        subEdit: { projectId: null, portalType: 'central', current_status: 'application_submitted', portal_reference_id: '', subsidy_amount: '', remarks: '' },
+        collectionProjects: [],
 
         notify(message, type = 'success') {
             this.toast = { show: true, message, type };
@@ -185,18 +199,21 @@ function ztrackPortal(apiToken, role, defaultTab) {
             if (nextTab === 'admin_leads') await this.loadAdminLeads();
             if (nextTab === 'admin_projects') await this.loadAdminProjects();
             if (nextTab === 'admin_quotations') await this.loadQuotations();
-            if (nextTab === 'admin_kyc') await this.loadKycAndCheques();
+            if (nextTab === 'admin_kyc') await this.loadKycVault();
             if (nextTab === 'admin_subsidies') await this.loadAdminSubsidies();
+            if (nextTab === 'admin_audit') await this.loadAuditLogs();
+            if (nextTab === 'admin_forms') await this.loadFormDefinitions();
             if (nextTab === 'telesales_leads') await this.loadTsLeads();
             if (nextTab === 'telesales_followups') await this.loadTsFollowUps();
             if (nextTab === 'sales_visits') await this.loadSalesVisits();
             if (nextTab === 'doc_incoming') await this.loadDocProjects();
             if (nextTab === 'subsidy_queue') await this.loadSubProjects();
+            if (nextTab === 'collection_queue') await this.loadCollectionProjects();
         },
 
         async loadAdminKpis() {
-            const [k, o] = await Promise.all([this.api('/api/admin/kpis'), this.api('/api/admin/daily-occupancy')]);
-            this.kpis = k.kpis;
+            const [k, o] = await Promise.all([this.api('/api/admin/overview'), this.api('/api/admin/daily-occupancy')]);
+            this.kpis = k.overview;
             this.occupancy = o;
         },
         async loadEmployees() {
@@ -213,13 +230,36 @@ function ztrackPortal(apiToken, role, defaultTab) {
             await this.loadEmployees();
         },
         async loadInventory() {
-            const d = await this.api('/api/admin/inventory');
-            this.inventory = d.inventory.data || [];
+            const [inv, tx] = await Promise.all([
+                this.api('/api/admin/inventory'),
+                this.api('/api/admin/inventory/transactions')
+            ]);
+            this.inventory = inv.inventory.data || [];
+            this.lowStockAlerts = inv.low_stock_alerts || [];
+            this.invTransactions = tx.transactions.data || [];
         },
         async createInventory() {
             await this.api('/api/admin/inventory', { method: 'POST', body: JSON.stringify(this.invForm) });
-            this.notify('Inventory item added');
-            this.invForm.barcode_serial = '';
+            this.notify('Inventory SKU added');
+            this.invForm.sku = '';
+            this.invForm.item_name = '';
+            await this.loadInventory();
+        },
+        openResupplyModal(item) {
+            this.resupplyModal = { open: true, item, resupply_quantity: 20, supplier_invoice_no: '', remarks: '' };
+        },
+        async submitResupply() {
+            const m = this.resupplyModal;
+            await this.api(`/api/admin/inventory/${m.item.id}/resupply`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    resupply_quantity: Number(m.resupply_quantity),
+                    supplier_invoice_no: m.supplier_invoice_no,
+                    remarks: m.remarks
+                })
+            });
+            this.resupplyModal.open = false;
+            this.notify('Stock resupplied!');
             await this.loadInventory();
         },
         async loadAdminLeads() {
@@ -234,29 +274,43 @@ function ztrackPortal(apiToken, role, defaultTab) {
             const d = await this.api('/api/admin/quotations');
             this.quotations = d.quotations.data || [];
         },
-        async loadKycAndCheques() {
-            const [k, c] = await Promise.all([this.api('/api/admin/kyc-vault'), this.api('/api/admin/security-cheques')]);
+        async loadKycVault() {
+            const k = await this.api('/api/admin/kyc-vault');
             this.kycVault = k.kyc_documents.data || [];
-            this.securityCheques = c.security_cheques.data || [];
         },
         async verifyKyc(id, status) {
             await this.api(`/api/admin/kyc-vault/${id}/verify`, { method: 'PUT', body: JSON.stringify({ verification_status: status }) });
             this.notify(`KYC marked ${status}`);
-            await this.loadKycAndCheques();
+            await this.loadKycVault();
         },
         async loadAdminSubsidies() {
             const d = await this.api('/api/admin/subsidies');
             this.subsidyProjects = d.projects.data || [];
         },
+        async loadAuditLogs() {
+            const d = await this.api('/api/super-admin/audit-logs');
+            this.auditLogs = d.audit_logs.data || [];
+        },
+        async loadFormDefinitions() {
+            const d = await this.api('/api/super-admin/form-definitions');
+            this.formDefinitions = d.form_definitions || [];
+        },
+        async createFormDefinition() {
+            await this.api('/api/super-admin/form-definitions', { method: 'POST', body: JSON.stringify(this.newFormDef) });
+            this.notify('Dynamic form field added!');
+            this.newFormDef.field_key = '';
+            this.newFormDef.field_label = '';
+            await this.loadFormDefinitions();
+        },
 
         // Tele-Sales
         async loadTsLeads() {
             const qs = new URLSearchParams(this.tsFilters).toString();
-            const d = await this.api(`/api/tele-sales/leads?${qs}`);
+            const d = await this.api(`/api/telesales/leads?${qs}`);
             this.tsLeads = d.leads.data || [];
         },
         async loadTsFollowUps() {
-            const d = await this.api('/api/tele-sales/follow-ups');
+            const d = await this.api('/api/telesales/follow-ups');
             this.tsFollowUps = d.follow_ups.data || [];
         },
         openQuoteModal(lead) {
@@ -264,7 +318,7 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async submitQuoteModal(isOnSite = false) {
             const l = this.quoteModal.lead;
-            const endpoint = isOnSite ? `/api/sales-executive/leads/${l.id}/quotation` : `/api/tele-sales/leads/${l.id}/quotation`;
+            const endpoint = isOnSite ? `/api/executive/visits/${l.id}/quotation` : `/api/telesales/leads/${l.id}/quotation`;
             const d = await this.api(endpoint, {
                 method: 'POST',
                 body: JSON.stringify({
@@ -275,27 +329,27 @@ function ztrackPortal(apiToken, role, defaultTab) {
                 })
             });
             this.quoteModal.result = d;
-            this.notify('PDF Quotation generated!');
+            this.notify('PDF Quotation generated on R2!');
         },
         async openAssignModal(lead) {
             const date = new Date().toISOString().slice(0,10);
-            const d = await this.api(`/api/tele-sales/sales-executives/available?pincode=${lead.pincode}&visit_date=${date}`);
+            const d = await this.api(`/api/telesales/executives/available?pincode=${lead.pincode}&visit_date=${date}`);
             this.assignModal = {
                 open: true,
                 lead,
                 executives: d.sales_executives || [],
                 sales_executive_id: d.sales_executives?.[0]?.id || '',
-                visit_scheduled_date: date,
+                scheduled_visit_date: date,
                 visit_slot: '10:00 AM - 01:00 PM'
             };
         },
         async submitAssignVisit() {
             const m = this.assignModal;
-            await this.api(`/api/tele-sales/leads/${m.lead.id}/assign-visit`, {
+            await this.api(`/api/telesales/leads/${m.lead.id}/assign-visit`, {
                 method: 'POST',
                 body: JSON.stringify({
                     sales_executive_id: m.sales_executive_id,
-                    visit_scheduled_date: m.visit_scheduled_date,
+                    scheduled_visit_date: m.scheduled_visit_date,
                     visit_slot: m.visit_slot
                 })
             });
@@ -306,7 +360,7 @@ function ztrackPortal(apiToken, role, defaultTab) {
 
         // Sales Exec
         async loadSalesVisits() {
-            const d = await this.api('/api/sales-executive/visits');
+            const d = await this.api('/api/executive/visits');
             this.seVisitsGrouped = d.grouped_by_pincode || [];
         },
         openSelfieModal(lead) {
@@ -320,16 +374,16 @@ function ztrackPortal(apiToken, role, defaultTab) {
         },
         async submitSelfie(e) {
             const fd = new FormData(e.target);
-            await this.api(`/api/sales-executive/leads/${this.selfieModal.lead.id}/site-selfie`, { method: 'POST', body: fd });
+            await this.api(`/api/executive/visits/${this.selfieModal.lead.id}/validate-selfie`, { method: 'POST', body: fd });
             this.selfieModal.open = false;
-            this.notify('GPS Selfie captured and stamped!');
+            this.notify('GPS Selfie captured and stamped on R2!');
             await this.loadSalesVisits();
         },
         openRevertModal(lead) {
             this.revertModal = { open: true, lead, callback_date: new Date(Date.now()+86400000).toISOString().slice(0,10), reason: 'need_time', remarks: '' };
         },
         async submitRevert() {
-            await this.api(`/api/sales-executive/leads/${this.revertModal.lead.id}/revert`, {
+            await this.api(`/api/executive/visits/${this.revertModal.lead.id}/follow-up`, {
                 method: 'POST',
                 body: JSON.stringify({
                     callback_date: this.revertModal.callback_date,
@@ -338,12 +392,16 @@ function ztrackPortal(apiToken, role, defaultTab) {
                 })
             });
             this.revertModal.open = false;
-            this.notify('Lead reverted to Tele-Sales');
+            this.notify('Lead postponed for Tele-Sales follow-up');
             await this.loadSalesVisits();
         },
         openInstallModal(lead) {
             this.installModal.lead = lead;
-            this.installModal.sanctioned_load_kw = lead.capacity_kw;
+            this.installModal.site_consumer_name = lead.consumer_name;
+            this.installModal.site_phone = lead.phone;
+            this.installModal.site_address = lead.address;
+            this.installModal.site_connection_type = lead.connection_type || 'domestic';
+            this.installModal.project_capacity = lead.capacity_kw;
             this.installModal.open = true;
             this.$nextTick(() => this.initSignaturePad());
         },
@@ -377,45 +435,46 @@ function ztrackPortal(apiToken, role, defaultTab) {
             if (canvas) {
                 fd.set('consumer_signature_base64', canvas.toDataURL('image/png'));
             }
-            const d = await this.api(`/api/sales-executive/leads/${this.installModal.lead.id}/proceed-to-installation`, { method: 'POST', body: fd });
+            const d = await this.api(`/api/executive/visits/${this.installModal.lead.id}/submit-assessment`, { method: 'POST', body: fd });
             this.installModal.open = false;
-            this.notify(`Project ${d.project.custom_id} created and pushed to Installers!`);
+            this.notify(`Project ${d.project.project_code} created and pushed to Installers!`);
             await this.loadSalesVisits();
         },
 
-        // Documentator & Subsidy
+        // Documentator, Subsidy & Collection
         async loadDocProjects() {
             const d = await this.api('/api/documentator/projects');
             this.docProjects = d.projects.data || [];
         },
-        async submitDocUpload(e, projectId) {
+        async submitCompiledPdf(e, projectId) {
             const fd = new FormData(e.target);
-            await this.api(`/api/documentator/projects/${projectId}/documents`, { method: 'POST', body: fd });
-            this.notify('Document uploaded!');
-            e.target.reset();
-            await this.loadDocProjects();
-        },
-        async forwardToSubsidy(projectId) {
-            await this.api(`/api/documentator/projects/${projectId}/forward-subsidy`, { method: 'POST' });
-            this.notify('Project forwarded to Subsidy Team!');
+            await this.api(`/api/documentator/projects/${projectId}/submit-pdf`, { method: 'POST', body: fd });
+            this.notify('Compliance PDF uploaded to R2 & forwarded to Subsidy Team!');
             await this.loadDocProjects();
         },
         async loadSubProjects() {
             const d = await this.api('/api/subsidy/projects');
             this.subProjects = d.projects.data || [];
         },
-        async updateSubsidy(projectId, portalType, status, refId) {
-            await this.api(`/api/subsidy/projects/${projectId}/${portalType}`, {
-                method: 'PUT',
-                body: JSON.stringify({ current_status: status, portal_reference_id: refId })
+        async updateSubsidyStatus(projectId, payload) {
+            await this.api(`/api/subsidy/projects/${projectId}/update-status`, {
+                method: 'PATCH',
+                body: JSON.stringify(payload)
             });
-            this.notify(`${portalType.toUpperCase()} subsidy updated to ${status}`);
+            this.notify('Subsidy updated & Collection Team alerted!');
             await this.loadSubProjects();
         },
-        async closeSubsidyProject(projectId) {
-            await this.api(`/api/subsidy/projects/${projectId}/close`, { method: 'POST' });
-            this.notify('Project closed after dual subsidy disbursement!');
-            await this.loadSubProjects();
+        async loadCollectionProjects() {
+            const d = await this.api('/api/collection/projects');
+            this.collectionProjects = d.projects.data || [];
+        },
+        async reconcileCollection(projectId) {
+            await this.api(`/api/collection/projects/${projectId}/reconcile`, {
+                method: 'PATCH',
+                body: JSON.stringify({ central_subsidy_status: 'received', state_subsidy_status: 'received' })
+            });
+            this.notify('Subsidy reconciled & project closed!');
+            await this.loadCollectionProjects();
         }
     };
 }

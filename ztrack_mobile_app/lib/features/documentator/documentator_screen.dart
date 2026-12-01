@@ -35,33 +35,19 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
     }
   }
 
-  Future<void> _uploadPdf(int projectId, String docType) async {
-    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'png']);
+  Future<void> _submitCompiledPdf(int projectId) async {
+    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
     if (files.isEmpty || files.first.path == null) return;
 
     await _api.postMultipart(
-      '/documentator/projects/$projectId/documents',
-      fields: {'doc_type': docType},
-      files: {'file': File(files.first.path!)},
+      '/documentator/projects/$projectId/submit-pdf',
+      fields: {},
+      files: {'compiled_pdf': File(files.first.path!)},
     );
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$docType uploaded!')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Compiled PDF uploaded & forwarded to Subsidy Team!')));
       _load();
-    }
-  }
-
-  Future<void> _forwardToSubsidy(int projectId) async {
-    try {
-      await _api.post('/documentator/projects/$projectId/forward-subsidy');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Forwarded to Subsidy Team!')));
-        _load();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.red, content: Text('Upload Agreement & Notary first: $e')));
-      }
     }
   }
 
@@ -80,7 +66,10 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
                 itemCount: _projects.length,
                 itemBuilder: (_, i) {
                   final p = _projects[i] as Map<String, dynamic>;
-                  final docs = List<dynamic>.from(p['documents'] ?? []);
+                  final consumer = p['consumer_details'] as Map<String, dynamic>?;
+                  final hasMismatch = p['discrepancy']?['has_mismatch'] == true;
+                  final panelsCount = (p['panel_serials'] as List?)?.length ?? 0;
+
                   return Card(
                     margin: const EdgeInsets.only(bottom: 12),
                     child: Padding(
@@ -88,31 +77,16 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${p['custom_id']} • ${p['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                          Text('Uploaded Docs: ${docs.length} | Cheque: ${p['security_cheque']?['cheque_number'] ?? '-'}',
-                              style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+                          Text('${p['project_code']} • ${consumer?['consumer_name'] ?? ''}',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          Text('Panels: $panelsCount | Stage: ${p['current_stage']}${hasMismatch ? ' • MISMATCH PDF' : ''}',
+                              style: TextStyle(fontSize: 12, color: hasMismatch ? Colors.red[700] : Colors.grey[700])),
                           const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: () => _uploadPdf(p['id'] as int, 'agreement'),
-                                icon: const Icon(Icons.upload_file, size: 16),
-                                label: const Text('Agreement PDF'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: () => _uploadPdf(p['id'] as int, 'notary'),
-                                icon: const Icon(Icons.gavel, size: 16),
-                                label: const Text('Notary PDF'),
-                              ),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700], foregroundColor: Colors.white),
-                                onPressed: () => _forwardToSubsidy(p['id'] as int),
-                                icon: const Icon(Icons.forward, size: 16),
-                                label: const Text('Forward to Subsidy'),
-                              ),
-                            ],
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700], foregroundColor: Colors.white),
+                            onPressed: () => _submitCompiledPdf(p['id'] as int),
+                            icon: const Icon(Icons.upload_file, size: 16),
+                            label: const Text('Upload Compiled PDF & Forward'),
                           ),
                         ],
                       ),

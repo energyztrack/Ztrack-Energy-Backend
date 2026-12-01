@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\EmployeeProfile;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
@@ -20,11 +21,33 @@ class UserFactory extends Factory
             'remember_token' => Str::random(10),
             'role' => 'employee',
             'sub_role' => $this->faker->randomElement(User::SUB_ROLES),
-            'assigned_pincodes' => ['201301', '110001'],
-            'max_daily_visits' => 5,
             'preferred_language' => 'en',
             'is_active' => true,
         ];
+    }
+
+    public function configure()
+    {
+        return $this->afterCreating(function (User $user) {
+            if ($user->role === 'employee' && !$user->employeeProfile) {
+                EmployeeProfile::create([
+                    'user_id' => $user->id,
+                    'assigned_pincodes' => ['201301', '110001'],
+                    'max_daily_visits' => 5,
+                    'designation' => ucwords(str_replace('_', ' ', (string) $user->sub_role)),
+                    'department' => 'Ztrack Operations',
+                    'joining_date' => now()->toDateString(),
+                ]);
+            }
+        });
+    }
+
+    public function superAdmin()
+    {
+        return $this->state(fn () => [
+            'role' => 'super_admin',
+            'sub_role' => null,
+        ]);
     }
 
     public function admin()

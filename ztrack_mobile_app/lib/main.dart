@@ -4,6 +4,7 @@ import 'core/l10n/app_strings.dart';
 import 'core/state/auth_provider.dart';
 import 'features/admin/admin_dashboard_screen.dart';
 import 'features/auth/login_screen.dart';
+import 'features/collection/collection_screen.dart';
 import 'features/documentator/documentator_screen.dart';
 import 'features/installer/installer_screen.dart';
 import 'features/sales_executive/sales_exec_screen.dart';
@@ -40,6 +41,7 @@ class ZtrackEnergyApp extends StatelessWidget {
 
   Widget _resolveRoleScreen(String role) {
     switch (role) {
+      case 'super_admin':
       case 'admin':
         return const AdminDashboardScreen();
       case 'tele_sales':
@@ -52,6 +54,8 @@ class ZtrackEnergyApp extends StatelessWidget {
         return const DocumentatorScreen();
       case 'subsidy_team':
         return const SubsidyScreen();
+      case 'collection_team':
+        return const CollectionScreen();
       default:
         return const InstallerScreen();
     }

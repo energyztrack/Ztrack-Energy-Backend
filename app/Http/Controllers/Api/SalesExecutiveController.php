@@ -3,52 +3,50 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\KycDocument;
 use App\Models\Lead;
 use App\Models\LeadFollowUp;
+use App\Models\SiteVisit;
 use App\Models\User;
+use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
-use App\Services\MediaStorageService;
 use App\Services\ProjectWorkflowService;
+use App\Services\R2MediaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class SalesExecutiveController extends Controller
 {
     public function __construct(
-        private MediaStorageService $media,
+        private R2MediaService $r2,
         private ProjectWorkflowService $workflow,
         private FcmNotificationService $fcm
     ) {}
 
     /**
-     * Stage 5.1: View assigned site visits grouped by pincode.
+     * GET /api/executive/visits — Assigned site visits grouped by pincode.
      */
     public function assignedVisits(Request $request)
     {
         $user = $request->user();
         $date = $request->input('date');
 
-        $query = Lead::with(['quotations', 'latestFollowUp', 'project:id,lead_id,custom_id,status'])
-            ->whereIn('status', ['visit_assigned', 'visit_completed', 'quotation_sent', 'follow_up', 'converted']);
+        $query = Lead::with(['quotations', 'latestSiteVisit', 'latestFollowUp', 'project:id,lead_id,project_code,current_stage,status'])
+            ->whereIn('current_stage', ['visit_assigned', 'follow_up', 'installers_onsite']);
 
-        if ($user->role !== 'admin') {
-            $query->where('assigned_sales_exec_id', $user->id);
+        if (!$user->isAdmin()) {
+            $query->where('sales_executive_id', $user->id);
         } elseif ($request->filled('sales_executive_id')) {
-            $query->where('assigned_sales_exec_id', $request->sales_executive_id);
+            $query->where('sales_executive_id', $request->sales_executive_id);
         }
 
         if ($date) {
-            $query->whereDate('visit_scheduled_date', $date);
+            $query->whereDate('scheduled_visit_date', $date);
         }
-
         if ($request->filled('pincode')) {
             $query->where('pincode', $request->pincode);
         }
 
-        $leads = $query->orderBy('visit_scheduled_date')->orderByDesc('updated_at')->get();
+        $leads = $query->orderBy('scheduled_visit_date')->orderByDesc('updated_at')->get();
 
         $grouped = $leads->groupBy('pincode')->map(function ($items, $pincode) {
             return [
@@ -56,7 +54,7 @@ class SalesExecutiveController extends Controller
                 'count' => $items->count(),
                 'visits' => $items->map(function (Lead $lead) {
                     $arr = $lead->toArray();
-                    $arr['site_selfie_url'] = $this->media->url($lead->site_selfie_path);
+                    $arr['executive_selfie_r2_url'] = $lead->latestSiteVisit?->executive_selfie_r2_url;
                     $arr['has_valid_site_selfie'] = $lead->hasValidSiteSelfie();
                     return $arr;
                 })->values(),
@@ -73,53 +71,69 @@ class SalesExecutiveController extends Controller
     }
 
     /**
-     * Stage 5.2: Mandatory GPS site selfie with server timestamp & geo-stamp (<300KB).
+     * POST /api/executive/visits/{leadId}/validate-selfie
+     * Upload mandatory live GPS + IST datetime thin-bar selfie to R2.
      */
-    public function uploadSiteSelfie(Request $request, Lead $lead)
+    public function validateSelfie(Request $request, int $leadId)
     {
+        $lead = Lead::findOrFail($leadId);
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         $validated = $request->validate([
             'selfie' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
             'latitude' => 'required|numeric|between:-90,90',
             'longitude' => 'required|numeric|between:-180,180',
+            'remarks' => 'nullable|string|max:500',
         ]);
 
         $lat = (float) $validated['latitude'];
         $lng = (float) $validated['longitude'];
 
-        $stored = $this->media->storeCompressedImage(
+        $stored = $this->r2->uploadGeoTaggedPhoto(
             $request->file('selfie'),
-            "leads/{$lead->id}/selfie",
+            "leads/{$lead->id}/selfies",
             $lat,
-            $lng,
-            "SITE VISIT SELFIE - {$lead->custom_id}"
+            $lng
         );
 
-        $lead->update([
-            'site_selfie_path' => $stored['path'],
-            'site_selfie_latitude' => $lat,
-            'site_selfie_longitude' => $lng,
-            'site_selfie_captured_at' => now(),
-            'visit_completed_at' => $lead->visit_completed_at ?? now(),
-            'status' => $lead->status === 'visit_assigned' ? 'visit_completed' : $lead->status,
-        ]);
+        $siteVisit = DB::transaction(function () use ($lead, $request, $stored, $lat, $lng, $validated) {
+            $visit = SiteVisit::create([
+                'lead_id' => $lead->id,
+                'sales_executive_id' => $request->user()->id,
+                'executive_selfie_r2_url' => $stored['url'],
+                'visit_lat' => $lat,
+                'visit_lng' => $lng,
+                'visited_at' => now(),
+                'visit_outcome' => 'pending',
+                'remarks' => $validated['remarks'] ?? null,
+            ]);
+
+            AuditLogService::record($request->user(), 'VALIDATED_SITE_VISIT_SELFIE', 'site_visits', $visit->id, [
+                'lead_id' => $lead->id,
+                'lat' => $lat,
+                'lng' => $lng,
+                'selfie_r2_url' => $stored['url'],
+            ]);
+
+            return $visit;
+        });
 
         return response()->json([
             'success' => true,
-            'message' => 'GPS site selfie verified and stored.',
-            'selfie_url' => $stored['url'],
+            'message' => 'GPS site selfie verified and stored on R2.',
+            'site_visit' => $siteVisit,
+            'executive_selfie_r2_url' => $stored['url'],
+            'stamp_text' => $stored['stamp_text'],
             'size_kb' => $stored['size_kb'],
-            'captured_at' => $lead->site_selfie_captured_at,
-            'lead' => $lead->fresh(),
         ]);
     }
 
     /**
-     * Stage 5.3 & 5.4: Generate on-site live PDF quotation and return WhatsApp share link.
+     * POST /api/executive/visits/{leadId}/quotation
      */
-    public function generateOnSiteQuotation(Request $request, Lead $lead)
+    public function generateOnSiteQuotation(Request $request, int $leadId)
     {
+        $lead = Lead::findOrFail($leadId);
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         if (!$lead->hasValidSiteSelfie()) {
@@ -131,6 +145,9 @@ class SalesExecutiveController extends Controller
         $validated = $request->validate([
             'rate' => 'required|numeric|min:1',
             'capacity' => 'nullable|numeric|min:0.5|max:1000',
+            'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
+            'no_of_modules' => 'nullable|integer|min:1',
+            'inverter_capacity' => 'nullable|string|max:60',
             'systemType' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
             'quoteFor' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
             'maintenance' => 'nullable|string|max:50',
@@ -148,13 +165,14 @@ class SalesExecutiveController extends Controller
 
         $mergedRequest = new Request(array_merge([
             'lead_id' => $lead->id,
-            'quotation_type' => 'on_site',
+            'generated_stage' => 'on_site_executive',
             'name' => $lead->consumer_name,
-            'mobile' => $lead->consumer_phone,
+            'mobile' => $lead->phone,
             'state' => in_array($lead->state, ['Delhi', 'UP'], true) ? $lead->state : 'UP',
             'quoteFor' => $validated['quoteFor'] ?? $lead->property_type,
             'systemType' => $validated['systemType'] ?? $lead->system_type,
             'capacity' => $capacity,
+            'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? $lead->panel_capacity_wp ?? 550,
             'maintenance' => $validated['maintenance'] ?? '5 Years',
             'statesubsidy' => $validated['statesubsidy'] ?? 'Yes',
             'centralsubsidy' => $validated['centralsubsidy'] ?? 'Yes',
@@ -166,25 +184,30 @@ class SalesExecutiveController extends Controller
     }
 
     /**
-     * Stage 5.5: Revert lead to Tele-Sales with callback date & reason + push notification.
+     * POST /api/executive/visits/{leadId}/follow-up
+     * Postpone and tag lead back to Tele-Sales for follow-up with callback date.
      */
-    public function revertToTeleSales(Request $request, Lead $lead)
+    public function postponeFollowUp(Request $request, int $leadId)
     {
+        $lead = Lead::findOrFail($leadId);
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         $validated = $request->validate([
             'callback_date' => 'required|date|after_or_equal:today',
+            'next_follow_up_at' => 'nullable|date',
             'reason' => 'required|in:not_reachable,price_concern,need_time,site_issue,other',
             'remarks' => 'required|string|max:1000',
         ]);
 
-        $teleSales = $lead->assigned_tele_sales_id
-            ? User::find($lead->assigned_tele_sales_id)
+        $teleSales = $lead->tele_sales_id
+            ? User::find($lead->tele_sales_id)
             : User::active()->bySubRole('tele_sales')->first();
 
         $followUp = DB::transaction(function () use ($lead, $request, $validated, $teleSales) {
+            $lockedLead = Lead::where('id', $lead->id)->lockForUpdate()->firstOrFail();
+
             $followUp = LeadFollowUp::create([
-                'lead_id' => $lead->id,
+                'lead_id' => $lockedLead->id,
                 'reverted_by' => $request->user()->id,
                 'assigned_to' => $teleSales?->id,
                 'callback_date' => $validated['callback_date'],
@@ -193,9 +216,21 @@ class SalesExecutiveController extends Controller
                 'status' => 'pending',
             ]);
 
-            $lead->update([
-                'status' => 'reverted',
-                'remarks' => $validated['remarks'],
+            SiteVisit::where('lead_id', $lockedLead->id)
+                ->latest('visited_at')
+                ->limit(1)
+                ->update(['visit_outcome' => 'postponed_follow_up', 'remarks' => $validated['remarks']]);
+
+            $lockedLead->update([
+                'current_stage' => 'follow_up',
+                'active_team' => 'tele_sales',
+                'next_follow_up_at' => $validated['next_follow_up_at'] ?? ($validated['callback_date'] . ' 10:00:00'),
+                'follow_up_remarks' => $validated['remarks'],
+            ]);
+
+            AuditLogService::record($request->user(), 'POSTPONED_VISIT_FOLLOW_UP', 'leads', $lockedLead->id, [
+                'callback_date' => $validated['callback_date'],
+                'reason' => $validated['reason'],
             ]);
 
             return $followUp;
@@ -205,231 +240,222 @@ class SalesExecutiveController extends Controller
             $this->fcm->notifyUser(
                 $teleSales,
                 'Lead Reverted for Follow-Up',
-                "{$lead->consumer_name} ({$lead->custom_id}) reverted by {$request->user()->name}. Callback: {$validated['callback_date']}.",
+                "{$lead->consumer_name} ({$lead->reference_no}) reverted by {$request->user()->name}. Callback: {$validated['callback_date']}.",
                 [
                     'lead_id' => $lead->id,
                     'follow_up_id' => $followUp->id,
                     'callback_date' => $validated['callback_date'],
-                    'type' => 'lead_reverted',
+                    'type' => 'follow_up',
                 ]
             );
         }
 
         return response()->json([
             'success' => true,
-            'message' => 'Lead reverted to Tele-Sales successfully.',
+            'message' => 'Visit postponed and tagged back to Tele-Sales for follow-up.',
             'follow_up' => $followUp,
             'lead' => $lead->fresh(),
         ]);
     }
 
     /**
-     * Stage 5.6 & 5.7: Proceed to Installation gate.
-     * Enforces mandatory: GPS selfie, 6 KYC docs (incl. 2 cancelled cheques + signature),
-     * building + roof photos, and Ztrack Site Assessment Form -> Creates Project in transaction.
+     * POST /api/executive/visits/{leadId}/submit-assessment
+     * Uploads KYC + Site Assessment Form + generates Discrepancy PDF if any consumer details differ,
+     * creates upcoming Project (installers_onsite) & notifies Installer.
      */
-    public function proceedToInstallation(Request $request, Lead $lead)
+    public function submitAssessment(Request $request, int $leadId)
     {
+        $lead = Lead::with('latestSiteVisit')->findOrFail($leadId);
         $this->authorizeSalesExecLead($request->user(), $lead);
 
         if (!$lead->hasValidSiteSelfie()) {
             return response()->json([
-                'message' => 'Mandatory GPS site selfie is missing. Upload site selfie first.',
+                'message' => 'Mandatory GPS site selfie is missing. Validate selfie first.',
             ], 422);
         }
 
         $validated = $request->validate([
-            // KYC Files
-            'electricity_bill' => 'required|file|mimes:jpeg,jpg,png,pdf|max:10240',
-            'cancelled_cheque_1' => 'required|file|mimes:jpeg,jpg,png,pdf|max:10240',
-            'cancelled_cheque_2' => 'required|file|mimes:jpeg,jpg,png,pdf|max:10240',
-            'aadhaar_card' => 'required|file|mimes:jpeg,jpg,png,pdf|max:10240',
-            'pan_card' => 'required|file|mimes:jpeg,jpg,png,pdf|max:10240',
-            'consumer_signature' => 'nullable|file|mimes:jpeg,jpg,png,svg|max:5120',
+            // Sales Executive Collected KYC & Site Files
+            'aadhaar_front' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'aadhaar_back' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'pan_front' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'cancelled_cheque_image' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'electricity_bill_pdf' => 'required|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'vendor_customer_agreement_pdf' => 'required|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'installation_site_image' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'consumer_signature_image' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
             'consumer_signature_base64' => 'nullable|string',
-            'aadhaar_number' => 'nullable|string|max:20',
-            'pan_number' => 'nullable|string|max:20',
-            'electricity_consumer_number' => 'nullable|string|max:60',
+            'dev_done_by_sign' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
 
-            // Site Photos
-            'building_photo' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
-            'roof_photo' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
-            'meter_photo' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:10240',
+            // GPS for thin geotag bar
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
 
-            // Ztrack Site Assessment Form
-            'roof_type' => 'required|in:rcc_flat,tin_shed,asbestos,ground_mount,elevated_structure,other',
-            'roof_area_sqft' => 'required|numeric|min:50|max:500000',
-            'usable_area_sqft' => 'nullable|numeric|min:30|max:500000',
-            'floors_count' => 'nullable|integer|min:1|max:50',
-            'structure_type' => 'nullable|in:standard,elevated,super_elevated,rail_mount',
-            'structure_height_ft' => 'nullable|numeric|min:1|max:30',
-            'roof_orientation' => 'nullable|in:south,south_east,south_west,east,west,north',
-            'tilt_angle_deg' => 'nullable|numeric|min:0|max:60',
-            'shading_obstructions' => 'nullable|array',
-            'shading_percentage' => 'nullable|integer|min:0|max:100',
-            'discom_name' => 'required|string|max:100',
-            'consumer_account_number' => 'nullable|string|max:60',
-            'sanctioned_load_kw' => 'required|numeric|min:0.5|max:2000',
-            'meter_phase' => 'required|in:single_phase,three_phase',
-            'monthly_avg_bill' => 'nullable|numeric|min:0',
-            'monthly_avg_units' => 'nullable|integer|min:0',
-            'inverter_location' => 'nullable|string|max:150',
-            'ac_cable_length_m' => 'nullable|numeric|min:0|max:500',
-            'dc_cable_length_m' => 'nullable|numeric|min:0|max:500',
-            'earthing_pit_feasible' => 'nullable|boolean',
-            'wifi_available' => 'nullable|boolean',
-            'net_metering_feasible' => 'nullable|boolean',
+            // On-Site Consumer Verification (4 mismatch comparison fields)
+            'site_consumer_name' => 'nullable|string|max:255',
+            'site_phone' => 'nullable|string|regex:/^[0-9]{10,15}$/',
+            'site_address' => 'nullable|string|max:1000',
+            'site_connection_type' => 'nullable|in:single_phase,three_phase,domestic,commercial',
+
+            // Exact Ztrack Site Assessment Form Fields
+            'date_of_dev_done' => 'nullable|date',
+            'client_name' => 'nullable|string|max:255',
+            'state_name' => 'nullable|string|max:80',
+            'location' => 'nullable|string|max:255',
+            'no_of_floors' => 'nullable|integer|min:1|max:50',
+            'project_capacity' => 'nullable|numeric|min:0.5|max:2000',
+            'no_of_modules' => 'nullable|integer|min:1',
+            'module_wp' => 'nullable|integer|min:100|max:2000',
+            'inverter_capacity' => 'nullable|string|max:60',
+            'inverter_make' => 'nullable|string|max:120',
+            'module_make' => 'nullable|string|max:120',
+            'rcc_slab_thickness' => 'nullable|string|max:60',
+            'ac_cable_length' => 'nullable|string|max:60',
+            'dc_cable_length' => 'nullable|string|max:60',
+            'conduit_length' => 'nullable|string|max:60',
+            'earthing_cable_length' => 'nullable|string|max:60',
+            'existing_battery_dg' => 'nullable|string|max:120',
+            'la_cable_length' => 'nullable|string|max:60',
+            'metallic_shed_tilt' => 'nullable|string|max:60',
+            'shed_structure_type' => 'nullable|string|max:100',
+            'roof_type' => 'required|string|max:100',
+            'shed_tilt_direction' => 'nullable|string|max:60',
+            'structure_type_rcc' => 'nullable|string|max:100',
+            'overhang_possibility' => 'nullable|string|max:100',
+            'structure_height' => 'nullable|string|max:60',
+            'remark_details' => 'nullable|string|max:2000',
+            'solar_consultant' => 'nullable|string|max:150',
+            'project_coordinator' => 'nullable|string|max:150',
+            'custom_fields_json' => 'nullable|array',
+
+            // Optional overrides
             'total_value' => 'nullable|numeric|min:0',
-            'assigned_installer_id' => 'nullable|exists:users,id',
-            'remarks' => 'nullable|string|max:1000',
+            'installer_id' => 'nullable|exists:users,id',
+            'approved_quote_id' => 'nullable|exists:quotations,id',
         ]);
 
-        if (!$request->hasFile('consumer_signature') && empty($validated['consumer_signature_base64'])) {
+        if (!$request->hasFile('consumer_signature_image') && empty($validated['consumer_signature_base64'])) {
             return response()->json([
-                'message' => 'Consumer signature (file or base64 pad capture) is mandatory.',
-                'errors' => ['consumer_signature' => ['Consumer signature is required.']],
+                'message' => 'Consumer signature (image or base64 canvas) is mandatory.',
+                'errors' => ['consumer_signature_image' => ['Consumer signature is required.']],
             ], 422);
         }
 
-        $lat = isset($validated['latitude']) ? (float) $validated['latitude'] : ($lead->site_selfie_latitude ? (float) $lead->site_selfie_latitude : null);
-        $lng = isset($validated['longitude']) ? (float) $validated['longitude'] : ($lead->site_selfie_longitude ? (float) $lead->site_selfie_longitude : null);
+        $customFields = $validated['custom_fields_json'] ?? [];
+        $this->workflow->validateDynamicFields('site_assessment_form', $customFields);
 
-        $kycFiles = [];
-        $docFields = [
-            'electricity_bill' => $validated['electricity_consumer_number'] ?? null,
-            'cancelled_cheque_1' => null,
-            'cancelled_cheque_2' => null,
-            'aadhaar_card' => $validated['aadhaar_number'] ?? null,
-            'pan_card' => $validated['pan_number'] ?? null,
+        $latestVisit = $lead->latestSiteVisit;
+        $lat = isset($validated['latitude'])
+            ? (float) $validated['latitude']
+            : ($latestVisit?->visit_lat !== null ? (float) $latestVisit->visit_lat : null);
+        $lng = isset($validated['longitude'])
+            ? (float) $validated['longitude']
+            : ($latestVisit?->visit_lng !== null ? (float) $latestVisit->visit_lng : null);
+
+        $kycR2Urls = [
+            'aadhaar_front_r2_url' => $this->r2->uploadGeoTaggedPhoto($request->file('aadhaar_front'), "leads/{$lead->id}/kyc/aadhaar_front", $lat, $lng)['url'],
+            'aadhaar_back_r2_url' => $this->r2->uploadGeoTaggedPhoto($request->file('aadhaar_back'), "leads/{$lead->id}/kyc/aadhaar_back", $lat, $lng)['url'],
+            'pan_front_r2_url' => $this->r2->uploadGeoTaggedPhoto($request->file('pan_front'), "leads/{$lead->id}/kyc/pan_front", $lat, $lng)['url'],
+            'cancelled_cheque_image_r2_url' => $this->r2->uploadGeoTaggedPhoto($request->file('cancelled_cheque_image'), "leads/{$lead->id}/kyc/cancelled_cheque", $lat, $lng)['url'],
+            'electricity_bill_pdf_r2_url' => $this->r2->uploadPhotoOrPdf($request->file('electricity_bill_pdf'), "leads/{$lead->id}/kyc/electricity_bill", $lat, $lng)['url'],
+            'vendor_customer_agreement_pdf_r2_url' => $this->r2->uploadPhotoOrPdf($request->file('vendor_customer_agreement_pdf'), "leads/{$lead->id}/kyc/agreement", $lat, $lng)['url'],
+            'installation_site_image_r2_url' => $this->r2->uploadGeoTaggedPhoto($request->file('installation_site_image'), "leads/{$lead->id}/site", $lat, $lng)['url'],
         ];
 
-        foreach ($docFields as $field => $docNum) {
-            $file = $request->file($field);
-            $isImage = str_starts_with((string) $file->getMimeType(), 'image/');
-            $stored = $isImage
-                ? $this->media->storeCompressedImage($file, "leads/{$lead->id}/kyc/{$field}")
-                : $this->media->storeRawFile($file, "leads/{$lead->id}/kyc/{$field}");
-
-            $kycFiles[$field] = [
-                'path' => $stored['path'],
-                'size_kb' => $stored['size_kb'],
-                'mime_type' => $isImage ? 'image/jpeg' : ($stored['mime_type'] ?? 'application/pdf'),
-                'document_number' => $docNum,
-            ];
-        }
-
-        if ($request->hasFile('consumer_signature')) {
-            $sigStored = $this->media->storeRawFile($request->file('consumer_signature'), "leads/{$lead->id}/kyc/signature");
-            $kycFiles['consumer_signature'] = [
-                'path' => $sigStored['path'],
-                'size_kb' => $sigStored['size_kb'],
-                'mime_type' => $sigStored['mime_type'],
-            ];
-        } else {
-            $rawSig = $validated['consumer_signature_base64'];
-            if (str_contains($rawSig, ',')) {
-                [, $rawSig] = explode(',', $rawSig, 2);
-            }
-            $binarySig = base64_decode($rawSig, true);
-            if ($binarySig === false) {
-                return response()->json(['message' => 'Invalid base64 signature data.'], 422);
-            }
-            $sigStored = $this->media->storeBinary($binarySig, "leads/{$lead->id}/kyc/signature/" . Str::uuid() . '.png');
-            $kycFiles['consumer_signature'] = [
-                'path' => $sigStored['path'],
-                'size_kb' => $sigStored['size_kb'],
-                'mime_type' => 'image/png',
-            ];
-        }
-
-        $buildingStored = $this->media->storeCompressedImage(
-            $request->file('building_photo'),
-            "leads/{$lead->id}/site",
-            $lat,
-            $lng,
-            "BUILDING PHOTO - {$lead->custom_id}"
-        );
-        $roofStored = $this->media->storeCompressedImage(
-            $request->file('roof_photo'),
-            "leads/{$lead->id}/site",
-            $lat,
-            $lng,
-            "ROOF PHOTO - {$lead->custom_id}"
-        );
-
-        $sitePhotoPaths = [
-            'building' => $buildingStored['path'],
-            'roof' => $roofStored['path'],
-        ];
-
-        if ($request->hasFile('meter_photo')) {
-            $meterStored = $this->media->storeCompressedImage(
-                $request->file('meter_photo'),
-                "leads/{$lead->id}/site",
+        if ($request->hasFile('consumer_signature_image')) {
+            $kycR2Urls['consumer_signature_image_r2_url'] = $this->r2->uploadGeoTaggedPhoto(
+                $request->file('consumer_signature_image'),
+                "leads/{$lead->id}/kyc/signature",
                 $lat,
-                $lng,
-                "METER PHOTO - {$lead->custom_id}"
-            );
-            $sitePhotoPaths['meter'] = $meterStored['path'];
+                $lng
+            )['url'];
+        } else {
+            try {
+                $kycR2Urls['consumer_signature_image_r2_url'] = $this->r2->uploadStampedBase64Image(
+                    $validated['consumer_signature_base64'],
+                    "leads/{$lead->id}/kyc/signature",
+                    $lat,
+                    $lng
+                )['url'];
+            } catch (\InvalidArgumentException $e) {
+                return response()->json(['message' => $e->getMessage()], 422);
+            }
         }
 
-        $assessmentData = [
+        $devSignUrl = $request->hasFile('dev_done_by_sign')
+            ? $this->r2->uploadGeoTaggedPhoto($request->file('dev_done_by_sign'), "leads/{$lead->id}/assessments/sign", $lat, $lng)['url']
+            : null;
+
+        $assessmentInput = [
+            'date_of_dev_done' => $validated['date_of_dev_done'] ?? now()->toDateString(),
+            'client_name' => $validated['client_name'] ?? $validated['site_consumer_name'] ?? $lead->consumer_name,
+            'state_name' => $validated['state_name'] ?? $lead->state,
+            'location' => $validated['location'] ?? $validated['site_address'] ?? $lead->address,
+            'no_of_floors' => $validated['no_of_floors'] ?? 1,
+            'project_capacity' => $validated['project_capacity'] ?? $lead->capacity_kw,
+            'no_of_modules' => $validated['no_of_modules'] ?? null,
+            'module_wp' => $validated['module_wp'] ?? $lead->panel_capacity_wp ?? 550,
+            'inverter_capacity' => $validated['inverter_capacity'] ?? null,
+            'inverter_make' => $validated['inverter_make'] ?? null,
+            'module_make' => $validated['module_make'] ?? null,
+            'rcc_slab_thickness' => $validated['rcc_slab_thickness'] ?? null,
+            'ac_cable_length' => $validated['ac_cable_length'] ?? null,
+            'dc_cable_length' => $validated['dc_cable_length'] ?? null,
+            'conduit_length' => $validated['conduit_length'] ?? null,
+            'earthing_cable_length' => $validated['earthing_cable_length'] ?? null,
+            'existing_battery_dg' => $validated['existing_battery_dg'] ?? null,
+            'la_cable_length' => $validated['la_cable_length'] ?? null,
+            'metallic_shed_tilt' => $validated['metallic_shed_tilt'] ?? null,
+            'shed_structure_type' => $validated['shed_structure_type'] ?? null,
             'roof_type' => $validated['roof_type'],
-            'roof_area_sqft' => $validated['roof_area_sqft'],
-            'usable_area_sqft' => $validated['usable_area_sqft'] ?? $validated['roof_area_sqft'],
-            'floors_count' => $validated['floors_count'] ?? 1,
-            'structure_type' => $validated['structure_type'] ?? 'standard',
-            'structure_height_ft' => $validated['structure_height_ft'] ?? null,
-            'roof_orientation' => $validated['roof_orientation'] ?? 'south',
-            'tilt_angle_deg' => $validated['tilt_angle_deg'] ?? 18,
-            'shading_obstructions' => $validated['shading_obstructions'] ?? [],
-            'shading_percentage' => $validated['shading_percentage'] ?? 0,
-            'discom_name' => $validated['discom_name'],
-            'consumer_account_number' => $validated['consumer_account_number'] ?? $validated['electricity_consumer_number'] ?? null,
-            'sanctioned_load_kw' => $validated['sanctioned_load_kw'],
-            'meter_phase' => $validated['meter_phase'],
-            'monthly_avg_bill' => $validated['monthly_avg_bill'] ?? null,
-            'monthly_avg_units' => $validated['monthly_avg_units'] ?? null,
-            'inverter_location' => $validated['inverter_location'] ?? null,
-            'ac_cable_length_m' => $validated['ac_cable_length_m'] ?? null,
-            'dc_cable_length_m' => $validated['dc_cable_length_m'] ?? null,
-            'earthing_pit_feasible' => $validated['earthing_pit_feasible'] ?? true,
-            'wifi_available' => $validated['wifi_available'] ?? true,
-            'net_metering_feasible' => $validated['net_metering_feasible'] ?? true,
-            'latitude' => $lat,
-            'longitude' => $lng,
-            'remarks' => $validated['remarks'] ?? null,
+            'shed_tilt_direction' => $validated['shed_tilt_direction'] ?? null,
+            'structure_type_rcc' => $validated['structure_type_rcc'] ?? null,
+            'overhang_possibility' => $validated['overhang_possibility'] ?? null,
+            'structure_height' => $validated['structure_height'] ?? null,
+            'remark_details' => $validated['remark_details'] ?? null,
+            'solar_consultant' => $validated['solar_consultant'] ?? $request->user()->name,
+            'project_coordinator' => $validated['project_coordinator'] ?? null,
+            'dev_done_by_sign_url' => $devSignUrl,
+            'client_signature_url' => $kycR2Urls['consumer_signature_image_r2_url'],
+            'custom_fields_json' => $customFields ?: null,
         ];
 
-        $project = $this->workflow->convertLeadToProject(
+        $onsiteConsumerData = [
+            'site_consumer_name' => $validated['site_consumer_name'] ?? $lead->consumer_name,
+            'site_phone' => $validated['site_phone'] ?? $lead->phone,
+            'site_address' => $validated['site_address'] ?? $lead->address,
+            'site_connection_type' => $validated['site_connection_type'] ?? $lead->connection_type,
+        ];
+
+        $result = $this->workflow->convertLeadToProject(
             $lead,
             $request->user(),
-            $assessmentData,
-            $kycFiles,
-            $sitePhotoPaths,
+            $assessmentInput,
+            $kycR2Urls,
+            $onsiteConsumerData,
             [
                 'total_value' => $validated['total_value'] ?? null,
-                'assigned_installer_id' => $validated['assigned_installer_id'] ?? null,
-                'notes' => $validated['remarks'] ?? null,
+                'installer_id' => $validated['installer_id'] ?? null,
+                'approved_quote_id' => $validated['approved_quote_id'] ?? null,
             ]
         );
 
         return response()->json([
             'success' => true,
-            'message' => "Project {$project->custom_id} created and pushed to Installation team.",
-            'project' => $project,
+            'message' => "Project {$result['project']->project_code} created (installers_onsite) and pushed to Installers.",
+            'project' => $result['project'],
+            'discrepancy_detected' => $result['discrepancy'] !== null,
+            'discrepancy' => $result['discrepancy'],
         ], 201);
     }
 
     private function authorizeSalesExecLead($user, Lead $lead): void
     {
-        if ($user->role === 'admin') {
+        if ($user->isAdmin()) {
             return;
         }
 
-        if ($lead->assigned_sales_exec_id && (int) $lead->assigned_sales_exec_id !== (int) $user->id) {
+        if ($lead->sales_executive_id && (int) $lead->sales_executive_id !== (int) $user->id) {
             abort(403, 'This site visit is not assigned to you.');
         }
     }

@@ -33,7 +33,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
   Future<void> _fetchVisits() async {
     setState(() => _loading = true);
     try {
-      final res = await _api.get('/sales-executive/visits');
+      final res = await _api.get('/executive/visits');
       setState(() => _groupedVisits = List<dynamic>.from(res.data['grouped_by_pincode'] ?? []));
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -54,7 +54,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
 
     final pos = await _getCurrentGps();
     await _api.postMultipart(
-      '/sales-executive/leads/${lead['id']}/site-selfie',
+      '/executive/visits/${lead['id']}/validate-selfie',
       fields: {'latitude': pos.latitude.toString(), 'longitude': pos.longitude.toString()},
       files: {'selfie': File(picked.path)},
     );
@@ -77,7 +77,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              final res = await _api.post('/sales-executive/leads/${lead['id']}/quotation', data: {
+              final res = await _api.post('/executive/visits/${lead['id']}/quotation', data: {
                 'rate': double.tryParse(rateCtrl.text) ?? 54000,
               });
               final wa = res.data['whatsapp_share_url']?.toString();
@@ -93,7 +93,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
     );
   }
 
-  Future<void> _revertToTeleSales(Map<String, dynamic> lead) async {
+  Future<void> _postponeFollowUp(Map<String, dynamic> lead) async {
     final remarksCtrl = TextEditingController();
     String reason = 'need_time';
     final callbackDate = DateTime.now().add(const Duration(days: 2)).toIso8601String().substring(0, 10);
@@ -102,7 +102,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: const Text('Revert to Tele-Sales'),
+          title: const Text('Postpone to Tele-Sales Follow-Up'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -125,14 +125,14 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
             ElevatedButton(
               onPressed: () async {
                 Navigator.pop(ctx);
-                await _api.post('/sales-executive/leads/${lead['id']}/revert', data: {
+                await _api.post('/executive/visits/${lead['id']}/follow-up', data: {
                   'callback_date': callbackDate,
                   'reason': reason,
                   'remarks': remarksCtrl.text.isEmpty ? 'Follow up requested' : remarksCtrl.text,
                 });
                 _fetchVisits();
               },
-              child: const Text('Confirm Revert'),
+              child: const Text('Confirm Follow-Up'),
             ),
           ],
         ),
@@ -140,10 +140,10 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
     );
   }
 
-  Future<void> _openProceedToInstallation(Map<String, dynamic> lead) async {
+  Future<void> _openSubmitAssessment(Map<String, dynamic> lead) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => _ProceedInstallationPage(lead: lead)),
+      MaterialPageRoute(builder: (_) => _SubmitAssessmentPage(lead: lead)),
     );
     _fetchVisits();
   }
@@ -187,12 +187,12 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('${v['custom_id']} • ${v['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                    Text('${v['reference_no']} • ${v['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                                     Icon(hasSelfie ? Icons.verified : Icons.camera_front, color: hasSelfie ? Colors.green : Colors.orange),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                Text('${v['capacity_kw']} kW (${v['payment_mode']}) • ${v['consumer_address']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+                                Text('${v['capacity_kw']} kW (${v['payment_mode']}) • ${v['address']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
                                 const SizedBox(height: 12),
                                 Wrap(
                                   spacing: 8,
@@ -209,15 +209,15 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
                                       label: const Text('2. Live Quote'),
                                     ),
                                     TextButton.icon(
-                                      onPressed: () => _revertToTeleSales(v),
+                                      onPressed: () => _postponeFollowUp(v),
                                       icon: const Icon(Icons.undo, size: 16, color: Colors.red),
-                                      label: const Text('Revert', style: TextStyle(color: Colors.red)),
+                                      label: const Text('Follow-Up', style: TextStyle(color: Colors.red)),
                                     ),
                                     ElevatedButton.icon(
                                       style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700], foregroundColor: Colors.white),
-                                      onPressed: () => _openProceedToInstallation(v),
+                                      onPressed: () => _openSubmitAssessment(v),
                                       icon: const Icon(Icons.fact_check, size: 16),
-                                      label: const Text('3. KYC & Proceed'),
+                                      label: const Text('3. KYC & Assessment'),
                                     ),
                                   ],
                                 ),
@@ -235,22 +235,23 @@ class _SalesExecScreenState extends State<SalesExecScreen> {
   }
 }
 
-class _ProceedInstallationPage extends StatefulWidget {
+class _SubmitAssessmentPage extends StatefulWidget {
   final Map<String, dynamic> lead;
-  const _ProceedInstallationPage({required this.lead});
+  const _SubmitAssessmentPage({required this.lead});
 
   @override
-  State<_ProceedInstallationPage> createState() => _ProceedInstallationPageState();
+  State<_SubmitAssessmentPage> createState() => _SubmitAssessmentPageState();
 }
 
-class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
+class _SubmitAssessmentPageState extends State<_SubmitAssessmentPage> {
   final _picker = ImagePicker();
   final _sigController = SignatureController(penStrokeWidth: 3, penColor: Colors.black);
-  final _discomCtrl = TextEditingController(text: 'PVVNL');
-  final _roofAreaCtrl = TextEditingController(text: '500');
-  late final TextEditingController _loadCtrl;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _addrCtrl;
+  late final TextEditingController _capCtrl;
   String _roofType = 'rcc_flat';
-  String _meterPhase = 'single_phase';
+  String _connType = 'domestic';
   bool _submitting = false;
 
   final Map<String, File> _files = {};
@@ -258,7 +259,11 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
   @override
   void initState() {
     super.initState();
-    _loadCtrl = TextEditingController(text: widget.lead['capacity_kw'].toString());
+    _nameCtrl = TextEditingController(text: (widget.lead['consumer_name'] ?? '').toString());
+    _phoneCtrl = TextEditingController(text: (widget.lead['phone'] ?? '').toString());
+    _addrCtrl = TextEditingController(text: (widget.lead['address'] ?? '').toString());
+    _capCtrl = TextEditingController(text: (widget.lead['capacity_kw'] ?? '3').toString());
+    _connType = (widget.lead['connection_type'] ?? 'domestic').toString();
   }
 
   Future<void> _pick(String key) async {
@@ -268,13 +273,13 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
 
   Future<void> _submit() async {
     const requiredKeys = [
-      'electricity_bill',
-      'cancelled_cheque_1',
-      'cancelled_cheque_2',
-      'aadhaar_card',
-      'pan_card',
-      'building_photo',
-      'roof_photo',
+      'aadhaar_front',
+      'aadhaar_back',
+      'pan_front',
+      'cancelled_cheque_image',
+      'electricity_bill_pdf',
+      'vendor_customer_agreement_pdf',
+      'installation_site_image',
     ];
     for (final k in requiredKeys) {
       if (!_files.containsKey(k)) {
@@ -293,13 +298,14 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
       final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium));
 
       await ApiClient.instance.postMultipart(
-        '/sales-executive/leads/${widget.lead['id']}/proceed-to-installation',
+        '/executive/visits/${widget.lead['id']}/submit-assessment',
         fields: {
-          'discom_name': _discomCtrl.text,
+          'site_consumer_name': _nameCtrl.text.trim(),
+          'site_phone': _phoneCtrl.text.trim(),
+          'site_address': _addrCtrl.text.trim(),
+          'site_connection_type': _connType,
           'roof_type': _roofType,
-          'roof_area_sqft': _roofAreaCtrl.text,
-          'sanctioned_load_kw': _loadCtrl.text,
-          'meter_phase': _meterPhase,
+          'project_capacity': _capCtrl.text.trim(),
           'latitude': pos.latitude.toString(),
           'longitude': pos.longitude.toString(),
           'consumer_signature_base64': base64Encode(sigBytes!),
@@ -308,7 +314,7 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
       );
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Project pushed to Installers!')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Project created and pushed to Installers!')));
         Navigator.pop(context);
       }
     } finally {
@@ -319,34 +325,27 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
   @override
   Widget build(BuildContext context) {
     final items = {
-      'electricity_bill': 'Electricity Bill',
-      'aadhaar_card': 'Aadhaar Card',
-      'pan_card': 'PAN Card',
-      'cancelled_cheque_1': 'Cancelled Cheque #1',
-      'cancelled_cheque_2': 'Cancelled Cheque #2',
-      'building_photo': 'Building Photo',
-      'roof_photo': 'Roof Photo',
+      'aadhaar_front': 'Aadhaar Front Image',
+      'aadhaar_back': 'Aadhaar Back Image',
+      'pan_front': 'PAN Front Image',
+      'cancelled_cheque_image': 'Cancelled Cheque Image',
+      'electricity_bill_pdf': 'Electricity Bill (PDF/Img)',
+      'vendor_customer_agreement_pdf': 'Vendor-Customer Agreement (PDF/Img)',
+      'installation_site_image': 'Installation Site Image',
     };
 
     return Scaffold(
-      appBar: AppBar(title: Text('KYC & Site Form (${widget.lead['custom_id']})')),
+      appBar: AppBar(title: Text('Assessment & KYC (${widget.lead['reference_no']})')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ...items.entries.map((e) => Card(
-                child: ListTile(
-                  leading: Icon(_files.containsKey(e.key) ? Icons.check_circle : Icons.upload_file,
-                      color: _files.containsKey(e.key) ? Colors.green : Colors.orange),
-                  title: Text(e.value),
-                  trailing: ElevatedButton(onPressed: () => _pick(e.key), child: const Text('Capture')),
-                ),
-              )),
-          const SizedBox(height: 12),
-          TextField(controller: _discomCtrl, decoration: const InputDecoration(labelText: 'DISCOM Name')),
+          TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'On-Site Consumer Name')),
           const SizedBox(height: 10),
-          TextField(controller: _roofAreaCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Roof Area (sqft)')),
+          TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'On-Site Phone')),
           const SizedBox(height: 10),
-          TextField(controller: _loadCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Sanctioned Load (kW)')),
+          TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'On-Site Address')),
+          const SizedBox(height: 10),
+          TextField(controller: _capCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Project Capacity (kW)')),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             initialValue: _roofType,
@@ -358,16 +357,15 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
             onChanged: (v) => setState(() => _roofType = v!),
             decoration: const InputDecoration(labelText: 'Roof Type'),
           ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _meterPhase,
-            items: const [
-              DropdownMenuItem(value: 'single_phase', child: Text('Single Phase')),
-              DropdownMenuItem(value: 'three_phase', child: Text('Three Phase')),
-            ],
-            onChanged: (v) => setState(() => _meterPhase = v!),
-            decoration: const InputDecoration(labelText: 'Meter Phase'),
-          ),
+          const SizedBox(height: 12),
+          ...items.entries.map((e) => Card(
+                child: ListTile(
+                  leading: Icon(_files.containsKey(e.key) ? Icons.check_circle : Icons.upload_file,
+                      color: _files.containsKey(e.key) ? Colors.green : Colors.orange),
+                  title: Text(e.value),
+                  trailing: ElevatedButton(onPressed: () => _pick(e.key), child: const Text('Capture')),
+                ),
+              )),
           const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -388,7 +386,7 @@ class _ProceedInstallationPageState extends State<_ProceedInstallationPage> {
               style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700], foregroundColor: Colors.white),
               onPressed: _submitting ? null : _submit,
               icon: const Icon(Icons.rocket_launch),
-              label: Text(_submitting ? 'Uploading...' : 'Submit & Push to Installers'),
+              label: Text(_submitting ? 'Uploading...' : 'Submit Assessment & Push to Installers'),
             ),
           ),
         ],
