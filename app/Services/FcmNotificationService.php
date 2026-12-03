@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\SendFcmPushJob;
 use App\Models\User;
 use App\Notifications\ZtrackPushNotification;
 use Illuminate\Support\Facades\Log;
@@ -21,6 +22,17 @@ class FcmNotificationService
             ]);
         }
 
+        if (empty($user->fcm_token)) {
+            return false;
+        }
+
+        SendFcmPushJob::dispatch($user->id, $title, $body, $data)->afterCommit();
+
+        return true;
+    }
+
+    public function deliverFcmPush(User $user, string $title, string $body, array $data = []): bool
+    {
         if (empty($user->fcm_token)) {
             return false;
         }
@@ -55,7 +67,7 @@ class FcmNotificationService
 
     public function notifySubRole(string $subRole, string $title, string $body, array $data = []): int
     {
-        $users = User::active()->bySubRole($subRole)->get();
+        $users = User::active()->bySubRole($subRole)->get(['id', 'fcm_token']);
         $count = 0;
 
         foreach ($users as $user) {
@@ -68,7 +80,7 @@ class FcmNotificationService
 
     public function notifyAdminsAndSuperAdmins(string $title, string $body, array $data = []): int
     {
-        $admins = User::active()->whereIn('role', ['super_admin', 'admin'])->get();
+        $admins = User::active()->whereIn('role', ['super_admin', 'admin'])->get(['id', 'fcm_token']);
         $count = 0;
 
         foreach ($admins as $admin) {

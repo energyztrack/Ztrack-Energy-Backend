@@ -22,7 +22,8 @@
     <div class="section">1. Consumer &amp; System Summary</div>
     <table>
         <tr><th>Consumer Name</th><td>{{ $lead?->consumer_name }}</td><th>Phone</th><td>{{ $lead?->phone }}</td></tr>
-        <tr><th>Address</th><td>{{ $lead?->address }} ({{ $lead?->pincode }})</td><th>Capacity &amp; Payment</th><td>{{ $lead?->capacity_kw }} kW ({{ $lead?->payment_mode }})</td></tr>
+        <tr><th>CA Number</th><td>{{ $project->siteAssessmentForm?->ca_number ?: ($lead?->ca_number ?? '-') }}</td><th>Capacity &amp; Payment</th><td>{{ $lead?->capacity_kw }} kW ({{ $lead?->payment_mode }})</td></tr>
+        <tr><th>Address</th><td colspan="3">{{ $lead?->address }} ({{ $lead?->pincode }})</td></tr>
     </table>
 
     <div class="section">2. Installed Serialized Equipment ({{ $project->equipmentSerials->count() }})</div>

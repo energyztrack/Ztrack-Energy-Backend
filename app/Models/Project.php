@@ -54,6 +54,9 @@ class Project extends Model
         'estimated_completion',
         'installation_started_at',
         'installation_completed_at',
+        'installer_checklist_verified_at',
+        'installer_checklist_verified_by',
+        'installer_checklist_items_json',
         'documentation_completed_at',
         'subsidy_collected_at',
         'closed_at',
@@ -65,6 +68,8 @@ class Project extends Model
         'estimated_completion' => 'date',
         'installation_started_at' => 'datetime',
         'installation_completed_at' => 'datetime',
+        'installer_checklist_verified_at' => 'datetime',
+        'installer_checklist_items_json' => 'array',
         'documentation_completed_at' => 'datetime',
         'subsidy_collected_at' => 'datetime',
         'closed_at' => 'datetime',
@@ -129,6 +134,11 @@ class Project extends Model
         return $this->belongsTo(User::class, 'installer_id');
     }
 
+    public function installerChecklistVerifier()
+    {
+        return $this->belongsTo(User::class, 'installer_checklist_verified_by');
+    }
+
     public function documentator()
     {
         return $this->belongsTo(User::class, 'documentator_id');
@@ -181,7 +191,21 @@ class Project extends Model
 
     public function uploadedProofCodes(): array
     {
+        if ($this->relationLoaded('installerProofs')) {
+            return $this->installerProofs->pluck('proof_code')->unique()->values()->all();
+        }
+
         return $this->installerProofs()->pluck('proof_code')->unique()->values()->all();
+    }
+
+    public function uploadedProofsCount(): int
+    {
+        return count(array_intersect(ProjectInstallerProof::PROOF_CODES, $this->uploadedProofCodes()));
+    }
+
+    public function totalRequiredProofsCount(): int
+    {
+        return count(ProjectInstallerProof::PROOF_CODES);
     }
 
     public function missingProofCodes(): array
@@ -196,10 +220,46 @@ class Project extends Model
 
     public function proofProgressPercent(): int
     {
-        $total = count(ProjectInstallerProof::PROOF_CODES);
-        $uploaded = count($this->uploadedProofCodes());
+        $total = $this->totalRequiredProofsCount();
+        $uploaded = $this->uploadedProofsCount();
 
         return $total > 0 ? (int) round(($uploaded / $total) * 100) : 0;
+    }
+
+    public function installerChecklistSummary(): array
+    {
+        $items = is_array($this->installer_checklist_items_json) ? $this->installer_checklist_items_json : [];
+        $verified = $this->installer_checklist_verified_at !== null;
+        $checkedCount = 0;
+
+        if ($verified) {
+            $checkedCount = count(array_filter($items, function ($item) {
+                if (is_array($item)) {
+                    return ($item['checked'] ?? true) === true;
+                }
+                return (bool) $item;
+            }));
+            if ($checkedCount === 0) {
+                $checkedCount = count(ProjectInstallerProof::FINAL_CHECKLIST_ITEMS);
+            }
+        }
+
+        $verifierName = null;
+        if ($this->relationLoaded('installerChecklistVerifier') && $this->installerChecklistVerifier) {
+            $verifierName = $this->installerChecklistVerifier->name;
+        } elseif ($this->relationLoaded('installer') && $this->installer && (int) $this->installer->id === (int) $this->installer_checklist_verified_by) {
+            $verifierName = $this->installer->name;
+        }
+
+        return [
+            'verified' => $verified,
+            'verified_at' => optional($this->installer_checklist_verified_at)->toIso8601String(),
+            'verified_by_id' => $this->installer_checklist_verified_by,
+            'verified_by_name' => $verifierName,
+            'checked_count' => $checkedCount,
+            'total_count' => count(ProjectInstallerProof::FINAL_CHECKLIST_ITEMS),
+            'items' => !empty($items) ? array_values($items) : ($verified ? ProjectInstallerProof::FINAL_CHECKLIST_ITEMS : []),
+        ];
     }
 
     public function scopeUpcoming($query)

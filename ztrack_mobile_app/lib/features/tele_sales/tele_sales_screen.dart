@@ -3,11 +3,39 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/api_client.dart';
+import '../../core/routing/app_routes.dart';
 import '../../core/state/auth_provider.dart';
+import '../../core/widgets/form_edit_dialogs.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
 
+bool canTeleSalesAssignVisit(Map<String, dynamic> lead) {
+  final stage = (lead['current_stage'] ?? '').toString().toLowerCase();
+  return const {'lead', 'follow_up', 'tele_follow_up', 'reverted_follow_up'}.contains(stage);
+}
+
+String formatLeadVisitDate(dynamic raw) {
+  if (raw == null) return '';
+  final s = raw.toString().trim();
+  if (s.length >= 10) return s.substring(0, 10);
+  return s;
+}
+
 class TeleSalesScreen extends StatefulWidget {
-  const TeleSalesScreen({super.key});
+  final int initialTabIndex;
+  final Future<Map<String, dynamic>> Function()? fetchOverride;
+  final Future<Map<String, dynamic>> Function(
+    int leadId,
+    String callbackDate,
+    String reason,
+    String remarks,
+  )? logFollowUpOverride;
+
+  const TeleSalesScreen({
+    super.key,
+    this.initialTabIndex = 0,
+    this.fetchOverride,
+    this.logFollowUpOverride,
+  });
 
   @override
   State<TeleSalesScreen> createState() => _TeleSalesScreenState();
@@ -16,15 +44,33 @@ class TeleSalesScreen extends StatefulWidget {
 class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProviderStateMixin {
   final _api = ApiClient.instance;
   late TabController _tabController;
-  List<dynamic> _leads = [];
-  List<dynamic> _followUps = [];
+  List<dynamic> _currentLeads = [];
+  List<dynamic> _followUpLeads = [];
+  List<dynamic> _assignedLeads = [];
+  int _currentPage = 1;
+  int _currentLastPage = 1;
+  int _followUpPage = 1;
+  int _followUpLastPage = 1;
+  int _assignedPage = 1;
+  int _assignedLastPage = 1;
+  bool _loadingMore = false;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+    );
     _fetchData();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
   }
 
   void _showMsg(String msg) {
@@ -38,23 +84,106 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     await launchUrl(Uri.parse(resolved), mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _fetchData() async {
-    setState(() => _loading = true);
+  void _sortFollowUpLeads() {
+    _followUpLeads.sort((a, b) {
+      final da = (a as Map)['next_follow_up_at']?.toString() ?? '9999-12-31';
+      final db = (b as Map)['next_follow_up_at']?.toString() ?? '9999-12-31';
+      return da.compareTo(db);
+    });
+  }
+
+  Future<void> _fetchData({bool showLoader = true}) async {
+    if (showLoader && mounted) setState(() => _loading = true);
     try {
+      if (widget.fetchOverride != null) {
+        final data = await widget.fetchOverride!();
+        if (!mounted) return;
+        setState(() {
+          _currentLeads = List<dynamic>.from(data['current'] ?? []);
+          _followUpLeads = List<dynamic>.from(data['follow_up'] ?? []);
+          _assignedLeads = List<dynamic>.from(data['visit_assigned'] ?? []);
+          _sortFollowUpLeads();
+        });
+        return;
+      }
+
       final results = await Future.wait([
-        _api.get('/telesales/leads'),
-        _api.get('/telesales/follow-ups'),
+        _api.get('/telesales/leads', query: {'tab': 'current', 'per_page': 25, 'page': 1}),
+        _api.get('/telesales/leads', query: {'tab': 'follow_up', 'per_page': 25, 'page': 1}),
+        _api.get('/telesales/leads', query: {'tab': 'visit_assigned', 'per_page': 25, 'page': 1}),
       ]);
-      final leadsData = _api.unwrapData(results[0]);
-      final followUpsData = _api.unwrapData(results[1]);
+      final currentData = _api.unwrapData(results[0]);
+      final followUpData = _api.unwrapData(results[1]);
+      final assignedData = _api.unwrapData(results[2]);
+      final currentPag = currentData['leads'] as Map?;
+      final followPag = followUpData['leads'] as Map?;
+      final assignedPag = assignedData['leads'] as Map?;
+      if (!mounted) return;
       setState(() {
-        _leads = List<dynamic>.from(leadsData['leads']?['data'] ?? []);
-        _followUps = List<dynamic>.from(followUpsData['follow_ups']?['data'] ?? []);
+        _currentLeads = List<dynamic>.from(currentPag?['data'] ?? []);
+        _followUpLeads = List<dynamic>.from(followPag?['data'] ?? []);
+        _assignedLeads = List<dynamic>.from(assignedPag?['data'] ?? []);
+        _currentPage = (currentPag?['current_page'] as num?)?.toInt() ?? 1;
+        _currentLastPage = (currentPag?['last_page'] as num?)?.toInt() ?? 1;
+        _followUpPage = (followPag?['current_page'] as num?)?.toInt() ?? 1;
+        _followUpLastPage = (followPag?['last_page'] as num?)?.toInt() ?? 1;
+        _assignedPage = (assignedPag?['current_page'] as num?)?.toInt() ?? 1;
+        _assignedLastPage = (assignedPag?['last_page'] as num?)?.toInt() ?? 1;
+        _sortFollowUpLeads();
       });
     } catch (e) {
       _showMsg(ApiClient.extractErrorMessage(e));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadMoreTab(String tab) async {
+    if (_loadingMore || widget.fetchOverride != null) return;
+    final int currentPage = tab == 'follow_up'
+        ? _followUpPage
+        : (tab == 'visit_assigned' ? _assignedPage : _currentPage);
+    final int lastPage = tab == 'follow_up'
+        ? _followUpLastPage
+        : (tab == 'visit_assigned' ? _assignedLastPage : _currentLastPage);
+    if (currentPage >= lastPage) return;
+
+    setState(() => _loadingMore = true);
+    try {
+      final nextPage = currentPage + 1;
+      final res = await _api.get('/telesales/leads', query: {'tab': tab, 'per_page': 25, 'page': nextPage});
+      final data = _api.unwrapData(res);
+      final pag = data['leads'] as Map?;
+      final incoming = List<dynamic>.from(pag?['data'] ?? []);
+      if (!mounted) return;
+      setState(() {
+        final target = tab == 'follow_up'
+            ? _followUpLeads
+            : (tab == 'visit_assigned' ? _assignedLeads : _currentLeads);
+        final existingIds = target.map((x) => x['id']).toSet();
+        for (final item in incoming) {
+          if (!existingIds.contains(item['id'])) {
+            target.add(item);
+          }
+        }
+        final resolvedPage = (pag?['current_page'] as num?)?.toInt() ?? nextPage;
+        final resolvedLast = (pag?['last_page'] as num?)?.toInt() ?? lastPage;
+        if (tab == 'follow_up') {
+          _followUpPage = resolvedPage;
+          _followUpLastPage = resolvedLast;
+          _sortFollowUpLeads();
+        } else if (tab == 'visit_assigned') {
+          _assignedPage = resolvedPage;
+          _assignedLastPage = resolvedLast;
+        } else {
+          _currentPage = resolvedPage;
+          _currentLastPage = resolvedLast;
+        }
+      });
+    } catch (e) {
+      _showMsg(ApiClient.extractErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -206,7 +335,119 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     );
   }
 
+  Future<void> _logFollowUp(Map<String, dynamic> lead) async {
+    final remarksCtrl = TextEditingController();
+    String reason = 'need_time';
+    String callbackDate = DateTime.now().add(const Duration(days: 1)).toIso8601String().substring(0, 10);
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Log Follow-Up — ${lead['consumer_name']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: DateTime.tryParse(callbackDate) ?? DateTime.now().add(const Duration(days: 1)),
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (picked != null) {
+                    setS(() => callbackDate = picked.toIso8601String().substring(0, 10));
+                  }
+                },
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Callback Date',
+                    suffixIcon: Icon(Icons.calendar_today, size: 18),
+                  ),
+                  child: Text(callbackDate),
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: reason,
+                items: const [
+                  DropdownMenuItem(value: 'need_time', child: Text('Need Time')),
+                  DropdownMenuItem(value: 'price_concern', child: Text('Price Concern')),
+                  DropdownMenuItem(value: 'not_reachable', child: Text('Not Reachable')),
+                  DropdownMenuItem(value: 'site_issue', child: Text('Site Issue')),
+                  DropdownMenuItem(value: 'other', child: Text('Other')),
+                ],
+                onChanged: (v) => setS(() => reason = v!),
+                decoration: const InputDecoration(labelText: 'Reason'),
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: remarksCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Remarks *')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final remarks = remarksCtrl.text.trim().isEmpty
+                    ? 'Follow-up logged by Tele-Sales'
+                    : remarksCtrl.text.trim();
+                try {
+                  Map<String, dynamic> data;
+                  if (widget.logFollowUpOverride != null) {
+                    data = await widget.logFollowUpOverride!(
+                      lead['id'] as int,
+                      callbackDate,
+                      reason,
+                      remarks,
+                    );
+                  } else {
+                    final res = await _api.post('/telesales/leads/${lead['id']}/follow-up', data: {
+                      'callback_date': callbackDate,
+                      'reason': reason,
+                      'remarks': remarks,
+                    });
+                    data = _api.unwrapData(res);
+                  }
+
+                  final updatedLead = data['lead'] is Map
+                      ? Map<String, dynamic>.from(data['lead'] as Map)
+                      : {
+                          ...lead,
+                          'current_stage': 'tele_follow_up',
+                          'next_follow_up_at': '$callbackDate 10:00:00',
+                          'follow_up_remarks': remarks,
+                          'can_assign_visit': true,
+                        };
+
+                  if (!mounted) return;
+                  setState(() {
+                    _currentLeads.removeWhere((x) => x['id'] == lead['id']);
+                    _assignedLeads.removeWhere((x) => x['id'] == lead['id']);
+                    _followUpLeads.removeWhere((x) => x['id'] == lead['id']);
+                    _followUpLeads.add(updatedLead);
+                    _sortFollowUpLeads();
+                  });
+
+                  _showMsg('Moved to Follow-Ups — Assign Visit re-enabled.');
+                  if (widget.fetchOverride == null) {
+                    _fetchData(showLoader: false);
+                  }
+                } catch (e) {
+                  _showMsg(ApiClient.extractErrorMessage(e));
+                }
+              },
+              child: const Text('Save Follow-Up'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _assignVisit(Map<String, dynamic> lead) async {
+    if (!canTeleSalesAssignVisit(lead)) return;
     final today = DateTime.now().toIso8601String().substring(0, 10);
     List<dynamic> execs = [];
     try {
@@ -255,12 +496,23 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                   onPressed: () async {
                     Navigator.pop(ctx);
                     try {
-                      await _api.post('/telesales/leads/${lead['id']}/assign-visit', data: {
+                      final res = await _api.post('/telesales/leads/${lead['id']}/assign-visit', data: {
                         'sales_executive_id': selectedId,
                         'scheduled_visit_date': today,
                       });
+                      final updatedLead = _api.unwrapData(res)['lead'];
+                      if (mounted) {
+                        setState(() {
+                          _currentLeads.removeWhere((x) => x['id'] == lead['id']);
+                          _followUpLeads.removeWhere((x) => x['id'] == lead['id']);
+                          if (updatedLead is Map) {
+                            _assignedLeads.removeWhere((x) => x['id'] == lead['id']);
+                            _assignedLeads.insert(0, Map<String, dynamic>.from(updatedLead));
+                          }
+                        });
+                      }
                       _showMsg('Visit assigned & FCM notification sent!');
-                      _fetchData();
+                      _fetchData(showLoader: false);
                     } catch (e) {
                       _showMsg(ApiClient.extractErrorMessage(e));
                     }
@@ -276,14 +528,199 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     );
   }
 
-  Future<void> _updateFollowUp(int followUpId, String status) async {
+  Future<void> _markLost(Map<String, dynamic> lead) async {
     try {
-      await _api.put('/telesales/follow-ups/$followUpId', data: {'status': status});
-      _showMsg('Follow-up marked $status');
-      _fetchData();
+      await _api.put('/leads/${lead['id']}', data: {'current_stage': 'lost'});
+      if (!mounted) return;
+      setState(() {
+        _currentLeads.removeWhere((x) => x['id'] == lead['id']);
+        _followUpLeads.removeWhere((x) => x['id'] == lead['id']);
+      });
+      _showMsg('Lead marked lost.');
+      _fetchData(showLoader: false);
     } catch (e) {
       _showMsg(ApiClient.extractErrorMessage(e));
     }
+  }
+
+  Future<void> _openLeadDetail(Map<String, dynamic> lead) async {
+    await AppRoutes.pushNamed<void>(
+      context,
+      AppRoutes.teleSalesLeadDetail,
+      arguments: TeleSalesLeadDetailArgs(
+        lead: lead,
+        fetchOnInit: true,
+        onGenerateQuote: () => _generateQuote(lead),
+        onAssignVisit: () => _assignVisit(lead),
+        onLogFollowUp: () => _logFollowUp(lead),
+        onOpenUrl: _openExternalUrl,
+      ),
+      fallbackBuilder: (_) => TeleSalesLeadDetailScreen(
+        lead: lead,
+        fetchOnInit: true,
+        onGenerateQuote: () => _generateQuote(lead),
+        onAssignVisit: () => _assignVisit(lead),
+        onLogFollowUp: () => _logFollowUp(lead),
+        onOpenUrl: _openExternalUrl,
+      ),
+    );
+    _fetchData();
+  }
+
+  Widget _buildLeadList(
+    List<dynamic> items, {
+    required String tabKey,
+    required int currentPage,
+    required int lastPage,
+    required String emptyMessage,
+    bool showLostAction = false,
+  }) {
+    if (items.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _fetchData,
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 40),
+            Center(child: Text(emptyMessage, style: TextStyle(color: Colors.grey[600]))),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _fetchData,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(12),
+        itemCount: items.length + (currentPage < lastPage ? 1 : 0),
+        itemBuilder: (_, i) {
+          if (i >= items.length) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: OutlinedButton(
+                  onPressed: _loadingMore ? null : () => _loadMoreTab(tabKey),
+                  child: Text(_loadingMore ? 'Loading...' : 'Load More Leads'),
+                ),
+              ),
+            );
+          }
+          final l = items[i] as Map<String, dynamic>;
+          final isPost = l['payment_mode'] == 'post_connection';
+          final quotes = List<dynamic>.from(l['quotations'] ?? []);
+          final canAssign = canTeleSalesAssignVisit(l);
+          final execName = l['sales_executive']?['name']?.toString();
+          final visitDate = formatLeadVisitDate(l['scheduled_visit_date']);
+          final followUpDate = formatLeadVisitDate(l['next_follow_up_at'] ?? l['latest_follow_up']?['callback_date']);
+          final followUpRemarks = (l['follow_up_remarks'] ?? l['latest_follow_up']?['remarks'])?.toString();
+
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => _openLeadDetail(l),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${l['reference_no']} • ${l['consumer_name']}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Chip(
+                          backgroundColor: isPost ? Colors.green[50] : Colors.amber[50],
+                          label: Text(
+                            '${l['capacity_kw']} kW • ${isPost ? 'Post-Conn' : 'Pre-Pay'}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '${l['phone']} | PIN ${l['pincode']} | Stage: ${l['current_stage']}',
+                      style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                    ),
+                    if (followUpDate.isNotEmpty || (followUpRemarks != null && followUpRemarks.isNotEmpty))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${followUpDate.isNotEmpty ? 'Follow-Up: $followUpDate' : ''}${followUpDate.isNotEmpty && followUpRemarks != null ? ' • ' : ''}${followUpRemarks ?? ''}',
+                          style: TextStyle(fontSize: 12, color: Colors.blue[800], fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    if (quotes.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          children: quotes.map((q) {
+                            return ActionChip(
+                              avatar: const Icon(Icons.picture_as_pdf, size: 14),
+                              label: Text('${q['quote_number']} PDF', style: const TextStyle(fontSize: 11)),
+                              onPressed: () => _openExternalUrl(q['pdf_r2_url']?.toString()),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => _generateQuote(l),
+                          icon: const Icon(Icons.picture_as_pdf, size: 16),
+                          label: const Text('Quote'),
+                        ),
+                        if (!const {'closed', 'lost'}.contains(l['current_stage']))
+                          OutlinedButton.icon(
+                            onPressed: () => _logFollowUp(l),
+                            icon: const Icon(Icons.phone_callback, size: 16),
+                            label: const Text('Follow-Up'),
+                          ),
+                        if (canAssign)
+                          ElevatedButton.icon(
+                            onPressed: () => _assignVisit(l),
+                            icon: const Icon(Icons.person_pin_circle, size: 16),
+                            label: const Text('Assign Visit'),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.green[50],
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.green[200]!),
+                            ),
+                            child: Text(
+                              execName != null
+                                  ? 'Assigned: $execName${visitDate.isNotEmpty ? ' ($visitDate)' : ''}'
+                                  : 'Stage: ${l['current_stage']}',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green[900]),
+                            ),
+                          ),
+                        if (showLostAction)
+                          TextButton(
+                            onPressed: () => _markLost(l),
+                            child: const Text('Mark Lost', style: TextStyle(color: Colors.red, fontSize: 12)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -302,8 +739,9 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
           TabBar(
             controller: _tabController,
             tabs: [
-              Tab(text: 'Leads (${_leads.length})'),
-              Tab(text: 'Follow-Ups (${_followUps.length})'),
+              Tab(text: 'Current (${_currentLeads.length})'),
+              Tab(text: 'Follow-Ups (${_followUpLeads.length})'),
+              Tab(text: 'Assigned (${_assignedLeads.length})'),
             ],
           ),
           Expanded(
@@ -312,98 +750,230 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      RefreshIndicator(
-                        onRefresh: _fetchData,
-                        child: ListView.builder(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: _leads.length,
-                          itemBuilder: (_, i) {
-                            final l = _leads[i] as Map<String, dynamic>;
-                            final isPost = l['payment_mode'] == 'post_connection';
-                            final quotes = List<dynamic>.from(l['quotations'] ?? []);
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(child: Text('${l['reference_no']} • ${l['consumer_name']}', style: const TextStyle(fontWeight: FontWeight.bold))),
-                                        Chip(
-                                          backgroundColor: isPost ? Colors.green[50] : Colors.amber[50],
-                                          label: Text(
-                                            '${l['capacity_kw']} kW • ${isPost ? 'Post-Conn' : 'Pre-Pay'}',
-                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    Text('${l['phone']} | PIN ${l['pincode']} | Stage: ${l['current_stage']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
-                                    if (quotes.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 6),
-                                        child: Wrap(
-                                          spacing: 6,
-                                          children: quotes.map((q) {
-                                            return ActionChip(
-                                              avatar: const Icon(Icons.picture_as_pdf, size: 14),
-                                              label: Text('${q['quote_number']} PDF', style: const TextStyle(fontSize: 11)),
-                                              onPressed: () => _openExternalUrl(q['pdf_r2_url']?.toString()),
-                                            );
-                                          }).toList(),
-                                        ),
-                                      ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: [
-                                        OutlinedButton.icon(
-                                          onPressed: () => _generateQuote(l),
-                                          icon: const Icon(Icons.picture_as_pdf, size: 16),
-                                          label: const Text('Quote'),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        ElevatedButton.icon(
-                                          onPressed: () => _assignVisit(l),
-                                          icon: const Icon(Icons.person_pin_circle, size: 16),
-                                          label: const Text('Assign Visit'),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                      _buildLeadList(
+                        _currentLeads,
+                        tabKey: 'current',
+                        currentPage: _currentPage,
+                        lastPage: _currentLastPage,
+                        emptyMessage: 'No current / new prospects waiting.',
                       ),
-                      ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: _followUps.length,
-                        itemBuilder: (_, i) {
-                          final f = _followUps[i] as Map<String, dynamic>;
-                          return Card(
-                            child: ListTile(
-                              leading: const Icon(Icons.assignment_return, color: Colors.red),
-                              title: Text(f['lead']?['consumer_name'] ?? 'Lead #${f['lead_id']}'),
-                              subtitle: Text('Reason: ${f['reason']} | Callback: ${f['callback_date']}\n${f['remarks']}'),
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (val) => _updateFollowUp(f['id'] as int, val),
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'contacted', child: Text('Mark Contacted')),
-                                  PopupMenuItem(value: 'resolved', child: Text('Mark Resolved')),
-                                  PopupMenuItem(value: 'lost', child: Text('Mark Lost')),
-                                ],
-                                child: Chip(label: Text(f['status'].toString())),
-                              ),
-                            ),
-                          );
-                        },
+                      _buildLeadList(
+                        _followUpLeads,
+                        tabKey: 'follow_up',
+                        currentPage: _followUpPage,
+                        lastPage: _followUpLastPage,
+                        emptyMessage: 'No prospects in Follow-Ups queue.',
+                        showLostAction: true,
+                      ),
+                      _buildLeadList(
+                        _assignedLeads,
+                        tabKey: 'visit_assigned',
+                        currentPage: _assignedPage,
+                        lastPage: _assignedLastPage,
+                        emptyMessage: 'No active site visits assigned.',
                       ),
                     ],
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class TeleSalesLeadDetailScreen extends StatefulWidget {
+  final Map<String, dynamic> lead;
+  final VoidCallback onGenerateQuote;
+  final VoidCallback onAssignVisit;
+  final VoidCallback onLogFollowUp;
+  final ValueChanged<String?> onOpenUrl;
+  final bool fetchOnInit;
+
+  const TeleSalesLeadDetailScreen({
+    super.key,
+    required this.lead,
+    required this.onGenerateQuote,
+    required this.onAssignVisit,
+    required this.onLogFollowUp,
+    required this.onOpenUrl,
+    this.fetchOnInit = false,
+  });
+
+  @override
+  State<TeleSalesLeadDetailScreen> createState() => _TeleSalesLeadDetailScreenState();
+}
+
+class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
+  late Map<String, dynamic> _lead;
+  Map<String, dynamic> _editPerms = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _lead = Map<String, dynamic>.from(widget.lead);
+    if (widget.fetchOnInit) {
+      _refreshDetail();
+    }
+  }
+
+  Future<void> _refreshDetail() async {
+    final id = _lead['id'];
+    if (id == null) return;
+    try {
+      final res = await ApiClient.instance.get('/telesales/leads/$id');
+      final data = ApiClient.instance.unwrapData(res);
+      if (!mounted) return;
+      setState(() {
+        if (data['lead'] is Map) {
+          _lead = Map<String, dynamic>.from(data['lead'] as Map);
+        }
+        if (data['edit_permissions'] is Map) {
+          _editPerms = Map<String, dynamic>.from(data['edit_permissions'] as Map);
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _editLead() async {
+    final id = (_lead['id'] as num?)?.toInt();
+    if (id == null) return;
+    final res = await showEditFormSheet(
+      context,
+      title: 'Edit Lead (${_lead['reference_no'] ?? ''})',
+      fields: leadEditFields(_lead),
+      onSubmit: (values) => FormEditApi.updateLead(id, values),
+    );
+    if (res != null) {
+      await _refreshDetail();
+    }
+  }
+
+  Future<void> _editQuote(Map<String, dynamic> quote) async {
+    final qId = (quote['id'] as num?)?.toInt();
+    if (qId == null) return;
+    final res = await showEditFormSheet(
+      context,
+      title: 'Edit Quotation (${quote['quote_number'] ?? ''})',
+      fields: quotationEditFields(quote),
+      onSubmit: (values) => FormEditApi.updateQuotation(qId, values),
+    );
+    if (res != null) {
+      await _refreshDetail();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canAssign = canTeleSalesAssignVisit(_lead);
+    final execName = _lead['sales_executive']?['name']?.toString();
+    final visitDate = formatLeadVisitDate(_lead['scheduled_visit_date']);
+    final quotes = List<dynamic>.from(_lead['quotations'] ?? []);
+    final canEditLead = _editPerms['lead'] == true;
+    final editableQuoteIds = parsePermissionIntList(_editPerms['quotation_ids']).toSet();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${_lead['reference_no'] ?? ''} • Lead Detail'),
+        actions: [
+          if (canEditLead)
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Edit Details',
+              onPressed: _editLead,
+            ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${_lead['consumer_name'] ?? ''}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Text('Phone: ${_lead['phone'] ?? '-'}'),
+                  if ((_lead['ca_number'] ?? _lead['site_assessment_form']?['ca_number'])?.toString().trim().isNotEmpty ?? false)
+                    Text('CA Number: ${_lead['ca_number'] ?? _lead['site_assessment_form']?['ca_number']}'),
+                  Text('Address: ${_lead['address'] ?? '-'} (PIN ${_lead['pincode'] ?? '-'})'),
+                  Text('Capacity: ${_lead['capacity_kw'] ?? '-'} kW | Mode: ${_lead['payment_mode'] ?? '-'}'),
+                  Text('Stage: ${_lead['current_stage'] ?? '-'}'),
+                  if (execName != null) Text('Assigned Exec: $execName${visitDate.isNotEmpty ? ' ($visitDate)' : ''}'),
+                ],
+              ),
+            ),
+          ),
+          if (quotes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Quotations', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: quotes.map((raw) {
+                final q = Map<String, dynamic>.from(raw as Map);
+                final qId = (q['id'] as num?)?.toInt();
+                final canEditQuote = qId != null && editableQuoteIds.contains(qId);
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.picture_as_pdf, size: 16),
+                      label: Text('${q['quote_number']} PDF'),
+                      onPressed: () => widget.onOpenUrl(q['pdf_r2_url']?.toString()),
+                    ),
+                    if (canEditQuote)
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        tooltip: 'Edit Quotation',
+                        onPressed: () => _editQuote(q),
+                      ),
+                  ],
+                );
+              }).toList(),
+            ),
+          ],
+          const SizedBox(height: 18),
+          if (!canAssign)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.green[50],
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.green[300]!),
+              ),
+              child: Text(
+                execName != null
+                    ? 'Visit Assigned: $execName${visitDate.isNotEmpty ? ' • $visitDate' : ''}'
+                    : 'Active Stage: ${_lead['current_stage']}',
+                style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green[900]),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              OutlinedButton.icon(
+                onPressed: widget.onGenerateQuote,
+                icon: const Icon(Icons.picture_as_pdf),
+                label: const Text('Generate Quote'),
+              ),
+              if (!const {'closed', 'lost'}.contains(_lead['current_stage']))
+                OutlinedButton.icon(
+                  onPressed: widget.onLogFollowUp,
+                  icon: const Icon(Icons.phone_callback),
+                  label: const Text('Log Follow-Up'),
+                ),
+              if (canAssign)
+                ElevatedButton.icon(
+                  onPressed: widget.onAssignVisit,
+                  icon: const Icon(Icons.person_pin_circle),
+                  label: const Text('Assign Visit'),
+                ),
+            ],
           ),
         ],
       ),

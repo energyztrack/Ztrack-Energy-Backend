@@ -26,6 +26,8 @@ class Lead extends Model
     public const STAGES = [
         'lead',
         'follow_up',
+        'tele_follow_up',
+        'reverted_follow_up',
         'visit_assigned',
         'installers_onsite',
         'documentation',
@@ -33,6 +35,19 @@ class Lead extends Model
         'subsidy_collection',
         'closed',
         'lost',
+    ];
+
+    public const FOLLOW_UP_STAGES = [
+        'follow_up',
+        'tele_follow_up',
+        'reverted_follow_up',
+    ];
+
+    public const ASSIGNABLE_STAGES = [
+        'lead',
+        'follow_up',
+        'tele_follow_up',
+        'reverted_follow_up',
     ];
 
     public const TEAMS = [
@@ -50,6 +65,7 @@ class Lead extends Model
         'source',
         'consumer_name',
         'phone',
+        'ca_number',
         'email',
         'address',
         'city',
@@ -85,7 +101,7 @@ class Lead extends Model
         'custom_fields_json' => 'array',
     ];
 
-    protected $appends = ['custom_id'];
+    protected $appends = ['custom_id', 'can_assign_visit'];
 
     protected static function boot()
     {
@@ -124,8 +140,30 @@ class Lead extends Model
         return (string) $this->reference_no;
     }
 
+    public function canAssignVisit(): bool
+    {
+        return in_array($this->current_stage, self::ASSIGNABLE_STAGES, true);
+    }
+
+    public function getCanAssignVisitAttribute(): bool
+    {
+        return $this->canAssignVisit();
+    }
+
     public function hasValidSiteSelfie(): bool
     {
+        if (array_key_exists('has_valid_site_selfie', $this->attributes)) {
+            return (bool) $this->attributes['has_valid_site_selfie'];
+        }
+
+        if ($this->relationLoaded('siteVisits')) {
+            return $this->siteVisits->contains(fn ($visit) => !empty($visit->executive_selfie_r2_url));
+        }
+
+        if ($this->relationLoaded('latestSiteVisit') && !empty($this->latestSiteVisit?->executive_selfie_r2_url)) {
+            return true;
+        }
+
         return $this->siteVisits()
             ->whereNotNull('executive_selfie_r2_url')
             ->exists();
@@ -211,7 +249,7 @@ class Lead extends Model
 
     public function scopeCurrent($query)
     {
-        return $query->whereIn('current_stage', ['lead', 'follow_up', 'visit_assigned']);
+        return $query->whereIn('current_stage', ['lead', 'follow_up', 'tele_follow_up', 'reverted_follow_up', 'visit_assigned']);
     }
 
     public function scopeConverted($query)

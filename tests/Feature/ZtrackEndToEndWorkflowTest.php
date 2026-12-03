@@ -296,6 +296,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'inverter_make' => 'Sungrow',
             'module_make' => 'Tata Power Solar',
             'approved_quote_id' => $quoteId,
+            'installer_id' => $installer->id,
         ], ['Accept' => 'application/json'])->assertCreated();
 
         $convertRes->assertJsonPath('discrepancy_detected', true);
@@ -393,16 +394,44 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             $this->assertFalse($res->json('auto_advanced_to_documentation'));
         }
 
-        // 21st proof triggers automatic handoff to Documentator
+        // Attempting to forward before all 21 proofs are submitted MUST fail with 422
+        $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation")
+            ->assertStatus(422);
+
+        // 21st proof completes checklist (21/21) and unlocks explicit forward action
         $finalProofRes = $this->post("/api/installer/projects/{$projectId}/proofs/{$lastCode}", [
             'photo' => UploadedFile::fake()->image("{$lastCode}.jpg", 900, 700),
             'latitude' => 28.6280,
             'longitude' => 77.3650,
         ], ['Accept' => 'application/json'])->assertOk();
 
-        $finalProofRes->assertJsonPath('auto_advanced_to_documentation', true)
-            ->assertJsonPath('project.current_stage', 'documentation')
-            ->assertJsonPath('project.active_team', 'documentator');
+        $finalProofRes->assertJsonPath('auto_advanced_to_documentation', false)
+            ->assertJsonPath('all_proofs_uploaded', true)
+            ->assertJsonPath('uploaded_proofs_count', 21)
+            ->assertJsonPath('total_required_proofs_count', 21)
+            ->assertJsonPath('project.current_stage', 'installers_onsite');
+
+        // Attempting to forward without 13-point checklist verification at 21/21 MUST fail with 422
+        $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation")
+            ->assertStatus(422);
+
+        // Explicit Submit & Forward to Documentation Team with 13-point verification transitions stage & removes from Installer queue
+        $checklistItems = array_map(
+            fn (array $item) => $item + ['checked' => true],
+            ProjectInstallerProof::FINAL_CHECKLIST_ITEMS
+        );
+        $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation", [
+            'checklist_verified' => true,
+            'checklist_items' => $checklistItems,
+        ])
+            ->assertOk()
+            ->assertJsonPath('current_stage', 'documentation')
+            ->assertJsonPath('active_team', 'documentator')
+            ->assertJsonPath('installer_checklist.verified', true);
+
+        $this->getJson('/api/installer/projects')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.projects.data');
 
         // 5. Documentator inspects DocumentatorProjectResource & submits compiled PDF
         Sanctum::actingAs($documentator);
@@ -434,7 +463,8 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertJsonPath('project.current_stage', 'subsidy_processing')
             ->assertJsonPath('project.active_team', 'subsidy_team');
 
-        // 6. Subsidy Team updates status -> Observer moves to subsidy_collection & notifies Collection Team + Admins
+        // 6. Subsidy Team updates status: pending/in_progress stays in subsidy_processing WITHOUT alerting Collection Team;
+        //    ONLY marking 'disbursed' moves to subsidy_collection & notifies Collection Team + Admins.
         Sanctum::actingAs($subsidyUser);
         $this->patchJson("/api/subsidy/projects/{$projectId}/update-status", [
             'central_app_no' => 'PMSG-2026-001',
@@ -442,9 +472,23 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'central_portal_stage' => 'inspection_approved',
             'central_expected_amount' => 78000,
             'state_app_no' => 'UPNEDA-2026-001',
-            'state_subsidy_status' => 'pending',
+            'state_subsidy_status' => 'in_progress',
             'state_expected_amount' => 30000,
         ])->assertOk()
+            ->assertJsonPath('collection_alert_triggered', false)
+            ->assertJsonPath('project.current_stage', 'subsidy_processing')
+            ->assertJsonPath('project.active_team', 'subsidy_team');
+
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collectionUser->id]);
+
+        // Now mark Subsidy Disbursed -> triggers stage transition + Collection Team alert with consumer & disbursed details
+        $this->patchJson("/api/subsidy/projects/{$projectId}/update-status", [
+            'central_subsidy_status' => 'disbursed',
+            'central_disbursed_amount' => 78000,
+            'state_subsidy_status' => 'disbursed',
+            'state_disbursed_amount' => 30000,
+        ])->assertOk()
+            ->assertJsonPath('collection_alert_triggered', true)
             ->assertJsonPath('project.current_stage', 'subsidy_collection')
             ->assertJsonPath('project.active_team', 'collection_team');
 
@@ -528,6 +572,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'installation_site_image' => UploadedFile::fake()->image('site.jpg', 800, 600),
             'consumer_signature_image' => UploadedFile::fake()->image('sig.png', 300, 120),
             'roof_type' => 'rcc_flat',
+            'installer_id' => $installer->id,
         ];
         $this->post("/api/executive/visits/{$leadId}/submit-assessment", $basePayload, ['Accept' => 'application/json'])
             ->assertStatus(422);

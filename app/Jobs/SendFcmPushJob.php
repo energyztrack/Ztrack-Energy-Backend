@@ -25,9 +25,9 @@ class SendFcmPushJob implements ShouldQueue
 
     public function handle(FcmNotificationService $fcm): void
     {
-        $user = User::find($this->userId);
-        if ($user && $user->is_active) {
-            $fcm->notifyUser($user, $this->title, $this->body, $this->data);
+        $user = User::find($this->userId, ['id', 'is_active', 'fcm_token']);
+        if ($user && $user->is_active && !empty($user->fcm_token)) {
+            $fcm->deliverFcmPush($user, $this->title, $this->body, $this->data);
         }
     }
 }

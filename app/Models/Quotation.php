@@ -66,6 +66,10 @@ class Quotation extends Model
         $last = static::orderBy('id', 'desc')->first();
         $next = $last ? ($last->id + 1) : 1;
 
+        while (static::where('quote_number', $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT))->exists()) {
+            $next++;
+        }
+
         return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 

@@ -1,9 +1,15 @@
 /node_modules
+/node_modules/
 /public/build
 /public/hot
 /public/storage
 /storage/*.key
+/storage/
+/bootstrap/cache/
 /vendor
+/vendor/
+.dart_tool/
+build/
 .env
 .env.backup
 .env.production

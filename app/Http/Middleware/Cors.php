@@ -19,6 +19,7 @@ class Cors
             'http://127.0.0.1:8000',
             'http://127.0.0.1:8085',
             'http://localhost:8085',
+            'http://192.168.1.38:8085',
         ];
 
         $origin = (string) $request->header('Origin', '');

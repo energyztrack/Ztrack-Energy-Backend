@@ -17,6 +17,10 @@ class SiteVisit extends Model
         'executive_selfie_r2_url',
         'visit_lat',
         'visit_lng',
+        'latitude',
+        'longitude',
+        'location_map_url',
+        'stamped_at',
         'visited_at',
         'visit_outcome',
         'remarks',
@@ -25,6 +29,9 @@ class SiteVisit extends Model
     protected $casts = [
         'visit_lat' => 'decimal:8',
         'visit_lng' => 'decimal:8',
+        'latitude' => 'decimal:8',
+        'longitude' => 'decimal:8',
+        'stamped_at' => 'datetime',
         'visited_at' => 'datetime',
     ];
 

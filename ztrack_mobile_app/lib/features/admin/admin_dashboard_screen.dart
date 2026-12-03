@@ -1,134 +1,119 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import '../../core/l10n/app_strings.dart';
-import '../../core/network/api_client.dart';
-import '../../core/state/auth_provider.dart';
+import '../../core/routing/app_routes.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
-import '../collection/collection_screen.dart';
-import '../documentator/documentator_screen.dart';
-import '../installer/installer_screen.dart';
-import '../sales_executive/sales_exec_screen.dart';
-import '../subsidy/subsidy_screen.dart';
-import '../tele_sales/tele_sales_screen.dart';
+import 'admin_drawer.dart';
+import 'admin_employees_view.dart';
+import 'admin_inventory_view.dart';
+import 'admin_kyc_vault_view.dart';
+import 'admin_leads_view.dart';
+import 'admin_models.dart';
+import 'admin_overview_view.dart';
+import 'admin_projects_view.dart';
+import 'admin_quotations_view.dart';
+import 'admin_subsidy_overview_view.dart';
+import 'super_admin_governance_views.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
-  const AdminDashboardScreen({super.key});
+  final AdminSection initialSection;
+  final String? initialProjectStageFilter;
+  final bool isSubPage;
+  final Future<Map<String, dynamic>> Function()? overviewFetchOverride;
+
+  const AdminDashboardScreen({
+    super.key,
+    this.initialSection = AdminSection.overview,
+    this.initialProjectStageFilter,
+    this.isSubPage = false,
+    this.overviewFetchOverride,
+  });
 
   @override
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
-  final _api = ApiClient.instance;
-  Map<String, dynamic>? _kpis;
-  bool _loading = true;
+  late AdminSection _section;
+  String? _projectsInitialStage;
 
   @override
   void initState() {
     super.initState();
-    _loadKpis();
+    _section = widget.initialSection;
+    _projectsInitialStage = widget.initialProjectStageFilter;
   }
 
-  Future<void> _loadKpis() async {
-    setState(() => _loading = true);
-    try {
-      final res = await _api.get('/admin/overview');
-      final data = _api.unwrapData(res);
-      setState(() => _kpis = Map<String, dynamic>.from(data['overview']));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ApiClient.extractErrorMessage(e))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppStrings(context.watch<AuthProvider>().language);
-
-    return ZtrackScaffold(
-      title: s.adminTitle,
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _loadKpis,
-              child: ListView(
-                padding: const EdgeInsets.all(14),
-                children: [
-                  if (_kpis != null)
-                    GridView.count(
-                      crossAxisCount: 2,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 10,
-                      childAspectRatio: 1.5,
-                      children: [
-                        _KpiTile('Total Leads', '${_kpis!['leads']['total']}', Icons.leaderboard),
-                        _KpiTile('Projects', '${_kpis!['projects']['total']}', Icons.solar_power),
-                        _KpiTile('Total Capacity', '${_kpis!['projects']['total_capacity_kw']} kW', Icons.bolt),
-                        _KpiTile('Warehouse Units', '${_kpis!['inventory']['total_units_available']}', Icons.inventory_2),
-                      ],
-                    ),
-                  const SizedBox(height: 18),
-                  const Text('Team Oversight Workspaces', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  _navCard('Tele-Sales Desk', 'Lead queue, quotes & pincode visits', Icons.headset_mic, () => const TeleSalesScreen()),
-                  _navCard('Sales Executive', 'Site selfies, KYC & assessments', Icons.engineering, () => const SalesExecScreen()),
-                  _navCard('Installer App', 'Bilingual 21-point proofs & serials', Icons.build_circle, () => const InstallerScreen()),
-                  _navCard('Documentator', 'Compiled compliance PDFs & discrepancies', Icons.description, () => const DocumentatorScreen()),
-                  _navCard('Subsidy Team', 'Central PM Surya Ghar & State tracker', Icons.account_balance, () => const SubsidyScreen()),
-                  _navCard('Collection Team', 'Subsidy collection reconciliation', Icons.payments, () => const CollectionScreen()),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _navCard(String title, String sub, IconData icon, Widget Function() builder) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        leading: CircleAvatar(backgroundColor: const Color(0xFF0F172A), child: Icon(icon, color: const Color(0xFFFCD34D))),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
-        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => builder())),
-      ),
-    );
-  }
-}
-
-class _KpiTile extends StatelessWidget {
-  final String label;
-  final String value;
-  final IconData icon;
-  const _KpiTile(this.label, this.value, this.icon);
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Icon(icon, color: const Color(0xFFF59E0B)),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-              ],
-            ),
-          ],
+  void _selectSection(AdminSection next, {String? projectStageFilter}) {
+    if (!widget.isSubPage && _section == AdminSection.overview && next != AdminSection.overview) {
+      AppRoutes.pushNamed<void>(
+        context,
+        AppRoutes.adminSection,
+        arguments: AdminSectionArgs(
+          section: next,
+          projectStageFilter: projectStageFilter,
         ),
-      ),
+        fallbackBuilder: (_) => AdminDashboardScreen(
+          initialSection: next,
+          initialProjectStageFilter: projectStageFilter,
+          isSubPage: true,
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _section = next;
+      _projectsInitialStage = projectStageFilter;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ZtrackScaffold(
+      title: _section.title,
+      drawer: widget.isSubPage
+          ? null
+          : AdminDrawer(
+              activeSection: _section,
+              onSelectSection: (s) => _selectSection(s, projectStageFilter: ''),
+            ),
+      onRootBack: () {
+        if (!widget.isSubPage && _section != AdminSection.overview) {
+          _selectSection(AdminSection.overview, projectStageFilter: '');
+          return true;
+        }
+        return false;
+      },
+      body: _buildActiveSection(),
     );
+  }
+
+  Widget _buildActiveSection() {
+    switch (_section) {
+      case AdminSection.overview:
+        return AdminOverviewView(
+          fetchOverride: widget.overviewFetchOverride,
+          onNavigateSection: (s) => _selectSection(s, projectStageFilter: ''),
+          onOpenProjectsStage: (stage) => _selectSection(AdminSection.projects, projectStageFilter: stage),
+        );
+      case AdminSection.employees:
+        return const AdminEmployeesView();
+      case AdminSection.inventory:
+        return const AdminInventoryView();
+      case AdminSection.leads:
+        return const AdminLeadsView();
+      case AdminSection.projects:
+        return AdminProjectsView(initialStageFilter: _projectsInitialStage);
+      case AdminSection.quotations:
+        return const AdminQuotationsView();
+      case AdminSection.kycVault:
+        return const AdminKycVaultView();
+      case AdminSection.subsidies:
+        return const AdminSubsidyOverviewView();
+      case AdminSection.auditLogs:
+        return const SuperAdminAuditLogsView();
+      case AdminSection.formDefinitions:
+        return const SuperAdminFormDefsView();
+      case AdminSection.adminAccounts:
+        return const SuperAdminAdminsView();
+    }
   }
 }

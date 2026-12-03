@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\ProjectResource;
 use App\Models\Project;
 use App\Models\ProjectUpdate;
+use App\Support\EditPermissions;
 use Illuminate\Http\Request;
 
 class ProjectController extends Controller
@@ -13,15 +15,21 @@ class ProjectController extends Controller
     {
         $user = $request->user();
 
-        $query = Project::with([
-            'lead:id,reference_no,consumer_name,phone,pincode,capacity_kw,payment_mode',
+        $query = Project::select([
+            'id', 'project_code', 'lead_id', 'tele_sales_id', 'sales_executive_id',
+            'installer_id', 'documentator_id', 'subsidy_team_id', 'collection_team_id',
+            'current_stage', 'active_team', 'status', 'total_value',
+            'estimated_completion', 'created_at', 'updated_at',
+        ])->with([
+            'lead:id,reference_no,consumer_name,phone,ca_number,pincode,whatsapp_location_link,capacity_kw,payment_mode',
+            'siteAssessmentForm:id,lead_id,project_id,ca_number',
             'teleSales:id,custom_id,name',
             'salesExecutive:id,custom_id,name',
             'installer:id,custom_id,name',
             'documentator:id,custom_id,name',
             'subsidyTeam:id,custom_id,name',
             'collectionTeam:id,custom_id,name',
-            'subsidyAndCollection',
+            'subsidyAndCollection:id,project_id,central_subsidy_status,state_subsidy_status,central_expected_amount,central_disbursed_amount,central_received_amount,central_pending_amount,state_expected_amount,state_disbursed_amount,state_received_amount,state_pending_amount',
         ])->latest();
 
         if (!$user->isAdmin()) {
@@ -42,8 +50,11 @@ class ProjectController extends Controller
             $query->where('current_stage', $request->current_stage);
         }
 
+        $projects = $query->paginate($this->resolvePerPage($request))->withQueryString();
+        $projects->getCollection()->transform(fn (Project $project) => (new ProjectResource($project))->toArray($request));
+
         return $this->apiSuccess([
-            'projects' => $query->paginate($request->integer('per_page', 20)),
+            'projects' => $projects,
         ], 'Projects fetched.');
     }
 
@@ -89,16 +100,18 @@ class ProjectController extends Controller
         ]);
 
         return $this->apiSuccess([
-            'project' => $project,
+            'project' => (new ProjectResource($project))->toArray($request),
+            'edit_permissions' => EditPermissions::forProject($user, $project),
         ], 'Project fetched.');
     }
 
-    public function updates(Project $project)
+    public function updates(Request $request, Project $project)
     {
         $updates = ProjectUpdate::with('user:id,custom_id,name,role,sub_role')
             ->where('project_id', $project->id)
             ->orderByDesc('created_at')
-            ->paginate(30);
+            ->paginate($this->resolvePerPage($request))
+            ->withQueryString();
 
         return $this->apiSuccess(['updates' => $updates], 'Project updates fetched.');
     }

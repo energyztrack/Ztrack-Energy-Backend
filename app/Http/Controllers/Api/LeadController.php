@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\LeadResource;
 use App\Models\Lead;
 use App\Models\LeadFollowUp;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use App\Services\ProjectWorkflowService;
+use App\Support\EditPermissions;
+use App\Support\LocationLinkVisibility;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class LeadController extends Controller
@@ -27,6 +31,7 @@ class LeadController extends Controller
     {
         $validated = $this->validateLeadPayload($request, 'website_form');
         $lead = $this->createLeadWithRouting($validated, 'website_form');
+        Cache::forget('ztrack:admin:overview:v1');
 
         return $this->apiSuccess([
             'reference_no' => $lead->reference_no,
@@ -55,38 +60,88 @@ class LeadController extends Controller
     }
 
     /**
-     * Tele-Sales Lead Queue (filters: queue [new, follow_up, reverted_follow_up, converted], pincode, date, search).
+     * Tele-Sales Lead Queue (filters: tab/queue [current, new, follow_up, reverted_follow_up, visit_assigned, converted, all], pincode, date, search).
      */
     public function index(Request $request)
     {
         $user = $request->user();
-        $query = Lead::with([
-            'teleSales:id,custom_id,name,phone',
-            'salesExecutive:id,custom_id,name,phone',
-            'latestFollowUp',
-            'quotations:id,lead_id,quote_number,generated_stage,capacity_kw,net_payable,pdf_r2_url,created_at',
-        ])->latest();
+        $baseQuery = Lead::query();
 
         if (!$user->isAdmin() && $user->sub_role === 'tele_sales') {
-            $query->forTeleSales($user->id);
+            $baseQuery->forTeleSales($user->id);
         }
 
-        $queue = $request->input('queue');
-        if ($queue === 'new') {
-            $query->where('current_stage', 'lead');
-        } elseif ($queue === 'follow_up') {
-            $query->where('current_stage', 'follow_up');
-        } elseif ($queue === 'reverted_follow_up') {
-            $query->where('current_stage', 'follow_up')
-                ->whereHas('followUps', fn ($q) => $q->whereIn('status', ['pending', 'contacted']));
-        } elseif ($queue === 'converted') {
-            $query->converted();
-        }
+        $countsRow = (clone $baseQuery)->selectRaw("
+            SUM(CASE WHEN current_stage = 'lead' THEN 1 ELSE 0 END) as current_count,
+            SUM(CASE WHEN current_stage IN ('follow_up', 'tele_follow_up', 'reverted_follow_up') THEN 1 ELSE 0 END) as follow_up_count,
+            SUM(CASE WHEN current_stage = 'visit_assigned' THEN 1 ELSE 0 END) as visit_assigned_count,
+            SUM(CASE WHEN current_stage IN ('installers_onsite', 'documentation', 'subsidy_processing', 'subsidy_collection', 'closed') THEN 1 ELSE 0 END) as converted_count
+        ")->first();
 
+        $counts = [
+            'current' => (int) ($countsRow->current_count ?? 0),
+            'follow_up' => (int) ($countsRow->follow_up_count ?? 0),
+            'visit_assigned' => (int) ($countsRow->visit_assigned_count ?? 0),
+            'converted' => (int) ($countsRow->converted_count ?? 0),
+        ];
+
+        $query = (clone $baseQuery)->select([
+            'id', 'reference_no', 'source', 'consumer_name', 'phone', 'ca_number', 'email',
+            'address', 'city', 'state', 'pincode', 'whatsapp_location_link',
+            'capacity_kw', 'panel_capacity_wp', 'connection_type', 'system_type',
+            'property_type', 'payment_mode', 'current_stage', 'active_team',
+            'tele_sales_id', 'sales_executive_id', 'scheduled_visit_date',
+            'visit_slot', 'next_follow_up_at', 'follow_up_remarks',
+            'created_at', 'updated_at',
+        ])->with([
+            'teleSales:id,custom_id,name,phone',
+            'salesExecutive:id,custom_id,name,phone',
+            'latestFollowUp:lead_follow_ups.id,lead_follow_ups.lead_id,lead_follow_ups.callback_date,lead_follow_ups.reason,lead_follow_ups.remarks,lead_follow_ups.status,lead_follow_ups.created_at',
+            'quotations:id,lead_id,quote_number,generated_stage,capacity_kw,net_payable,pdf_r2_url,created_at',
+            'project:id,lead_id,project_code,current_stage,active_team,status',
+        ]);
+
+        $tab = $request->input('tab') ?? $request->input('queue');
         $stageFilter = $request->input('current_stage') ?: $request->input('status');
-        if (!empty($stageFilter)) {
-            $query->where('current_stage', $stageFilter);
+
+        if ($tab === null && empty($stageFilter)) {
+            $tab = 'current';
         }
+
+        if (in_array($tab, ['current', 'new'], true)) {
+            $query->whereIn('current_stage', ['lead'])->latest();
+        } elseif ($tab === 'follow_up') {
+            $query->whereIn('current_stage', Lead::FOLLOW_UP_STAGES)
+                ->orderByRaw('CASE WHEN next_follow_up_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('next_follow_up_at', 'asc')
+                ->orderByDesc('updated_at');
+        } elseif ($tab === 'reverted_follow_up') {
+            $query->whereIn('current_stage', Lead::FOLLOW_UP_STAGES)
+                ->whereHas('followUps', fn ($q) => $q->whereIn('status', ['pending', 'contacted']))
+                ->orderByRaw('CASE WHEN next_follow_up_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('next_follow_up_at', 'asc')
+                ->orderByDesc('updated_at');
+        } elseif ($tab === 'visit_assigned') {
+            $query->where('current_stage', 'visit_assigned')->latest();
+        } elseif ($tab === 'converted') {
+            $query->converted()->latest();
+        } else {
+            if (!empty($stageFilter)) {
+                if ($stageFilter === 'new') {
+                    $query->whereIn('current_stage', ['lead'])->latest();
+                } elseif ($stageFilter === 'follow_up') {
+                    $query->whereIn('current_stage', Lead::FOLLOW_UP_STAGES)
+                        ->orderByRaw('CASE WHEN next_follow_up_at IS NULL THEN 1 ELSE 0 END ASC')
+                        ->orderBy('next_follow_up_at', 'asc')
+                        ->orderByDesc('updated_at');
+                } else {
+                    $query->where('current_stage', $stageFilter)->latest();
+                }
+            } else {
+                $query->latest();
+            }
+        }
+
         if ($request->filled('pincode')) {
             $query->where('pincode', $request->pincode);
         }
@@ -101,13 +156,19 @@ class LeadController extends Controller
             $query->where(function ($q) use ($term) {
                 $q->where('consumer_name', 'like', $term)
                     ->orWhere('phone', 'like', $term)
+                    ->orWhere('ca_number', 'like', $term)
                     ->orWhere('reference_no', 'like', $term)
                     ->orWhere('pincode', 'like', $term);
             });
         }
 
+        $leads = $query->paginate($this->resolvePerPage($request))->withQueryString();
+        $leads->getCollection()->transform(fn (Lead $lead) => (new LeadResource($lead))->withTeleSalesInitial(true)->toArray($request));
+
         return $this->apiSuccess([
-            'leads' => $query->paginate($request->integer('per_page', 20)),
+            'active_tab' => $tab ?? 'all',
+            'counts' => $counts,
+            'leads' => $leads,
         ], 'Leads queue fetched.');
     }
 
@@ -125,13 +186,15 @@ class LeadController extends Controller
             'payment_mode' => $lead->payment_mode,
         ]);
 
+        Cache::forget('ztrack:admin:overview:v1');
+
         return $this->apiSuccess([
             'reference_no' => $lead->reference_no,
-            'lead' => $lead,
+            'lead' => (new LeadResource($lead))->withTeleSalesInitial(true)->toArray($request),
         ], 'Direct call lead created successfully.', 201);
     }
 
-    public function show(int $id)
+    public function show(Request $request, int $id)
     {
         $lead = Lead::with([
             'teleSales:id,custom_id,name,phone',
@@ -147,18 +210,23 @@ class LeadController extends Controller
         ])->findOrFail($id);
 
         return $this->apiSuccess([
-            'lead' => $lead,
+            'lead' => (new LeadResource($lead))->withTeleSalesInitial(true)->toArray($request),
             'has_valid_site_selfie' => $lead->hasValidSiteSelfie(),
+            'has_site_assessment' => $lead->siteAssessmentForm !== null,
+            'has_vendor_agreement' => $lead->kycDocument !== null && !empty($lead->kycDocument->vendor_customer_agreement_pdf_r2_url),
+            'edit_permissions' => EditPermissions::forLead($request->user(), $lead),
         ], 'Lead fetched.');
     }
 
     public function update(Request $request, int $id)
     {
-        $lead = Lead::findOrFail($id);
+        $lead = Lead::with('project')->findOrFail($id);
+        abort_unless(EditPermissions::canEditLead($request->user(), $lead), 403, 'You are not permitted to edit this lead at its current stage.');
 
         $validated = $request->validate([
             'consumer_name' => 'sometimes|string|max:255',
             'phone' => 'sometimes|string|regex:/^[0-9]{10,15}$/',
+            'ca_number' => 'sometimes|nullable|string|max:60',
             'email' => 'nullable|email|max:255',
             'address' => 'sometimes|string|max:1000',
             'city' => 'nullable|string|max:100',
@@ -170,7 +238,7 @@ class LeadController extends Controller
             'connection_type' => 'sometimes|in:single_phase,three_phase,domestic,commercial',
             'system_type' => 'sometimes|in:On-Grid,Off-Grid,Hybrid',
             'property_type' => 'sometimes|in:RESIDENTIAL,COMMERCIAL,RWA',
-            'current_stage' => 'sometimes|in:lead,follow_up,visit_assigned,lost',
+            'current_stage' => 'sometimes|in:lead,follow_up,tele_follow_up,reverted_follow_up,visit_assigned,lost',
             'next_follow_up_at' => 'nullable|date',
             'follow_up_remarks' => 'nullable|string|max:1000',
             'custom_fields_json' => 'nullable|array',
@@ -180,20 +248,44 @@ class LeadController extends Controller
             $this->workflow->validateDynamicFields('lead_form', $validated['custom_fields_json']);
         }
 
+        if (!$request->user()->isAdmin() && (!in_array($lead->current_stage, Lead::ASSIGNABLE_STAGES, true) || $lead->project !== null)) {
+            unset($validated['whatsapp_location_link']);
+        }
+
         if ($request->user()->sub_role === 'tele_sales' && !$lead->tele_sales_id) {
             $validated['tele_sales_id'] = $request->user()->id;
         }
 
+        if (array_key_exists('ca_number', $validated)) {
+            $trimmedCa = trim((string) ($validated['ca_number'] ?? ''));
+            $validated['ca_number'] = $trimmedCa !== '' ? $trimmedCa : null;
+        }
+
+        $auditFields = array_values(array_unique(array_merge(array_keys($validated), ['payment_mode'])));
+        $before = $lead->only($auditFields);
+
         $lead->update($validated);
+        if (array_key_exists('ca_number', $validated) && $lead->siteAssessmentForm) {
+            $lead->siteAssessmentForm->update(['ca_number' => $validated['ca_number']]);
+        }
+        $freshLead = $lead->fresh(['project', 'quotations', 'siteAssessmentForm']);
+
+        AuditLogService::record($request->user(), 'EDITED_LEAD', 'leads', $lead->id, [
+            'before' => $before,
+            'after' => $freshLead->only($auditFields),
+        ]);
+
+        Cache::forget('ztrack:admin:overview:v1');
 
         return $this->apiSuccess([
-            'lead' => $lead->fresh(),
+            'lead' => (new LeadResource($freshLead))->withTeleSalesInitial(true)->toArray($request),
+            'edit_permissions' => EditPermissions::forLead($request->user(), $freshLead),
         ], 'Lead updated successfully.');
     }
 
     public function generateQuotation(Request $request, int $id)
     {
-        $lead = Lead::findOrFail($id);
+        $lead = Lead::with('siteAssessmentForm:id,lead_id,ca_number')->findOrFail($id);
 
         $validated = $request->validate([
             'rate' => 'required|numeric|min:1',
@@ -201,6 +293,10 @@ class LeadController extends Controller
             'panel_capacity_wp' => 'nullable|integer|min:100|max:2000',
             'no_of_modules' => 'nullable|integer|min:1',
             'inverter_capacity' => 'nullable|string|max:60',
+            'address' => 'nullable|string|max:1000',
+            'ca_number' => 'nullable|string|max:60',
+            'installation_charge' => 'nullable|numeric|min:0',
+            'other_charge' => 'nullable|numeric|min:0',
             'state' => 'nullable|string|max:60',
             'quoteFor' => 'nullable|in:RESIDENTIAL,COMMERCIAL,RWA',
             'systemType' => 'nullable|in:On-Grid,Off-Grid,Hybrid',
@@ -212,21 +308,35 @@ class LeadController extends Controller
             'hour' => 'nullable|integer|min:1|max:24',
         ]);
 
+        $cleanValidated = array_filter($validated, fn ($v) => $v !== null && $v !== '');
+        $capacity = (float) ($cleanValidated['capacity'] ?? ($lead->capacity_kw > 0 ? $lead->capacity_kw : 3));
+        $panelWp = (int) ($cleanValidated['panel_capacity_wp'] ?? $lead->panel_capacity_wp ?? 550);
+        $noOfModules = (int) ($cleanValidated['no_of_modules'] ?? max(1, (int) ceil(($capacity * 1000) / max(1, $panelWp))));
+        $capDisplay = fmod($capacity, 1.0) === 0.0
+            ? number_format($capacity, 0, '.', '')
+            : rtrim(rtrim(number_format($capacity, 2, '.', ''), '0'), '.');
+
         $mergedRequest = new Request(array_merge([
             'lead_id' => $lead->id,
             'generated_stage' => 'tele_sales',
-            'name' => $lead->consumer_name,
+            'name' => $lead->consumer_name ?: 'Valued Consumer',
             'mobile' => $lead->phone,
-            'state' => $validated['state'] ?? ($lead->state ?: 'UP'),
-            'quoteFor' => $validated['quoteFor'] ?? $lead->property_type,
-            'systemType' => $validated['systemType'] ?? $lead->system_type,
-            'capacity' => $validated['capacity'] ?? $lead->capacity_kw,
-            'panel_capacity_wp' => $validated['panel_capacity_wp'] ?? $lead->panel_capacity_wp ?? 550,
-            'maintenance' => $validated['maintenance'] ?? '5 Years',
-            'statesubsidy' => $validated['statesubsidy'] ?? 'Yes',
-            'centralsubsidy' => $validated['centralsubsidy'] ?? 'Yes',
-            'tataKit' => $validated['tataKit'] ?? 'No',
-        ], $validated));
+            'address' => $lead->address,
+            'ca_number' => $lead->siteAssessmentForm?->ca_number ?: $lead->ca_number,
+            'state' => $lead->state ?: 'UP',
+            'quoteFor' => $lead->property_type ?: 'RESIDENTIAL',
+            'systemType' => $lead->system_type ?: 'On-Grid',
+            'capacity' => $capacity,
+            'panel_capacity_wp' => $panelWp,
+            'no_of_modules' => $noOfModules,
+            'inverter_capacity' => $capDisplay . ' kW',
+            'installation_charge' => 0,
+            'other_charge' => 0,
+            'maintenance' => '5 Years',
+            'statesubsidy' => 'Yes',
+            'centralsubsidy' => 'Yes',
+            'tataKit' => 'No',
+        ], $cleanValidated));
         $mergedRequest->setUserResolver(fn () => $request->user());
 
         return app(QuotationController::class)->generate($mergedRequest);
@@ -242,13 +352,21 @@ class LeadController extends Controller
         $date = $request->input('visit_date', now()->toDateString());
         $pincode = $request->input('pincode');
 
-        $query = User::with('employeeProfile')->active()->bySubRole('sales_executive');
+        $query = User::with('employeeProfile')
+            ->withCount([
+                'salesExecutiveLeads as booked_visits' => fn ($q) => $q
+                    ->whereDate('scheduled_visit_date', $date)
+                    ->whereNotIn('current_stage', array_merge(['lost'], Lead::FOLLOW_UP_STAGES)),
+                'salesExecutiveLeads as total_visits_assigned',
+            ])
+            ->active()
+            ->bySubRole('sales_executive');
         if ($pincode) {
             $query->byPincode($pincode);
         }
 
         $executives = $query->get()->map(function (User $exec) use ($date) {
-            $booked = $exec->dailyVisitCount($date);
+            $booked = (int) ($exec->booked_visits ?? 0);
             $max = $exec->max_daily_visits ?: 5;
 
             return [
@@ -260,7 +378,7 @@ class LeadController extends Controller
                 'assigned_pincodes' => $exec->assigned_pincodes,
                 'visit_date' => $date,
                 'booked_visits' => $booked,
-                'total_visits_assigned' => $exec->totalVisitsAssignedCount(),
+                'total_visits_assigned' => (int) ($exec->total_visits_assigned ?? 0),
                 'max_daily_visits' => $max,
                 'remaining_slots' => max(0, $max - $booked),
                 'is_available' => $booked < $max,
@@ -277,6 +395,13 @@ class LeadController extends Controller
     public function assignVisit(Request $request, int $id)
     {
         $lead = Lead::findOrFail($id);
+
+        if (!$lead->canAssignVisit()) {
+            return $this->apiError(
+                "Visit is already active or processed ({$lead->current_stage}). Assign Visit is only available for new or follow-up leads.",
+                422
+            );
+        }
 
         $validated = $request->validate([
             'sales_executive_id' => 'required|exists:users,id',
@@ -337,6 +462,10 @@ class LeadController extends Controller
                 ->whereIn('status', ['pending', 'contacted'])
                 ->update(['status' => 'resolved', 'resolved_at' => now()]);
 
+            \App\Models\SiteVisit::where('lead_id', $lockedLead->id)
+                ->where('visit_outcome', 'postponed_follow_up')
+                ->update(['visit_outcome' => 'pending']);
+
             AuditLogService::record($request->user(), 'ASSIGNED_SITE_VISIT', 'leads', $lockedLead->id, [
                 'sales_executive_id' => $salesExec->id,
                 'scheduled_visit_date' => $visitDate,
@@ -356,8 +485,10 @@ class LeadController extends Controller
             ]
         );
 
+        Cache::forget('ztrack:admin:overview:v1');
+
         return $this->apiSuccess([
-            'lead' => $lead->fresh(['salesExecutive:id,custom_id,name,phone']),
+            'lead' => (new LeadResource($lead->fresh(['salesExecutive:id,custom_id,name,phone', 'project'])))->withTeleSalesInitial(true)->toArray($request),
         ], "Visit assigned to {$salesExec->name} and push notification dispatched.");
     }
 
@@ -365,10 +496,10 @@ class LeadController extends Controller
     {
         $user = $request->user();
         $query = LeadFollowUp::with([
-            'lead',
+            'lead:id,reference_no,consumer_name,phone,address,pincode,capacity_kw,payment_mode,current_stage,active_team,tele_sales_id,sales_executive_id,next_follow_up_at,follow_up_remarks',
             'revertedBy:id,custom_id,name,phone',
             'assignedTo:id,custom_id,name',
-        ])->latest();
+        ]);
 
         if (!$user->isAdmin()) {
             $query->where(function ($q) use ($user) {
@@ -379,10 +510,20 @@ class LeadController extends Controller
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
+        } else {
+            $query->whereIn('status', ['pending', 'contacted'])
+                ->whereHas('lead', fn ($lq) => $lq->whereIn('current_stage', Lead::FOLLOW_UP_STAGES));
         }
 
+        $query->orderBy('callback_date', 'asc')->latest('id');
+
+        $followUps = $query->paginate($this->resolvePerPage($request))->withQueryString();
+        $followUps->getCollection()->each(function (LeadFollowUp $followUp) use ($user) {
+            LocationLinkVisibility::redactLead($followUp->lead, $user, null, true);
+        });
+
         return $this->apiSuccess([
-            'follow_ups' => $query->paginate($request->integer('per_page', 20)),
+            'follow_ups' => $followUps,
         ], 'Follow-ups fetched.');
     }
 
@@ -415,9 +556,74 @@ class LeadController extends Controller
             ]);
         }
 
+        Cache::forget('ztrack:admin:overview:v1');
+
+        $freshFollowUp = $followUp->fresh('lead');
+        LocationLinkVisibility::redactLead($freshFollowUp->lead, $request->user(), null, true);
+
         return $this->apiSuccess([
-            'follow_up' => $followUp->fresh('lead'),
+            'follow_up' => $freshFollowUp,
         ], 'Follow-up updated successfully');
+    }
+
+    /**
+     * POST /api/telesales/leads/{id}/follow-up
+     * Allows Tele-Sales to log a follow-up and transition a lead into tele_follow_up state.
+     */
+    public function logFollowUp(Request $request, int $id)
+    {
+        $lead = Lead::findOrFail($id);
+
+        $validated = $request->validate([
+            'callback_date' => 'required_without:next_follow_up_at|nullable|date|after_or_equal:today',
+            'next_follow_up_at' => 'nullable|date',
+            'reason' => 'required|in:not_reachable,price_concern,need_time,site_issue,other',
+            'remarks' => 'required|string|max:1000',
+        ]);
+
+        $callbackDate = !empty($validated['callback_date'])
+            ? $validated['callback_date']
+            : \Carbon\Carbon::parse($validated['next_follow_up_at'])->toDateString();
+        $nextFollowUpAt = !empty($validated['next_follow_up_at'])
+            ? \Carbon\Carbon::parse($validated['next_follow_up_at'])->format('Y-m-d H:i:s')
+            : ($callbackDate . ' 10:00:00');
+
+        $followUp = DB::transaction(function () use ($lead, $request, $validated, $callbackDate, $nextFollowUpAt) {
+            $lockedLead = Lead::where('id', $lead->id)->lockForUpdate()->firstOrFail();
+
+            $followUp = LeadFollowUp::create([
+                'lead_id' => $lockedLead->id,
+                'reverted_by' => $request->user()->id,
+                'assigned_to' => $lockedLead->tele_sales_id ?? $request->user()->id,
+                'callback_date' => $callbackDate,
+                'reason' => $validated['reason'],
+                'remarks' => $validated['remarks'],
+                'status' => 'pending',
+            ]);
+
+            $lockedLead->update([
+                'tele_sales_id' => $lockedLead->tele_sales_id ?? ($request->user()->sub_role === 'tele_sales' ? $request->user()->id : null),
+                'current_stage' => 'tele_follow_up',
+                'active_team' => 'tele_sales',
+                'next_follow_up_at' => $nextFollowUpAt,
+                'follow_up_remarks' => $validated['remarks'],
+            ]);
+
+            AuditLogService::record($request->user(), 'LOGGED_TELESALES_FOLLOW_UP', 'leads', $lockedLead->id, [
+                'callback_date' => $callbackDate,
+                'next_follow_up_at' => $nextFollowUpAt,
+                'reason' => $validated['reason'],
+            ]);
+
+            return $followUp;
+        });
+
+        Cache::forget('ztrack:admin:overview:v1');
+
+        return $this->apiSuccess([
+            'follow_up' => $followUp,
+            'lead' => (new LeadResource($lead->fresh(['salesExecutive:id,custom_id,name,phone', 'latestFollowUp', 'quotations', 'project'])))->withTeleSalesInitial(true)->toArray($request),
+        ], 'Follow-up logged. Lead moved to Follow-Up list and ready for visit assignment.');
     }
 
     private function validateLeadPayload(Request $request, string $defaultSource): array
@@ -454,6 +660,7 @@ class LeadController extends Controller
         $validated = $request->validate([
             'consumer_name' => 'required|string|max:255',
             'phone' => 'required|string|regex:/^[0-9]{10,15}$/',
+            'ca_number' => 'nullable|string|max:60',
             'email' => 'nullable|email|max:255',
             'address' => 'required|string|max:1000',
             'city' => 'nullable|string|max:100',
@@ -496,6 +703,7 @@ class LeadController extends Controller
             'source' => $source,
             'consumer_name' => $validated['consumer_name'],
             'phone' => $validated['phone'],
+            'ca_number' => !empty($validated['ca_number']) ? trim((string) $validated['ca_number']) : null,
             'email' => $validated['email'] ?? null,
             'address' => $validated['address'],
             'city' => $validated['city'] ?? null,

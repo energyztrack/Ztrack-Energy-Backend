@@ -15,6 +15,7 @@ class SiteAssessmentForm extends Model
         'filled_by_user_id',
         'date_of_dev_done',
         'client_name',
+        'ca_number',
         'state_name',
         'location',
         'no_of_floors',
@@ -44,7 +45,10 @@ class SiteAssessmentForm extends Model
         'dev_done_by_sign_url',
         'client_signature_url',
         'custom_fields_json',
+        'onsite_consumer_json',
         'assessment_pdf_r2_url',
+        'location_map_url',
+        'stamped_at',
     ];
 
     protected $casts = [
@@ -54,6 +58,8 @@ class SiteAssessmentForm extends Model
         'no_of_modules' => 'integer',
         'module_wp' => 'integer',
         'custom_fields_json' => 'array',
+        'onsite_consumer_json' => 'array',
+        'stamped_at' => 'datetime',
     ];
 
     public function lead()

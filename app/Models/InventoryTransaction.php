@@ -14,6 +14,7 @@ class InventoryTransaction extends Model
         'installer_out',
         'admin_adjustment',
         'damaged_return',
+        'installer_return',
     ];
 
     public $timestamps = false;

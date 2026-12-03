@@ -23,8 +23,16 @@ class PdfDocumentService
      */
     public function generateQuotationPdf(array $payload, User $creator, ?string $quoteNumber = null): array
     {
+        if (!empty($payload['lead_id']) && (empty($payload['address']) || empty($payload['ca_number']))) {
+            $lead = Lead::with('siteAssessmentForm:id,lead_id,ca_number')->find($payload['lead_id']);
+            if ($lead) {
+                $payload['address'] = $payload['address'] ?? $lead->address;
+                $payload['ca_number'] = $payload['ca_number'] ?? ($lead->siteAssessmentForm?->ca_number ?: $lead->ca_number);
+            }
+        }
+
         $calculations = QuotationCalculatorService::calculateSubsidies($payload);
-        $binary = QuotationCalculatorService::generatePdfBinary($payload, $creator, $calculations);
+        $binary = QuotationCalculatorService::generatePdfBinary($payload, $creator, $calculations, $quoteNumber);
 
         $safeQuote = $quoteNumber
             ? preg_replace('/[^A-Za-z0-9_-]/', '_', $quoteNumber)

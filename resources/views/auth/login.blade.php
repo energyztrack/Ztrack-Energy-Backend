@@ -53,8 +53,7 @@
                 <button type="button" @click="email='sales@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Sales Exec</button>
                 <button type="button" @click="email='docs@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Documentator</button>
                 <button type="button" @click="email='subsidy@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Subsidy Team</button>
-                <button type="button" @click="email='collection@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Collection Team</button>
-                <button type="button" @click="email='installer@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Installer</button>
+                <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-500 text-left font-medium text-[11px]">Collection &amp; Installer: Mobile App Only</div>
             </div>
         </div>
     </div>

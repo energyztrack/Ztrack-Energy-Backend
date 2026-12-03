@@ -57,6 +57,74 @@ class ProjectInstallerProof extends Model
         'central_subsidy_security_cheque',
     ];
 
+    public const FINAL_CHECKLIST_ITEMS = [
+        [
+            'index' => 1,
+            'en' => 'Every required photo has been taken LIVE at the actual site.',
+            'hi' => 'सभी आवश्यक फोटो वास्तविक साइट पर LIVE लिए गए हैं।',
+        ],
+        [
+            'index' => 2,
+            'en' => 'Photos are clear, sharp and taken with proper lighting.',
+            'hi' => 'फोटो स्पष्ट, साफ और उचित रोशनी में लिए गए हैं।',
+        ],
+        [
+            'index' => 3,
+            'en' => 'Module clamp/tightness photo is clear.',
+            'hi' => 'मॉड्यूल क्लैंप/कसाव की फोटो स्पष्ट है।',
+        ],
+        [
+            'index' => 4,
+            'en' => 'MC4 connector photos are clear.',
+            'hi' => 'MC4 कनेक्टर की फोटो स्पष्ट है।',
+        ],
+        [
+            'index' => 5,
+            'en' => 'Panel/module serial number is readable.',
+            'hi' => 'पैनल/मॉड्यूल का सीरियल नंबर पढ़ने योग्य है।',
+        ],
+        [
+            'index' => 6,
+            'en' => 'Inverter MC4, type & make sticker, 25 cm clearance, earthing and serial number photos are complete.',
+            'hi' => 'इन्वर्टर MC4, मेक स्टिकर, 25 सेमी दूरी, अर्थिंग और सीरियल नंबर फोटो पूरे हैं।',
+        ],
+        [
+            'index' => 7,
+            'en' => 'Earth pit testing and earth pit connection photos are complete.',
+            'hi' => 'अर्थ पिट टेस्टिंग और अर्थ पिट कनेक्शन फोटो पूरे हैं।',
+        ],
+        [
+            'index' => 8,
+            'en' => 'All 3 Lightning Arrester photos are complete.',
+            'hi' => 'तीनों लाइटनिंग अरेस्टर (LA) फोटो पूरे हैं।',
+        ],
+        [
+            'index' => 9,
+            'en' => 'ACDB termination and SPD/earthing photos are complete.',
+            'hi' => 'ACDB टर्मिनेशन और SPD/अर्थिंग फोटो पूरे हैं।',
+        ],
+        [
+            'index' => 10,
+            'en' => 'Data Logger installation and serial number are complete.',
+            'hi' => 'डेटा लॉगर इंस्टॉलेशन और सीरियल नंबर पूरे हैं।',
+        ],
+        [
+            'index' => 11,
+            'en' => 'DCDB/AJB SPD earthing photo is complete.',
+            'hi' => 'DCDB/AJB SPD अर्थिंग फोटो पूरा है।',
+        ],
+        [
+            'index' => 12,
+            'en' => 'Live location is enabled for applicable app submission.',
+            'hi' => 'ऐप सबमिशन के लिए लाइव लोकेशन चालू है।',
+        ],
+        [
+            'index' => 13,
+            'en' => 'Every image has been verified before upload.',
+            'hi' => 'अपलोड करने से पहले हर फोटो की जांच कर ली गई है।',
+        ],
+    ];
+
     protected $fillable = [
         'project_id',
         'installer_id',
@@ -64,6 +132,8 @@ class ProjectInstallerProof extends Model
         'photo_r2_url',
         'latitude',
         'longitude',
+        'location_map_url',
+        'stamped_at',
         'captured_at',
         'remarks',
     ];
@@ -71,6 +141,7 @@ class ProjectInstallerProof extends Model
     protected $casts = [
         'latitude' => 'decimal:8',
         'longitude' => 'decimal:8',
+        'stamped_at' => 'datetime',
         'captured_at' => 'datetime',
     ];
 

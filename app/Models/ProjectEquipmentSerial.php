@@ -9,6 +9,18 @@ class ProjectEquipmentSerial extends Model
 {
     use HasFactory;
 
+    /**
+     * When true, stock was already depleted via the batch Inventory Quantities Taken form
+     * so ProjectEquipmentSerialObserver will not double-deduct inventory.
+     */
+    public bool $skipInventoryDeduction = false;
+
+    public const SERIALIZED_EQUIPMENT_TYPES = [
+        'solar_panel',
+        'solar_inverter',
+        'data_logger',
+    ];
+
     public const EQUIPMENT_TYPES = [
         'solar_panel',
         'solar_inverter',
@@ -43,12 +55,19 @@ class ProjectEquipmentSerial extends Model
         'serial_number',
         'quantity_used',
         'equipment_photo_r2_url',
+        'latitude',
+        'longitude',
+        'location_map_url',
+        'stamped_at',
         'scanned_at',
     ];
 
     protected $casts = [
         'panel_capacity_wp' => 'integer',
         'quantity_used' => 'integer',
+        'latitude' => 'decimal:8',
+        'longitude' => 'decimal:8',
+        'stamped_at' => 'datetime',
         'scanned_at' => 'datetime',
     ];
 

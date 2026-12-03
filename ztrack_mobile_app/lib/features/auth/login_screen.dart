@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/l10n/app_strings.dart';
+import '../../core/routing/app_routes.dart';
 import '../../core/state/auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -31,6 +32,13 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     _phoneCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _performAuth(AuthProvider auth, Future<bool> Function() action) async {
+    final ok = await action();
+    if (ok && mounted) {
+      AppRoutes.replaceWithRoleHome(context, auth.effectiveRole);
+    }
   }
 
   @override
@@ -138,7 +146,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                   ),
                                   onPressed: auth.loading
                                       ? null
-                                      : () => auth.loginWithEmail(_emailCtrl.text, _passwordCtrl.text),
+                                      : () => _performAuth(
+                                            auth,
+                                            () => auth.loginWithEmail(_emailCtrl.text, _passwordCtrl.text),
+                                          ),
                                   icon: const Icon(Icons.login),
                                   label: Text(auth.loading ? '...' : s.signIn),
                                 ),
@@ -179,7 +190,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                                   ),
                                   onPressed: auth.loading
                                       ? null
-                                      : () => auth.loginWithPin(_phoneCtrl.text, _pinCtrl.text),
+                                      : () => _performAuth(
+                                            auth,
+                                            () => auth.loginWithPin(_phoneCtrl.text, _pinCtrl.text),
+                                          ),
                                   icon: const Icon(Icons.verified_user),
                                   label: Text(auth.loading ? '...' : s.signIn, style: const TextStyle(fontWeight: FontWeight.bold)),
                                 ),

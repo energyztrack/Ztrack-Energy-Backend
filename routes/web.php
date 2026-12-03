@@ -31,6 +31,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/employees', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_employees'))->name('admin.employees');
         Route::get('/inventory', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_inventory'))->name('admin.inventory');
         Route::get('/projects', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_projects'))->name('admin.projects');
+        Route::get('/projects/{project}', fn (\Illuminate\Http\Request $r, int $project) => app(PortalController::class)->dashboard($r, 'admin_projects', null, $project))->whereNumber('project')->name('admin.projects.show');
         Route::get('/leads', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_leads'))->name('admin.leads');
         Route::get('/quotations', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_quotations'))->name('admin.quotations');
         Route::get('/kyc-vault', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_kyc'))->name('admin.kyc');
@@ -50,5 +51,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'sales_visits'))->name('executive.dashboard');
         Route::get('/visits', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'sales_visits'))->name('executive.visits');
         Route::get('/visits/{lead}', fn (\Illuminate\Http\Request $r, int $lead) => app(PortalController::class)->dashboard($r, 'sales_visits', $lead))->whereNumber('lead')->name('executive.visits.show');
+        Route::get('/follow-ups', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'sales_followups'))->name('executive.followups');
+    });
+
+    Route::prefix('documentator')->middleware('sub_role:documentator')->group(function () {
+        Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'doc_incoming'))->name('documentator.dashboard');
+        Route::get('/projects', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'doc_incoming'))->name('documentator.projects');
+        Route::get('/projects/{project}', fn (\Illuminate\Http\Request $r, int $project) => app(PortalController::class)->dashboard($r, 'doc_incoming', null, $project))->whereNumber('project')->name('documentator.projects.show');
+    });
+
+    Route::prefix('subsidy')->middleware('sub_role:subsidy_team')->group(function () {
+        Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'subsidy_queue'))->name('subsidy.dashboard');
+        Route::get('/projects', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'subsidy_queue'))->name('subsidy.projects');
     });
 });

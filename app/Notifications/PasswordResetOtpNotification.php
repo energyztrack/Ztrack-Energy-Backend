@@ -2,16 +2,21 @@
 
 namespace App\Notifications;
 
-use Illuminate\Notifications\Notification;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification;
 
-class PasswordResetOtpNotification extends Notification
+class PasswordResetOtpNotification extends Notification implements ShouldQueue
 {
+    use Queueable;
+
     public $otp;
 
     public function __construct($otp)
     {
         $this->otp = $otp;
+        $this->afterCommit();
     }
 
     public function via($notifiable)

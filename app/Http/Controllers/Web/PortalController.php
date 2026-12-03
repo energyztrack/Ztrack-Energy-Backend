@@ -29,7 +29,11 @@ class PortalController extends Controller
     public function showLogin()
     {
         if (Auth::check()) {
-            return redirect()->route('portal.dashboard');
+            if (Auth::user()->effectiveRole() === 'collection_team') {
+                Auth::logout();
+            } else {
+                return redirect()->route('portal.dashboard');
+            }
         }
 
         return view('auth.login');
@@ -50,6 +54,16 @@ class PortalController extends Controller
         if (!$user->is_active) {
             Auth::logout();
             return back()->withErrors(['email' => 'This employee account is deactivated. Contact Ztrack Admin.']);
+        }
+
+        if ($user->effectiveRole() === 'collection_team') {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return back()
+                ->withErrors(['email' => 'Collection Team access is available exclusively on the Ztrack Mobile App.'])
+                ->withInput($request->only('email'));
         }
 
         $request->session()->regenerate();
@@ -73,16 +87,27 @@ class PortalController extends Controller
         return redirect()->route('login');
     }
 
-    public function dashboard(Request $request, ?string $tab = null, ?int $focusLeadId = null)
+    public function dashboard(Request $request, ?string $tab = null, ?int $focusLeadId = null, ?int $focusProjectId = null)
     {
         $user = Auth::user()->load('employeeProfile');
+
+        $effectiveRole = $user->effectiveRole();
+        if ($effectiveRole === 'collection_team') {
+            Auth::logout();
+            if ($request->hasSession()) {
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+            }
+
+            return redirect()->route('login')->withErrors([
+                'email' => 'Collection Team access is available exclusively on the Ztrack Mobile App.',
+            ]);
+        }
 
         if (!$request->session()->has('ztrack_api_token')) {
             $token = $user->createToken('web_portal_session')->plainTextToken;
             $request->session()->put('ztrack_api_token', $token);
         }
-
-        $effectiveRole = $user->effectiveRole();
 
         $defaultTab = match ($effectiveRole) {
             'super_admin', 'admin' => 'admin_kpis',
@@ -90,7 +115,6 @@ class PortalController extends Controller
             'sales_executive' => 'sales_visits',
             'documentator' => 'doc_incoming',
             'subsidy_team' => 'subsidy_queue',
-            'collection_team' => 'collection_queue',
             default => 'installer_notice',
         };
 
@@ -100,6 +124,7 @@ class PortalController extends Controller
             'apiToken' => $request->session()->get('ztrack_api_token'),
             'defaultTab' => $tab ?? $request->query('tab', $defaultTab),
             'focusLeadId' => $focusLeadId,
+            'focusProjectId' => $focusProjectId,
         ]);
     }
 

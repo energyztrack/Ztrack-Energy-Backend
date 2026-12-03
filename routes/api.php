@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CollectionController;
 use App\Http\Controllers\Api\DocumentatorController;
 use App\Http\Controllers\Api\ForgotPasswordController;
+use App\Http\Controllers\Api\FormEditController;
 use App\Http\Controllers\Api\InstallerController;
 use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\ProjectController;
@@ -54,12 +55,21 @@ Route::middleware('auth:sanctum')->group(function () {
     // Shared Dynamic Form Definitions (Read-only for authenticated staff)
     Route::get('/form-definitions', [SuperAdminController::class, 'activeFormDefinitions']);
 
-    // Shared Project Reads (scoped per role)
+    // Shared Project Reads (scoped per role) & Unified Form Edit Endpoints
     Route::prefix('projects')->group(function () {
         Route::get('/', [ProjectController::class, 'index']);
         Route::get('/{project}', [ProjectController::class, 'show']);
         Route::get('/{project}/updates', [ProjectController::class, 'updates']);
+
+        Route::post('/{id}/documents/update', [FormEditController::class, 'updateDocuments']);
+        Route::put('/{id}/equipment-serials/{serialId}', [FormEditController::class, 'updateEquipmentSerial']);
+        Route::delete('/{id}/equipment-serials/{serialId}', [FormEditController::class, 'destroyEquipmentSerial']);
+        Route::put('/{id}/subsidy-details', [FormEditController::class, 'updateSubsidyDetails']);
     });
+
+    // Direct Lead & Site Assessment Edits (role-authorized in controllers)
+    Route::put('/leads/{id}', [LeadController::class, 'update']);
+    Route::put('/site-assessments/{id}', [FormEditController::class, 'updateSiteAssessment']);
 
     // Quotations
     Route::prefix('quotations')->middleware('role:super_admin,admin,tele_sales,sales_executive')->group(function () {
@@ -67,6 +77,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/{quotation}/share-whatsapp', [QuotationController::class, 'shareViaWhatsapp']);
         Route::get('/my-quotations', [QuotationController::class, 'myQuotations']);
         Route::get('/{id}', [QuotationController::class, 'show']);
+        Route::put('/{id}', [QuotationController::class, 'update']);
     });
 
     // ================= 2. SUPER ADMIN GOVERNANCE ROUTES =================
@@ -98,6 +109,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/inventory', [AdminController::class, 'indexInventory']);
         Route::post('/inventory', [AdminController::class, 'storeInventory']);
         Route::get('/inventory/transactions', [AdminController::class, 'inventoryTransactions']);
+        Route::get('/equipment-serials', [AdminController::class, 'equipmentSerials']);
+        Route::get('/serials/{barcode}', [AdminController::class, 'lookupSerial']);
         Route::put('/inventory/{id}', [AdminController::class, 'updateInventory']);
         Route::post('/inventory/{id}/resupply', [AdminController::class, 'resupplyInventory']);
 
@@ -125,31 +138,41 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/leads/{id}/quotation', [LeadController::class, 'generateQuotation']);
         Route::get('/executives/available', [LeadController::class, 'availableExecutives']);
         Route::post('/leads/{id}/assign-visit', [LeadController::class, 'assignVisit']);
+        Route::post('/leads/{id}/follow-up', [LeadController::class, 'logFollowUp']);
         Route::get('/follow-ups', [LeadController::class, 'revertedFollowUps']);
         Route::put('/follow-ups/{followUp}', [LeadController::class, 'handleFollowUp']);
     });
 
     // ================= 4. SALES EXECUTIVE ROUTES =================
     Route::prefix('executive')->middleware('sub_role:sales_executive')->group(function () {
+        Route::get('/installers/available', [SalesExecutiveController::class, 'availableInstallers']);
         Route::get('/visits', [SalesExecutiveController::class, 'assignedVisits']);
+        Route::get('/visits/{leadId}', [SalesExecutiveController::class, 'showVisit']);
         Route::post('/visits/{leadId}/validate-selfie', [SalesExecutiveController::class, 'validateSelfie']);
+        Route::post('/visits/{leadId}/upload-artifact', [SalesExecutiveController::class, 'uploadArtifact']);
         Route::post('/visits/{leadId}/quotation', [SalesExecutiveController::class, 'generateOnSiteQuotation']);
         Route::post('/visits/{leadId}/follow-up', [SalesExecutiveController::class, 'postponeFollowUp']);
         Route::post('/visits/{leadId}/submit-assessment', [SalesExecutiveController::class, 'submitAssessment']);
+        Route::post('/visits/{leadId}/submit-agreement', [SalesExecutiveController::class, 'submitAgreement']);
     });
 
     // ================= 5. INSTALLER ROUTES =================
     Route::prefix('installer')->middleware('sub_role:installer')->group(function () {
         Route::get('/projects', [InstallerController::class, 'assignedProjects']);
         Route::get('/projects/{id}', [InstallerController::class, 'showProject']);
+        Route::post('/projects/{id}/inventory-quantities', [InstallerController::class, 'submitInventoryQuantities']);
+        Route::post('/projects/{id}/serials', [InstallerController::class, 'storeSerials']);
         Route::post('/projects/{id}/equipment-serials', [InstallerController::class, 'storeEquipmentSerials']);
         Route::post('/projects/{id}/proofs/{proofCode}', [InstallerController::class, 'uploadProof']);
+        Route::post('/projects/{id}/forward-to-documentation', [InstallerController::class, 'forwardToDocumentation']);
     });
 
     // ================= 6. DOCUMENTATOR, SUBSIDY & COLLECTION ROUTES =================
     Route::prefix('documentator')->middleware('sub_role:documentator')->group(function () {
         Route::get('/projects', [DocumentatorController::class, 'indexProjects']);
         Route::get('/projects/{id}', [DocumentatorController::class, 'showProject']);
+        Route::post('/projects/{id}/upload-pdf', [DocumentatorController::class, 'uploadPdf']);
+        Route::post('/projects/{id}/forward-to-subsidy', [DocumentatorController::class, 'forwardToSubsidy']);
         Route::post('/projects/{id}/submit-pdf', [DocumentatorController::class, 'submitPdf']);
     });
 

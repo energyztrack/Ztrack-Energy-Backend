@@ -19,10 +19,13 @@ class QuotationCalculatorService
         $centralSubsidy = $data['centralsubsidy'] ?? 'No';
         $tataKit = $data['tataKit'] ?? 'No';
         $rate = (float) $data['rate'];
+        $installationCharge = round(max(0.0, (float) ($data['installation_charge'] ?? 0)), 2);
+        $otherCharge = round(max(0.0, (float) ($data['other_charge'] ?? 0)), 2);
         $panelWp = (int) ($data['panel_capacity_wp'] ?? 550);
         $noOfModules = (int) ($data['no_of_modules'] ?? max(1, (int) ceil(($capacity * 1000) / max(1, $panelWp))));
 
-        $totalPrice = round($capacity * $rate, 2);
+        $solarWorkAmount = round($capacity * $rate, 2);
+        $totalPrice = round($solarWorkAmount + $installationCharge + $otherCharge, 2);
         // 12% composite solar GST embedded/extracted cleanly for accounting transparency
         $baseAmount = round($totalPrice / 1.12, 2);
         $gstAmount = round($totalPrice - $baseAmount, 2);
@@ -85,9 +88,13 @@ class QuotationCalculatorService
         $roiYears = $totalYearlySavings > 0 ? round($effectiveCost / $totalYearlySavings, 2) : 0;
 
         return [
+            'solar_work_amount' => $solarWorkAmount,
+            'installation_charge' => $installationCharge,
+            'other_charge' => $otherCharge,
             'base_amount' => $baseAmount,
             'gst_amount' => $gstAmount,
             'total_price' => $totalPrice,
+            'amount_in_words' => self::numberToIndianRupeesWords($totalPrice),
             'central_subsidy_amount' => round($centralSubsidyAmount, 2),
             'state_subsidy_amount' => round($stateSubsidyAmount, 2),
             'total_subsidy' => round($totalSubsidy, 2),
@@ -106,27 +113,77 @@ class QuotationCalculatorService
             'total_yearly_savings' => round($totalYearlySavings, 2),
             'roi_years' => $roiYears,
             'tata_kit_selected' => $tataKit,
+            'statesubsidy' => $stateSubsidy,
+            'centralsubsidy' => $centralSubsidy,
+            'tataKit' => $tataKit,
+            'maintenance' => $data['maintenance'] ?? '5 Years',
+            'address' => $data['address'] ?? null,
+            'ca_number' => $data['ca_number'] ?? null,
         ];
     }
 
-    public static function generatePdfBinary(array $data, User $user, array $calculations): string
-    {
-        $images = self::loadImages();
-        $systemImage = match ($data['systemType']) {
-            'Off-Grid' => $images['offgrid'],
-            'Hybrid' => $images['hybrid'],
-            default => $images['solar'],
+    public static function generatePdfBinary(
+        array $data,
+        User $user,
+        array $calculations,
+        ?string $quoteNumber = null
+    ): string {
+        $capacity = (float) ($data['capacity'] ?? 0);
+        $capacityDisplay = fmod($capacity, 1.0) === 0.0
+            ? number_format($capacity, 0, '.', '')
+            : rtrim(rtrim(number_format($capacity, 2, '.', ''), '0'), '.');
+
+        $totalPayable = (float) ($calculations['total_price'] ?? 0);
+        $solarWorkAmount = (float) ($calculations['solar_work_amount'] ?? round($capacity * (float) ($data['rate'] ?? 0), 2));
+        $installationCharge = (float) ($calculations['installation_charge'] ?? 0);
+        $otherCharge = (float) ($calculations['other_charge'] ?? 0);
+        $amountInWords = $calculations['amount_in_words'] ?? self::numberToIndianRupeesWords($totalPayable);
+
+        $sequenceNo = self::extractQuoteSequenceNo($quoteNumber);
+        $financialYear = self::financialYearLabel();
+        $quoteDate = now('Asia/Kolkata')->format('d M Y');
+        $paymentTerms = $capacity <= 3.00
+            ? 'Pay After Connection (Up to 3 kW)'
+            : '100% On-order confirmation';
+
+        $quoteFor = strtoupper((string) ($data['quoteFor'] ?? 'RESIDENTIAL'));
+        $quoteForTitle = match ($quoteFor) {
+            'COMMERCIAL' => 'Commercial',
+            'RWA' => 'RWA / Group Housing',
+            default => 'Residential',
+        };
+        $systemTypeRaw = (string) ($data['systemType'] ?? 'On-Grid');
+        $systemTypeUpper = match (strtolower(str_replace(['-', ' '], '', $systemTypeRaw))) {
+            'offgrid' => 'OFFGRID',
+            'hybrid' => 'HYBRID',
+            default => 'ONGRID',
         };
 
-        $html = view('quotations.template', [
+        $images = self::loadImages();
+
+        $html = view('pdf.quotation', [
             'data' => $data,
             'user' => $user,
             'calculations' => $calculations,
-            'batteryDetails' => self::getBatteryDetails($data),
-            'inverterDetails' => self::getInverterDetails($data),
-            'panelDetails' => (($data['tataKit'] ?? 'No') === 'Yes') ? 'TATA' : 'Adani/Vikram/Waaree/Equivalent',
             'images' => $images,
-            'systemImage' => $systemImage,
+            'quote_number' => $quoteNumber,
+            'quote_sequence_no' => $sequenceNo,
+            'financial_year' => $financialYear,
+            'quote_date' => $quoteDate,
+            'consumer_name' => strtoupper(trim((string) ($data['name'] ?? 'VALUED CONSUMER'))),
+            'consumer_address' => trim((string) ($data['address'] ?? ($data['state'] ?? 'N/A'))),
+            'ca_number' => !empty($data['ca_number']) ? trim((string) $data['ca_number']) : null,
+            'capacity_kw' => $capacityDisplay,
+            'no_of_modules' => (int) ($calculations['no_of_modules'] ?? 1),
+            'rate_per_kwp' => self::formatIndianNumber((float) ($data['rate'] ?? 0)),
+            'solar_work_amount' => self::formatIndianNumber($solarWorkAmount),
+            'installation_charge' => self::formatIndianNumber($installationCharge),
+            'other_charge' => self::formatIndianNumber($otherCharge),
+            'total_payable' => self::formatIndianNumber($totalPayable),
+            'amount_in_words' => $amountInWords,
+            'payment_terms' => $paymentTerms,
+            'quote_for_title' => $quoteForTitle,
+            'system_type_label' => $systemTypeUpper,
             'today' => date('Y-m-d'),
         ])->render();
 
@@ -140,6 +197,141 @@ class QuotationCalculatorService
         ]);
 
         return $pdf->output();
+    }
+
+    public static function extractQuoteSequenceNo(?string $quoteNumber): string
+    {
+        if (!$quoteNumber) {
+            return '0001';
+        }
+        $base = preg_replace('/_r\d+$/', '', $quoteNumber);
+        if (preg_match('/(\d+)\s*$/', (string) $base, $matches)) {
+            return $matches[1];
+        }
+
+        return $base ?: '0001';
+    }
+
+    public static function financialYearLabel(): string
+    {
+        $now = now('Asia/Kolkata');
+        $year = (int) $now->format('Y');
+        $month = (int) $now->format('n');
+        $startYear = $month >= 4 ? $year : ($year - 1);
+        $endShort = substr((string) ($startYear + 1), -2);
+
+        return "{$startYear}-{$endShort}";
+    }
+
+    public static function formatIndianNumber(float|int $amount, bool $allowDecimals = true): string
+    {
+        $rounded = round((float) $amount, 2);
+        $negative = $rounded < 0;
+        $abs = abs($rounded);
+
+        $whole = (int) floor($abs + 0.00001);
+        $paise = (int) round(($abs - $whole) * 100);
+        if ($paise >= 100) {
+            $whole += 1;
+            $paise = 0;
+        }
+
+        $numStr = (string) $whole;
+        if (strlen($numStr) > 3) {
+            $lastThree = substr($numStr, -3);
+            $rest = substr($numStr, 0, -3);
+            $rest = preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', $rest);
+            $formatted = $rest . ',' . $lastThree;
+        } else {
+            $formatted = $numStr;
+        }
+
+        if ($allowDecimals && $paise > 0) {
+            $formatted .= '.' . str_pad((string) $paise, 2, '0', STR_PAD_LEFT);
+        }
+
+        return ($negative ? '-' : '') . $formatted;
+    }
+
+    /**
+     * Convert numeric INR amount into Indian numbering words (e.g. 200000 => "Two Lakh").
+     */
+    public static function numberToIndianRupeesWords(float|int $amount): string
+    {
+        $amount = round(max(0, (float) $amount), 2);
+        $whole = (int) floor($amount + 0.00001);
+        $paise = (int) round(($amount - $whole) * 100);
+        if ($paise >= 100) {
+            $whole += 1;
+            $paise = 0;
+        }
+
+        $words = $whole === 0 ? 'Zero' : self::convertWholeNumberToIndianWords($whole);
+
+        if ($paise > 0) {
+            $words .= ' and ' . self::convertWholeNumberToIndianWords($paise) . ' Paise';
+        }
+
+        return trim($words);
+    }
+
+    private static function convertWholeNumberToIndianWords(int $num): string
+    {
+        $ones = [
+            0 => '', 1 => 'One', 2 => 'Two', 3 => 'Three', 4 => 'Four', 5 => 'Five',
+            6 => 'Six', 7 => 'Seven', 8 => 'Eight', 9 => 'Nine', 10 => 'Ten',
+            11 => 'Eleven', 12 => 'Twelve', 13 => 'Thirteen', 14 => 'Fourteen', 15 => 'Fifteen',
+            16 => 'Sixteen', 17 => 'SevenTeen', 18 => 'Eighteen', 19 => 'Nineteen',
+        ];
+        $ones[17] = 'Seventeen';
+        $tens = [
+            2 => 'Twenty', 3 => 'Thirty', 4 => 'Forty', 5 => 'Fifty',
+            6 => 'Sixty', 7 => 'Seventy', 8 => 'Eighty', 9 => 'Ninety',
+        ];
+
+        $twoDigit = static function (int $n) use ($ones, $tens): string {
+            if ($n === 0) {
+                return '';
+            }
+            if ($n < 20) {
+                return $ones[$n];
+            }
+            $t = intdiv($n, 10);
+            $o = $n % 10;
+
+            return trim($tens[$t] . ($o > 0 ? ' ' . $ones[$o] : ''));
+        };
+
+        $parts = [];
+        $crores = intdiv($num, 10000000);
+        $num %= 10000000;
+        if ($crores > 0) {
+            $parts[] = ($crores > 99 ? self::convertWholeNumberToIndianWords($crores) : $twoDigit($crores)) . ' Crore';
+        }
+
+        $lakhs = intdiv($num, 100000);
+        $num %= 100000;
+        if ($lakhs > 0) {
+            $parts[] = $twoDigit($lakhs) . ' Lakh';
+        }
+
+        $thousands = intdiv($num, 1000);
+        $num %= 1000;
+        if ($thousands > 0) {
+            $parts[] = $twoDigit($thousands) . ' Thousand';
+        }
+
+        $hundreds = intdiv($num, 100);
+        $num %= 100;
+        if ($hundreds > 0) {
+            $parts[] = $ones[$hundreds] . ' Hundred';
+        }
+
+        if ($num > 0) {
+            $parts[] = $twoDigit($num);
+        }
+
+        return implode(' ', $parts);
     }
 
     public static function buildWhatsAppShareUrl(Quotation $quotation, ?string $pdfUrl = null): string
@@ -182,49 +374,14 @@ class QuotationCalculatorService
         return 'https://wa.me/' . $phone . '?text=' . rawurlencode(implode("\n", $lines));
     }
 
-    private static function getBatteryDetails(array $data): string
-    {
-        if (($data['systemType'] ?? '') === 'On-Grid') {
-            return 'No battery required';
-        }
-
-        if (($data['battery'] ?? '') === 'VRLA' && isset($data['hour'])) {
-            $count = round(($data['capacity'] * $data['hour'] * 1.5) / 2.4);
-            return "12V 200AH {$count} Nos";
-        }
-
-        if (($data['battery'] ?? '') === 'Li-Ion' && isset($data['hour'])) {
-            $count = round(($data['capacity'] * $data['hour'] * 1.5) / 9.6);
-            return "48V 200AH {$count} Nos";
-        }
-
-        return 'Battery details not specified';
-    }
-
-    private static function getInverterDetails(array $data): string
-    {
-        if (($data['tataKit'] ?? 'No') === 'Yes') {
-            return 'TATA';
-        }
-
-        return match ($data['systemType'] ?? 'On-Grid') {
-            'Hybrid' => 'Deye/Cellcronics/Lux Powertech/Equivalent',
-            'Off-Grid' => 'Luminous/UTL/Eastman/Equivalent',
-            default => 'Sungrow/Luminous/Growatt/Equivalent',
-        };
-    }
-
     private static function loadImages(): array
     {
-        $images = ['logo' => '', 'solar' => '', 'offgrid' => '', 'hybrid' => '', 'gbi' => ''];
+        $images = ['logo' => '', 'iso' => ''];
         $imageDir = public_path('storage/images/');
 
         $map = [
             'logo' => ['logo.jpg', 'image/jpeg'],
-            'solar' => ['solarimg.png', 'image/png'],
-            'offgrid' => ['Offgridsolar.png', 'image/png'],
-            'hybrid' => ['hybrid.png', 'image/png'],
-            'gbi' => ['gbi.png', 'image/png'],
+            'iso' => ['iso.png', 'image/png'],
         ];
 
         try {

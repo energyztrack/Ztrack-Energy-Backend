@@ -18,12 +18,13 @@
 <body>
     <div class="header">
         <div class="title">ZTRACK ENERGY — SITE ASSESSMENT &amp; TECHNICAL SURVEY FORM</div>
-        <div class="sub">Lead Ref: {{ $lead->reference_no }} | Surveyed By: {{ $executive->name }} | Generated: {{ $generatedAt }}</div>
+        <div class="sub">Lead Ref: {{ $lead->reference_no }} | CA Number: {{ $form->ca_number ?: ($lead->ca_number ?? '-') }} | Surveyed By: {{ $executive->name }} | Generated: {{ $generatedAt }}</div>
     </div>
 
     <div class="section">1. Client &amp; System Specification</div>
     <table>
-        <tr><th>Date of Dev Done</th><td>{{ optional($form->date_of_dev_done)->format('Y-m-d') }}</td><th>Client Name</th><td>{{ $form->client_name }}</td></tr>
+        <tr><th>CA Number (Consumer Account No.)</th><td style="font-weight:bold; color:#0f172a;">{{ $form->ca_number ?: ($lead->ca_number ?? '-') }}</td><th>Date of Dev Done</th><td>{{ optional($form->date_of_dev_done)->format('Y-m-d') }}</td></tr>
+        <tr><th>Client Name</th><td>{{ $form->client_name }}</td><th>Phone</th><td>{{ $lead->phone ?? '-' }}</td></tr>
         <tr><th>State Name</th><td>{{ $form->state_name ?? '-' }}</td><th>Location</th><td>{{ $form->location ?? '-' }}</td></tr>
         <tr><th>No. of Floors</th><td>{{ $form->no_of_floors ?? '-' }}</td><th>Project Capacity</th><td>{{ $form->project_capacity }} kW</td></tr>
         <tr><th>No. of Modules</th><td>{{ $form->no_of_modules ?? '-' }}</td><th>Module Wp (Panel Capacity)</th><td>{{ $form->module_wp ?? '-' }} Wp</td></tr>

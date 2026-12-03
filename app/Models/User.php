@@ -186,7 +186,7 @@ class User extends Authenticatable
 
         return $this->salesExecutiveLeads()
             ->whereDate('scheduled_visit_date', $targetDate)
-            ->whereNotIn('current_stage', ['lost', 'follow_up'])
+            ->whereNotIn('current_stage', array_merge(['lost'], Lead::FOLLOW_UP_STAGES))
             ->count();
     }
 

@@ -18,7 +18,8 @@ class SuperAdminController extends Controller
     {
         $admins = User::whereIn('role', ['super_admin', 'admin'])
             ->orderByDesc('created_at')
-            ->paginate($request->integer('per_page', 30));
+            ->paginate($this->resolvePerPage($request))
+            ->withQueryString();
 
         return $this->apiSuccess([
             'admins' => $admins,
@@ -114,14 +115,19 @@ class SuperAdminController extends Controller
 
     public function activeFormDefinitions(Request $request)
     {
-        $query = DynamicFormDefinition::active()->orderBy('form_name')->orderBy('sort_order');
+        $allActive = Cache::remember('ztrack:form_definitions:active:v1', 300, function () {
+            return DynamicFormDefinition::active()
+                ->orderBy('form_name')
+                ->orderBy('sort_order')
+                ->get();
+        });
 
-        if ($request->filled('form_name')) {
-            $query->where('form_name', $request->form_name);
-        }
+        $definitions = $request->filled('form_name')
+            ? $allActive->where('form_name', $request->form_name)->values()
+            : $allActive;
 
         return $this->apiSuccess([
-            'form_definitions' => $query->get(),
+            'form_definitions' => $definitions,
         ], 'Active form definitions fetched.');
     }
 
@@ -163,6 +169,8 @@ class SuperAdminController extends Controller
             return $def;
         });
 
+        Cache::forget('ztrack:form_definitions:active:v1');
+
         return $this->apiSuccess([
             'form_definition' => $definition,
         ], 'Dynamic form field created.', 201);
@@ -191,6 +199,8 @@ class SuperAdminController extends Controller
             ]);
         });
 
+        Cache::forget('ztrack:form_definitions:active:v1');
+
         return $this->apiSuccess([
             'form_definition' => $definition->fresh(),
         ], 'Dynamic form field updated.');
@@ -214,7 +224,7 @@ class SuperAdminController extends Controller
         }
 
         return $this->apiSuccess([
-            'audit_logs' => $query->paginate($request->integer('per_page', 30)),
+            'audit_logs' => $query->paginate($this->resolvePerPage($request))->withQueryString(),
         ], 'Audit logs fetched.');
     }
 }

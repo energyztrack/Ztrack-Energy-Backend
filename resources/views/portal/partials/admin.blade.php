@@ -105,6 +105,7 @@
             </tbody>
         </table>
     </div>
+    @include('portal.partials.pagination', ['key' => 'employees', 'loader' => 'loadEmployees'])
 </section>
 
 <!-- Inventory & Resupply -->
@@ -169,11 +170,12 @@
             </tbody>
         </table>
     </div>
+    @include('portal.partials.pagination', ['key' => 'inventory', 'loader' => 'loadInventoryPage'])
 
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
             <h3 class="font-bold text-sm text-slate-900">Inventory Transactions Ledger</h3>
-            <span class="text-xs text-slate-500" x-text="invTransactions.length + ' recent entries'"></span>
+            <span class="text-xs text-slate-500" x-text="(pagination.invTransactions?.total || invTransactions.length) + ' entries'"></span>
         </div>
         <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-xs uppercase text-slate-500">
@@ -194,77 +196,112 @@
             </tbody>
         </table>
     </div>
+    @include('portal.partials.pagination', ['key' => 'invTransactions', 'loader' => 'loadInvTransactionsPage'])
 </section>
-
-<!-- Resupply Modal -->
-<div x-show="resupplyModal.open" x-cloak class="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-50">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
-        <div class="flex justify-between items-center">
-            <h3 class="font-bold text-lg">Resupply <span x-text="resupplyModal.item?.sku"></span></h3>
-            <button @click="resupplyModal.open=false" class="text-slate-400 font-bold">&times;</button>
-        </div>
-        <div class="space-y-3 text-sm">
-            <div><label class="text-xs font-semibold">Resupply Quantity *</label><input type="number" min="1" x-model="resupplyModal.resupply_quantity" class="w-full border rounded-xl px-3 py-2"></div>
-            <div><label class="text-xs font-semibold">Supplier Invoice No</label><input type="text" x-model="resupplyModal.supplier_invoice_no" class="w-full border rounded-xl px-3 py-2"></div>
-            <div><label class="text-xs font-semibold">Remarks</label><input type="text" x-model="resupplyModal.remarks" class="w-full border rounded-xl px-3 py-2"></div>
-        </div>
-        <button @click="submitResupply()" class="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm">Confirm Resupply</button>
-    </div>
-</div>
 
 <!-- Admin Leads -->
 <section x-show="tab === 'admin_leads'" x-cloak class="space-y-4">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-xl font-bold text-slate-900">Lead Pipeline</h2>
-        <div class="flex gap-2 text-xs">
-            <button @click="leadBucket='current'; loadAdminLeads()" :class="leadBucket==='current' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Current</button>
-            <button @click="leadBucket='converted'; loadAdminLeads()" :class="leadBucket==='converted' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Converted</button>
-            <button @click="leadBucket='past'; loadAdminLeads()" :class="leadBucket==='past' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Past</button>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button @click="leadBucket='current'; loadAdminLeads(1)" :class="leadBucket==='current' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Current</button>
+            <button @click="leadBucket='converted'; loadAdminLeads(1)" :class="leadBucket==='converted' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Converted</button>
+            <button @click="leadBucket='past'; loadAdminLeads(1)" :class="leadBucket==='past' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Past</button>
+            <select x-model="adminLeadFilters.status" @change="loadAdminLeads(1)" class="border rounded-lg px-2.5 py-1.5 bg-white">
+                <option value="">All Stages</option>
+                <option value="lead">Lead</option>
+                <option value="follow_up">Follow-Up</option>
+                <option value="tele_follow_up">Tele Follow-Up</option>
+                <option value="visit_assigned">Visit Assigned</option>
+                <option value="installers_onsite">Installers Onsite</option>
+                <option value="documentation">Documentation</option>
+                <option value="subsidy_processing">Subsidy Processing</option>
+                <option value="subsidy_collection">Subsidy Collection</option>
+                <option value="closed">Closed</option>
+                <option value="lost">Lost</option>
+            </select>
+            <input type="text" x-model="adminLeadFilters.pincode" @input.debounce.400ms="loadAdminLeads(1)" placeholder="Pincode" class="border rounded-lg px-2.5 py-1.5 bg-white w-24">
         </div>
+    </div>
+    <div x-show="editState.kind && String(editState.kind).startsWith('adminLead:')" x-cloak>
+        @include('portal.partials.edit_form', ['kindExpr' => "editState.kind && String(editState.kind).startsWith('adminLead:') ? editState.kind : '__none__'"])
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th class="p-3">Ref</th><th class="p-3">Consumer</th><th class="p-3">Pincode</th><th class="p-3">kW &amp; Gate</th><th class="p-3">Stage / Team</th></tr>
+                <tr><th class="p-3">Ref</th><th class="p-3">Consumer</th><th class="p-3">Pincode</th><th class="p-3">kW &amp; Gate</th><th class="p-3">Stage / Team</th><th class="p-3">Action</th></tr>
             </thead>
             <tbody class="divide-y">
                 <template x-for="l in adminLeads" :key="l.id">
                     <tr>
                         <td class="p-3 font-mono text-xs" x-text="l.reference_no"></td>
-                        <td class="p-3"><div class="font-semibold" x-text="l.consumer_name"></div><div class="text-xs text-slate-500" x-text="l.phone"></div></td>
+                        <td class="p-3">
+                            <div class="font-semibold" x-text="l.consumer_name"></div>
+                            <div class="text-xs text-slate-500" x-text="l.phone"></div>
+                            <template x-if="canViewConsumerLocationLink() && l.whatsapp_location_link">
+                                <a :href="resolveLocationUrl(l.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="inline-flex items-center mt-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                        </td>
                         <td class="p-3 font-mono text-xs" x-text="l.pincode"></td>
                         <td class="p-3 text-xs"><span class="font-bold" x-text="l.capacity_kw + ' kW'"></span> &bull; <span x-text="l.payment_mode"></span></td>
                         <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800 font-semibold" x-text="l.current_stage + ' (' + l.active_team + ')'"></span></td>
+                        <td class="p-3">
+                            <button x-show="isPortalAdmin()" @click="startEdit('adminLead:' + l.id, '/api/leads/' + l.id, leadEditFields(), l, () => loadAdminLeads(pagination.adminLeads.current_page), 'PUT', 'Edit Lead (' + l.reference_no + ')')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                        </td>
                     </tr>
                 </template>
             </tbody>
         </table>
     </div>
+    @include('portal.partials.pagination', ['key' => 'adminLeads', 'loader' => 'loadAdminLeads'])
 </section>
 
 <!-- Admin Projects -->
 <section x-show="tab === 'admin_projects'" x-cloak class="space-y-4">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-xl font-bold text-slate-900">Solar Projects Lifecycle</h2>
-        <div class="flex gap-2 text-xs">
-            <button @click="projectBucket='upcoming'; loadAdminProjects()" :class="projectBucket==='upcoming' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Upcoming</button>
-            <button @click="projectBucket='undergoing'; loadAdminProjects()" :class="projectBucket==='undergoing' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Undergoing</button>
-            <button @click="projectBucket='completed'; loadAdminProjects()" :class="projectBucket==='completed' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Completed</button>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button @click="projectBucket='upcoming'; loadAdminProjects(1)" :class="projectBucket==='upcoming' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Upcoming</button>
+            <button @click="projectBucket='undergoing'; loadAdminProjects(1)" :class="projectBucket==='undergoing' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Undergoing</button>
+            <button @click="projectBucket='completed'; loadAdminProjects(1)" :class="projectBucket==='completed' ? 'bg-slate-900 text-white' : 'bg-white'" class="px-3 py-1.5 rounded-lg border font-semibold">Completed</button>
+            <input type="text" x-model="adminProjectFilters.search" @input.debounce.400ms="loadAdminProjects(1)" placeholder="Search code, consumer, serial..." class="border rounded-lg px-2.5 py-1.5 bg-white">
         </div>
     </div>
+    <!-- Global Serial Lookup -->
+    <form @submit.prevent="lookupAdminSerial()" class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+        <span class="font-bold text-slate-700">Global Serial Lookup:</span>
+        <input type="text" x-model="serialLookup.query" placeholder="Enter exact Barcode / Serial No." class="border rounded-lg px-2.5 py-1.5 bg-slate-50 font-mono uppercase flex-1 min-w-[200px]">
+        <button type="submit" :disabled="serialLookup.loading" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-50" x-text="serialLookup.loading ? 'Searching...' : 'Lookup Serial'"></button>
+        <template x-if="serialLookup.error">
+            <span class="text-red-600 font-semibold" x-text="serialLookup.error"></span>
+        </template>
+        <template x-if="serialLookup.result">
+            <div class="w-full mt-1 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <span class="font-mono font-bold text-slate-900" x-text="serialLookup.result.equipment_serial?.serial_number"></span>
+                    <span class="text-slate-600 ml-2" x-text="'(' + (serialLookup.result.equipment_serial?.equipment_type || '') + (serialLookup.result.equipment_serial?.panel_capacity_wp ? ' • ' + serialLookup.result.equipment_serial.panel_capacity_wp + ' Wp' : '') + ') • Project: ' + (serialLookup.result.project?.project_code || '-') + ' — ' + (serialLookup.result.project?.lead?.consumer_name || '-')"></span>
+                </div>
+                <button type="button" x-show="serialLookup.result.project?.id" @click="openAdminProject(serialLookup.result.project.id)" class="px-3 py-1 rounded-lg bg-emerald-700 text-white font-semibold">Open Project</button>
+            </div>
+        </template>
+    </form>
     <div class="grid md:grid-cols-2 gap-4">
         <template x-for="p in adminProjects" :key="p.id">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <div class="flex justify-between items-start gap-2">
                     <div>
                         <span class="text-xs font-mono text-amber-700 font-bold" x-text="p.project_code"></span>
+                        <span x-show="p.ca_number || p.lead?.ca_number" class="ml-1.5 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 font-mono text-[10px] font-bold text-amber-900" x-text="'CA: ' + (p.ca_number || p.lead?.ca_number)"></span>
                         <h3 class="font-bold text-slate-900" x-text="p.lead ? p.lead.consumer_name + ' (' + p.lead.capacity_kw + ' kW)' : p.project_code"></h3>
                         <p class="text-xs text-slate-500" x-text="(p.lead?.phone || '') + ' | PIN: ' + (p.lead?.pincode || '')"></p>
+                        <template x-if="canViewConsumerLocationLink() && p.lead?.whatsapp_location_link">
+                            <a :href="resolveLocationUrl(p.lead.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="inline-flex items-center mt-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold hover:bg-blue-100">Open Location Link</a>
+                        </template>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100" x-text="p.current_stage + ' / ' + p.active_team"></span>
                         <button @click="openAssignProjectModal(p)" class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Assign / Reassign</button>
-                        <button @click="openAdminProject(p.id)" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">Media</button>
+                        <a :href="'/admin/projects/' + p.id" @click.prevent="openAdminProject(p.id)" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold">Media &amp; Serials</a>
                     </div>
                 </div>
                 <div class="text-[11px] text-slate-600 grid sm:grid-cols-2 gap-1 pt-1">
@@ -282,11 +319,191 @@
             </div>
         </template>
     </div>
+    @include('portal.partials.pagination', ['key' => 'adminProjects', 'loader' => 'loadAdminProjects'])
 </section>
 
+<!-- Admin Quotations -->
+<section x-show="tab === 'admin_quotations'" x-cloak class="space-y-4">
+    <h2 class="text-xl font-bold text-slate-900">Quotations Browser</h2>
+    <div x-show="editState.kind && String(editState.kind).startsWith('adminQuote:')" x-cloak>
+        @include('portal.partials.edit_form', ['kindExpr' => "editState.kind && String(editState.kind).startsWith('adminQuote:') ? editState.kind : '__none__'"])
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr><th class="p-3">Quote No</th><th class="p-3">Consumer</th><th class="p-3">Stage</th><th class="p-3">Capacity</th><th class="p-3">Net Payable</th><th class="p-3">R2 PDF</th><th class="p-3">Action</th></tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-for="q in quotations" :key="q.id">
+                    <tr>
+                        <td class="p-3 font-mono text-xs" x-text="q.quote_number"></td>
+                        <td class="p-3" x-text="q.lead ? q.lead.consumer_name + ' (' + q.lead.phone + ')' : '-'"></td>
+                        <td class="p-3 text-xs" x-text="q.generated_stage"></td>
+                        <td class="p-3 text-xs font-bold" x-text="q.capacity_kw + ' kW'"></td>
+                        <td class="p-3 font-semibold" x-text="'Rs. ' + q.net_payable"></td>
+                        <td class="p-3"><a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-xs text-amber-600 underline">Download PDF</a></td>
+                        <td class="p-3">
+                            <button x-show="isPortalAdmin()" @click="startEdit('adminQuote:' + q.id, '/api/quotations/' + q.id, quotationEditFields(), normalizeQuoteRecord(q), () => loadQuotations(pagination.quotations.current_page), 'PUT', 'Edit Quotation (' + q.quote_number + ')')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'quotations', 'loader' => 'loadQuotations'])
+</section>
+
+<!-- Admin KYC Vault -->
+<section x-show="tab === 'admin_kyc'" x-cloak class="space-y-6">
+    <h2 class="text-xl font-bold text-slate-900">KYC Document Vault</h2>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr><th class="p-3">Project</th><th class="p-3">Status</th><th class="p-3">R2 Links</th><th class="p-3">Action</th></tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-for="doc in kycVault" :key="doc.id">
+                    <tr>
+                        <td class="p-3 text-xs font-mono" x-text="doc.project ? doc.project.project_code + ' - ' + (doc.lead?.consumer_name || '') : '-'"></td>
+                        <td class="p-3 text-xs" x-text="doc.verification_status"></td>
+                        <td class="p-3 text-xs space-x-2">
+                            <template x-if="doc.aadhaar_front_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_front_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar F</a></template>
+                            <template x-if="doc.aadhaar_back_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_back_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar B</a></template>
+                            <template x-if="doc.pan_front_r2_url"><a :href="resolveMediaUrl(doc.pan_front_r2_url)" target="_blank" class="text-amber-600 underline">PAN</a></template>
+                            <template x-if="doc.cancelled_cheque_image_r2_url"><a :href="resolveMediaUrl(doc.cancelled_cheque_image_r2_url)" target="_blank" class="text-amber-600 underline">Cheque</a></template>
+                            <template x-if="doc.electricity_bill_pdf_r2_url"><a :href="resolveMediaUrl(doc.electricity_bill_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Bill</a></template>
+                            <template x-if="doc.vendor_customer_agreement_pdf_r2_url"><a :href="resolveMediaUrl(doc.vendor_customer_agreement_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Agreement</a></template>
+                            <template x-if="doc.installation_site_image_r2_url"><a :href="resolveMediaUrl(doc.installation_site_image_r2_url)" target="_blank" class="text-amber-600 underline">Site</a></template>
+                            <template x-if="doc.consumer_signature_image_r2_url"><a :href="resolveMediaUrl(doc.consumer_signature_image_r2_url)" target="_blank" class="text-amber-600 underline">Sign</a></template>
+                            <template x-if="doc.documentator_compiled_pdf_r2_url"><a :href="resolveMediaUrl(doc.documentator_compiled_pdf_r2_url)" target="_blank" class="text-emerald-700 font-bold underline">Compiled PDF</a></template>
+                            <template x-if="doc.location_map_url">
+                                <a :href="doc.location_map_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                        </td>
+                        <td class="p-3 flex gap-2">
+                            <button @click="verifyKyc(doc.id, 'verified')" class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">Verify</button>
+                            <button @click="verifyKyc(doc.id, 'rejected')" class="px-2 py-1 rounded bg-red-100 text-red-800 text-xs font-semibold">Reject</button>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'kycVault', 'loader' => 'loadKycVault'])
+</section>
+
+<!-- Admin Subsidies -->
+<section x-show="tab === 'admin_subsidies'" x-cloak class="space-y-4">
+    <h2 class="text-xl font-bold text-slate-900">Dual Subsidy Status Overview</h2>
+    <div class="grid md:grid-cols-2 gap-4">
+        <template x-for="sp in subsidyProjects" :key="sp.id">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
+                <div class="flex justify-between">
+                    <div>
+                        <div class="font-bold text-slate-900" x-text="sp.project_code + ' — ' + (sp.lead?.consumer_name || '')"></div>
+                        <div x-show="sp.site_assessment_form?.ca_number || sp.lead?.ca_number" class="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                            <span x-text="'CA No: ' + (sp.site_assessment_form?.ca_number || sp.lead?.ca_number)"></span>
+                            <button type="button" @click="copyText(sp.site_assessment_form?.ca_number || sp.lead?.ca_number, 'CA Number copied')" class="text-amber-700 underline text-[10px]">Copy</button>
+                        </div>
+                    </div>
+                    <span class="text-xs px-2 py-0.5 rounded-full bg-slate-100 h-fit" x-text="sp.current_stage"></span>
+                </div>
+                <div class="text-xs text-slate-600">
+                    Central: <strong x-text="sp.subsidy_and_collection?.central_subsidy_status"></strong> |
+                    State: <strong x-text="sp.subsidy_and_collection?.state_subsidy_status"></strong>
+                </div>
+            </div>
+        </template>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'subsidyProjects', 'loader' => 'loadAdminSubsidies'])
+</section>
+
+<!-- Super Admin Audit Logs -->
+<section x-show="tab === 'admin_audit'" x-cloak class="space-y-4">
+    <h2 class="text-xl font-bold text-slate-900">System Audit Logs (Super Admin)</h2>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr><th class="p-3">Time</th><th class="p-3">Actor</th><th class="p-3">Action</th><th class="p-3">Target</th></tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-for="log in auditLogs" :key="log.id">
+                    <tr>
+                        <td class="p-3 text-xs font-mono" x-text="log.created_at"></td>
+                        <td class="p-3 text-xs" x-text="(log.user?.name || 'System') + ' (' + log.role + ')'"></td>
+                        <td class="p-3 text-xs font-bold" x-text="log.action"></td>
+                        <td class="p-3 text-xs font-mono" x-text="log.target_table + '#' + log.target_id"></td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'auditLogs', 'loader' => 'loadAuditLogs'])
+</section>
+
+<!-- Super Admin Dynamic Form Definitions -->
+<section x-show="tab === 'admin_forms'" x-cloak class="space-y-4">
+    <h2 class="text-xl font-bold text-slate-900">Dynamic Form Definitions (Self-Adjustable Schema)</h2>
+    <form @submit.prevent="createFormDefinition" class="bg-white rounded-2xl border border-slate-200 p-5 grid sm:grid-cols-6 gap-3 items-center">
+        <select x-model="newFormDef.form_name" class="border rounded-xl px-3 py-2 text-sm">
+            <option value="site_assessment_form">Site Assessment Form</option>
+            <option value="lead_form">Lead Form</option>
+        </select>
+        <input type="text" x-model="newFormDef.field_key" placeholder="field_key *" required class="border rounded-xl px-3 py-2 text-sm">
+        <input type="text" x-model="newFormDef.field_label" placeholder="Field Label *" required class="border rounded-xl px-3 py-2 text-sm">
+        <select x-model="newFormDef.field_type" class="border rounded-xl px-3 py-2 text-sm">
+            <option value="text">Text</option>
+            <option value="number">Number</option>
+            <option value="select">Select</option>
+            <option value="boolean">Boolean</option>
+            <option value="date">Date</option>
+        </select>
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <input type="checkbox" x-model="newFormDef.is_required" class="rounded"> Required
+        </label>
+        <button type="submit" class="bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold">+ Add Field</button>
+    </form>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr><th class="p-3">Form</th><th class="p-3">Key</th><th class="p-3">Label</th><th class="p-3">Type</th><th class="p-3">Required</th><th class="p-3">Active</th></tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-for="def in formDefinitions" :key="def.id">
+                    <tr>
+                        <td class="p-3 text-xs font-mono" x-text="def.form_name"></td>
+                        <td class="p-3 text-xs font-mono font-bold" x-text="def.field_key"></td>
+                        <td class="p-3 text-xs" x-text="def.field_label"></td>
+                        <td class="p-3 text-xs" x-text="def.field_type"></td>
+                        <td class="p-3 text-xs"><button @click="toggleFormDef(def, 'is_required')" class="px-2 py-0.5 rounded bg-slate-100 font-semibold" x-text="def.is_required ? 'Yes' : 'No'"></button></td>
+                        <td class="p-3 text-xs"><button @click="toggleFormDef(def, 'is_active')" class="px-2 py-0.5 rounded font-semibold" :class="def.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'" x-text="def.is_active ? 'Active' : 'Inactive'"></button></td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@push('modals')
+<!-- Resupply Modal -->
+<div x-show="resupplyModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 my-auto shadow-xl">
+        <div class="flex justify-between items-center">
+            <h3 class="font-bold text-lg">Resupply <span x-text="resupplyModal.item?.sku"></span></h3>
+            <button @click="resupplyModal.open=false" class="text-slate-400 font-bold">&times;</button>
+        </div>
+        <div class="space-y-3 text-sm">
+            <div><label class="text-xs font-semibold">Resupply Quantity *</label><input type="number" min="1" x-model="resupplyModal.resupply_quantity" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="text-xs font-semibold">Supplier Invoice No</label><input type="text" x-model="resupplyModal.supplier_invoice_no" class="w-full border rounded-xl px-3 py-2"></div>
+            <div><label class="text-xs font-semibold">Remarks</label><input type="text" x-model="resupplyModal.remarks" class="w-full border rounded-xl px-3 py-2"></div>
+        </div>
+        <button @click="submitResupply()" class="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm">Confirm Resupply</button>
+    </div>
+</div>
+
 <!-- Admin Project Team Assignment / Reassignment Modal -->
-<div x-show="assignProjectModal.open" x-cloak class="fixed inset-0 bg-slate-950/70 flex items-center justify-center p-4 z-50">
-    <form @submit.prevent="saveProjectAssignments()" class="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4">
+<div x-show="assignProjectModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <form @submit.prevent="saveProjectAssignments()" class="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 my-auto shadow-xl">
         <div class="flex justify-between items-center border-b pb-3">
             <div>
                 <h3 class="font-bold text-lg">Assign / Reassign Team — <span x-text="assignProjectModal.project?.project_code"></span></h3>
@@ -355,16 +572,87 @@
 </div>
 
 <!-- Admin Project Media Modal -->
-<div x-show="projectDetailModal.open" x-cloak class="fixed inset-0 bg-slate-950/70 flex items-center justify-center p-4 z-50 overflow-y-auto">
-    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 my-8 max-h-[85vh] overflow-y-auto" x-show="projectDetailModal.project">
+<div x-show="projectDetailModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 my-auto max-h-[85vh] overflow-y-auto shadow-xl" x-show="projectDetailModal.project">
         <div class="flex justify-between items-center border-b pb-3">
-            <h3 class="font-bold text-lg" x-text="projectDetailModal.project?.project_code + ' — R2 Media Vault'"></h3>
-            <button @click="projectDetailModal.open=false" class="text-slate-400 font-bold text-xl">&times;</button>
+            <h3 class="font-bold text-lg" x-text="projectDetailModal.project?.project_code + ' — Details & R2 Media Vault'"></h3>
+            <button @click="projectDetailModal.open=false; cancelEdit()" class="text-slate-400 font-bold text-xl">&times;</button>
         </div>
-        <div class="space-y-3 text-xs">
+        <div class="space-y-4 text-xs">
+            <!-- Consumer & Lead Details -->
+            <template x-if="projectDetailModal.project?.lead">
+                <div class="rounded-xl border border-slate-200 p-3 bg-slate-50 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="font-bold text-slate-800">Consumer &amp; Lead Details</div>
+                        <button x-show="projectDetailModal.perms?.lead" @click="startEdit('projLead', '/api/leads/' + projectDetailModal.project.lead.id, leadEditFields(), projectDetailModal.project.lead, () => Promise.all([openAdminProject(projectDetailModal.project.id), loadAdminProjects()]), 'PUT', 'Edit Lead Details')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                    </div>
+                    <div x-show="!isEditing('projLead')" class="grid sm:grid-cols-2 gap-1.5 text-slate-700">
+                        <div><strong>Consumer:</strong> <span x-text="projectDetailModal.project.lead.consumer_name"></span></div>
+                        <div><strong>Phone:</strong> <span x-text="projectDetailModal.project.lead.phone"></span></div>
+                        <div>
+                            <strong>CA Number:</strong>
+                            <span class="font-mono font-bold text-amber-900" x-text="projectDetailModal.project.ca_number || projectDetailModal.project.lead.ca_number || '-'"></span>
+                            <button type="button" x-show="projectDetailModal.project.ca_number || projectDetailModal.project.lead.ca_number" @click="copyText(projectDetailModal.project.ca_number || projectDetailModal.project.lead.ca_number, 'CA Number copied')" class="ml-1 text-[10px] text-indigo-700 underline font-semibold">Copy</button>
+                        </div>
+                        <div><strong>Capacity:</strong> <span x-text="projectDetailModal.project.lead.capacity_kw + ' kW (' + (projectDetailModal.project.lead.payment_mode || '-') + ')'"></span></div>
+                        <div><strong>Pincode / Conn:</strong> <span x-text="(projectDetailModal.project.lead.pincode || '-') + ' / ' + (projectDetailModal.project.lead.connection_type || '-')"></span></div>
+                        <div class="sm:col-span-2"><strong>Address:</strong> <span x-text="projectDetailModal.project.lead.address"></span></div>
+                    </div>
+                    @include('portal.partials.edit_form', ['kindExpr' => "'projLead'"])
+                </div>
+            </template>
+
+            <!-- Quotations -->
+            <template x-if="(projectDetailModal.project?.lead?.quotations || []).length > 0">
+                <div class="rounded-xl border border-slate-200 p-3 bg-slate-50 space-y-2">
+                    <div class="font-bold text-slate-800">Quotations</div>
+                    <div class="space-y-1.5">
+                        <template x-for="q in (projectDetailModal.project.lead.quotations || [])" :key="q.id">
+                            <div class="flex flex-wrap items-center justify-between gap-2 bg-white border rounded-lg px-2.5 py-1.5">
+                                <div>
+                                    <span class="font-mono font-bold" x-text="q.quote_number"></span>
+                                    <span class="text-slate-600 ml-2" x-text="q.capacity_kw + ' kW • Rate Rs. ' + q.rate + ' • Net Rs. ' + q.net_payable"></span>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="px-2 py-1 rounded bg-amber-100 text-amber-900 font-semibold">PDF</a>
+                                    <button x-show="(projectDetailModal.perms?.quotation_ids || []).includes(q.id)" @click="startEdit('projQuote:' + q.id, '/api/quotations/' + q.id, quotationEditFields(), normalizeQuoteRecord(q), () => openAdminProject(projectDetailModal.project.id), 'PUT', 'Edit Quotation (' + q.quote_number + ')')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                    <div x-show="editState.kind && String(editState.kind).startsWith('projQuote:')" x-cloak>
+                        @include('portal.partials.edit_form', ['kindExpr' => "editState.kind && String(editState.kind).startsWith('projQuote:') ? editState.kind : '__none__'"])
+                    </div>
+                </div>
+            </template>
+
+            <!-- Site Assessment Form -->
+            <template x-if="projectDetailModal.project?.site_assessment_form">
+                <div class="rounded-xl border border-slate-200 p-3 bg-slate-50 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="font-bold text-slate-800">Site Assessment Form</div>
+                        <div class="flex items-center gap-2">
+                            <template x-if="projectDetailModal.media?.site_assessment_pdf_r2_url">
+                                <a :href="resolveMediaUrl(projectDetailModal.media.site_assessment_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold">Assessment PDF</a>
+                            </template>
+                            <button x-show="projectDetailModal.perms?.site_assessment" @click="startEdit('projAssessment', '/api/site-assessments/' + projectDetailModal.project.site_assessment_form.id, assessmentEditFields(), flattenAssessmentRecord(projectDetailModal.project.site_assessment_form, projectDetailModal.project.lead), () => openAdminProject(projectDetailModal.project.id), 'PUT', 'Edit Site Assessment Form')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                        </div>
+                    </div>
+                    <div x-show="!isEditing('projAssessment')" class="grid sm:grid-cols-2 gap-1.5 text-slate-700">
+                        <div><strong>Client:</strong> <span x-text="projectDetailModal.project.site_assessment_form.client_name"></span></div>
+                        <div><strong>CA Number:</strong> <span class="font-mono font-bold text-amber-900" x-text="projectDetailModal.project.site_assessment_form.ca_number || projectDetailModal.project.ca_number || '-'"></span></div>
+                        <div><strong>Roof Type:</strong> <span x-text="projectDetailModal.project.site_assessment_form.roof_type || '-'"></span></div>
+                        <div><strong>Capacity / Modules:</strong> <span x-text="(projectDetailModal.project.site_assessment_form.project_capacity || '-') + ' kW (' + (projectDetailModal.project.site_assessment_form.no_of_modules || '-') + ' x ' + (projectDetailModal.project.site_assessment_form.module_wp || '-') + ' Wp)'"></span></div>
+                        <div><strong>Inverter / Module Make:</strong> <span x-text="(projectDetailModal.project.site_assessment_form.inverter_make || '-') + ' / ' + (projectDetailModal.project.site_assessment_form.module_make || '-')"></span></div>
+                        <div class="sm:col-span-2"><strong>Remarks:</strong> <span x-text="projectDetailModal.project.site_assessment_form.remark_details || '-'"></span></div>
+                    </div>
+                    @include('portal.partials.edit_form', ['kindExpr' => "'projAssessment'"])
+                </div>
+            </template>
+
             <div class="flex flex-wrap gap-2">
-                <template x-if="projectDetailModal.media?.site_assessment_pdf_r2_url">
-                    <a :href="resolveMediaUrl(projectDetailModal.media.site_assessment_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold">Site Assessment PDF</a>
+                <template x-if="canViewConsumerLocationLink() && projectDetailModal.project?.lead?.whatsapp_location_link">
+                    <a :href="resolveLocationUrl(projectDetailModal.project.lead.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 font-bold hover:bg-blue-100">Open Location Link</a>
                 </template>
                 <template x-for="(dUrl, idx) in (projectDetailModal.media?.discrepancy_pdfs || [])" :key="idx">
                     <a :href="resolveMediaUrl(dUrl)" target="_blank" class="px-2.5 py-1 rounded bg-red-100 text-red-800 font-bold">Discrepancy PDF</a>
@@ -372,158 +660,153 @@
                 <template x-if="projectDetailModal.media?.kyc_documents?.documentator_compiled_pdf_r2_url">
                     <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.documentator_compiled_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-bold">Compiled Compliance PDF</a>
                 </template>
+                <template x-if="projectDetailModal.media?.kyc_documents?.notary_document_pdf_r2_url">
+                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.notary_document_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Notary PDF</a>
+                </template>
+                <template x-if="projectDetailModal.media?.kyc_documents?.electricity_bill_pdf_r2_url">
+                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.electricity_bill_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Electricity Bill</a>
+                </template>
+                <template x-if="projectDetailModal.media?.kyc_documents?.vendor_customer_agreement_pdf_r2_url">
+                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-blue-100 text-blue-800 font-bold">Vendor Agreement</a>
+                </template>
             </div>
+            <template x-if="projectDetailModal.media?.executive_selfie_r2_url">
+                <div>
+                    <div class="font-bold text-slate-700 mb-2">Sales Executive GPS Selfie</div>
+                    <div class="rounded-xl border border-slate-200 p-2 bg-slate-50 flex items-center gap-3">
+                        <a :href="resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" target="_blank" class="flex-shrink-0">
+                            <img :src="resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" alt="Executive Selfie" loading="lazy" decoding="async" class="w-24 h-20 object-cover rounded-lg bg-slate-200">
+                        </a>
+                        <div class="space-y-1.5">
+                            <div class="font-semibold text-slate-800">Site Visit Selfie</div>
+                            <template x-if="projectDetailModal.media?.executive_selfie_map_url">
+                                <a :href="projectDetailModal.media.executive_selfie_map_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </template>
+            <template x-if="projectDetailModal.media?.kyc_documents || (projectDetailModal.perms?.kyc_slots || []).length > 0">
+                <div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div class="font-bold text-slate-700">KYC, Agreement &amp; Documentator Files</div>
+                        <div class="flex items-center gap-2">
+                            <template x-if="projectDetailModal.media?.kyc_documents?.location_map_url">
+                                <a :href="projectDetailModal.media.kyc_documents.location_map_url" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                            <button x-show="(projectDetailModal.perms?.kyc_slots || []).length > 0" @click="startEdit('projDocs', '/api/projects/' + projectDetailModal.project.id + '/documents/update', documentEditFields(projectDetailModal.perms.kyc_slots), {}, () => openAdminProject(projectDetailModal.project.id), 'POST', 'Replace KYC / Compliance Documents')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                        </div>
+                    </div>
+                    @include('portal.partials.edit_form', ['kindExpr' => "'projDocs'"])
+                    <div x-show="projectDetailModal.media?.kyc_documents" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-2">
+                        <template x-for="item in [
+                            {key: 'aadhaar_front', label: 'Aadhaar Front', url: projectDetailModal.media?.kyc_documents?.aadhaar_front_r2_url},
+                            {key: 'aadhaar_back', label: 'Aadhaar Back', url: projectDetailModal.media?.kyc_documents?.aadhaar_back_r2_url},
+                            {key: 'pan_front', label: 'PAN Front', url: projectDetailModal.media?.kyc_documents?.pan_front_r2_url},
+                            {key: 'cancelled_cheque_image', label: 'Cancelled Cheque', url: projectDetailModal.media?.kyc_documents?.cancelled_cheque_image_r2_url},
+                            {key: 'installation_site_image', label: 'Installation Site', url: projectDetailModal.media?.kyc_documents?.installation_site_image_r2_url},
+                            {key: 'consumer_signature_image', label: 'Consumer Sign', url: projectDetailModal.media?.kyc_documents?.consumer_signature_image_r2_url}
+                        ].filter(i => Boolean(i.url))" :key="item.key">
+                            <div class="rounded-xl border border-slate-200 p-1.5 bg-slate-50 space-y-1">
+                                <a :href="resolveMediaUrl(item.url)" target="_blank" class="block hover:opacity-90 transition">
+                                    <img :src="resolveMediaUrl(item.url)" :alt="item.label" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                                </a>
+                                <div class="text-[10px] font-semibold text-slate-700 truncate" x-text="item.label"></div>
+                                <template x-if="projectDetailModal.media?.kyc_documents?.artifact_locations_json?.[item.key]?.location_map_url || projectDetailModal.media?.kyc_documents?.location_map_url">
+                                    <a :href="projectDetailModal.media.kyc_documents.artifact_locations_json?.[item.key]?.location_map_url || projectDetailModal.media.kyc_documents.location_map_url" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+            <div class="rounded-xl border border-slate-200 p-3 bg-slate-50 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="font-bold text-slate-800">Equipment Serials &amp; Installation (<span x-text="(projectDetailModal.media?.equipment_serials || []).length"></span>)</div>
+                </div>
+                <template x-if="(projectDetailModal.media?.equipment_serials || []).length === 0">
+                    <div class="text-slate-400">No equipment serials scanned yet.</div>
+                </template>
+                <template x-if="(projectDetailModal.media?.equipment_serials || []).length > 0">
+                    <div class="space-y-3">
+                        <template x-for="group in groupProjectSerials(projectDetailModal.media?.equipment_serials || [])" :key="group.key">
+                            <div class="space-y-1.5">
+                                <div class="font-bold text-slate-700" x-text="group.label + ' (' + group.items.length + ')'"></div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <template x-for="sr in group.items" :key="sr.id">
+                                        <div class="rounded-xl border border-slate-200 p-2 bg-white space-y-1">
+                                            <template x-if="sr.equipment_photo_r2_url">
+                                                <a :href="resolveMediaUrl(sr.equipment_photo_r2_url)" target="_blank" class="block hover:opacity-90 transition">
+                                                    <img :src="resolveMediaUrl(sr.equipment_photo_r2_url)" :alt="sr.serial_number" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                                                </a>
+                                            </template>
+                                            <div class="flex items-center justify-between gap-1">
+                                                <div class="text-xs font-mono font-bold text-slate-900 truncate" x-text="sr.serial_number"></div>
+                                                <button type="button" @click="copyText(sr.serial_number, 'Serial copied')" class="px-2 py-0.5 rounded border border-slate-300 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">Copy</button>
+                                            </div>
+                                            <div class="text-[11px] text-slate-600" x-text="[sr.panel_capacity_wp ? sr.panel_capacity_wp + ' Wp' : null, sr.make_and_type || null, 'Qty: ' + (sr.quantity_used || 1), sr.inventory_item?.sku ? 'SKU: ' + sr.inventory_item.sku : null].filter(Boolean).join(' • ')"></div>
+                                            <div class="flex flex-wrap gap-1 pt-0.5" x-show="projectDetailModal.perms?.equipment_serials">
+                                                <button @click="startEdit('serial:' + sr.id, '/api/projects/' + projectDetailModal.project.id + '/equipment-serials/' + sr.id, serialEditFields(), sr, () => openAdminProject(projectDetailModal.project.id), 'PUT', 'Edit Serial (' + sr.serial_number + ')')" class="px-2 py-0.5 rounded border border-indigo-300 text-indigo-700 text-[10px] font-semibold hover:bg-indigo-50">Edit Details</button>
+                                                <button @click="confirmDeleteSerial(projectDetailModal.project.id, sr)" class="px-2 py-0.5 rounded border border-red-300 text-red-700 text-[10px] font-semibold hover:bg-red-50">Delete</button>
+                                            </div>
+                                            <template x-if="sr.location_map_url">
+                                                <a :href="sr.location_map_url" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                                            </template>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                <div x-show="editState.kind && String(editState.kind).startsWith('serial:')" x-cloak>
+                    @include('portal.partials.edit_form', ['kindExpr' => "editState.kind && String(editState.kind).startsWith('serial:') ? editState.kind : '__none__'"])
+                </div>
+            </div>
+
+            <!-- Subsidy & Collection Financials -->
+            <template x-if="projectDetailModal.project?.subsidy_and_collection || (projectDetailModal.perms?.subsidy_fields || []).length > 0">
+                <div class="rounded-xl border border-slate-200 p-3 bg-slate-50 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="font-bold text-slate-800">Subsidy &amp; Collection Tracker</div>
+                        <button x-show="(projectDetailModal.perms?.subsidy_fields || []).length > 0" @click="startEdit('projSubsidy', '/api/projects/' + projectDetailModal.project.id + '/subsidy-details', subsidyEditFields(projectDetailModal.perms.subsidy_fields), projectDetailModal.project.subsidy_and_collection || {}, () => Promise.all([openAdminProject(projectDetailModal.project.id), loadAdminProjects()]), 'PUT', 'Edit Subsidy & Collection Details')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
+                    </div>
+                    <div x-show="!isEditing('projSubsidy')" class="grid sm:grid-cols-2 gap-1.5 text-slate-700">
+                        <div><strong>Central:</strong> <span x-text="(projectDetailModal.project.subsidy_and_collection?.central_app_no || '-') + ' • ' + (projectDetailModal.project.subsidy_and_collection?.central_subsidy_status || 'not_processed')"></span></div>
+                        <div><strong>Central Amt (Exp/Rec/Pend):</strong> <span x-text="'Rs. ' + (projectDetailModal.project.subsidy_and_collection?.central_expected_amount || 0) + ' / ' + (projectDetailModal.project.subsidy_and_collection?.central_received_amount || 0) + ' / ' + (projectDetailModal.project.subsidy_and_collection?.central_pending_amount || 0)"></span></div>
+                        <div><strong>State:</strong> <span x-text="(projectDetailModal.project.subsidy_and_collection?.state_app_no || '-') + ' • ' + (projectDetailModal.project.subsidy_and_collection?.state_subsidy_status || 'not_processed')"></span></div>
+                        <div><strong>State Amt (Exp/Rec/Pend):</strong> <span x-text="'Rs. ' + (projectDetailModal.project.subsidy_and_collection?.state_expected_amount || 0) + ' / ' + (projectDetailModal.project.subsidy_and_collection?.state_received_amount || 0) + ' / ' + (projectDetailModal.project.subsidy_and_collection?.state_pending_amount || 0)"></span></div>
+                        <div class="sm:col-span-2"><strong>Remarks:</strong> <span x-text="projectDetailModal.project.subsidy_and_collection?.collection_remarks || '-'"></span></div>
+                    </div>
+                    @include('portal.partials.edit_form', ['kindExpr' => "'projSubsidy'"])
+                </div>
+            </template>
             <div>
-                <div class="font-bold text-slate-700 mb-1">Installer Geo-Tagged Proofs (<span x-text="(projectDetailModal.media?.installer_proofs || []).length"></span>)</div>
-                <div class="flex flex-wrap gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div class="font-bold text-slate-700">Installer Geo-Tagged Proofs (<span x-text="(projectDetailModal.media?.installer_proofs || []).length"></span>)</div>
+                    <template x-if="projectDetailModal.project?.installer_checklist?.verified">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[11px] font-bold">
+                            <span>&#10003;</span>
+                            <span x-text="(projectDetailModal.project.installer_checklist.checked_count || 13) + '/' + (projectDetailModal.project.installer_checklist.total_count || 13) + ' Final QA Checklist Verified'"></span>
+                            <span x-show="projectDetailModal.project.installer_checklist.verified_by_name" class="font-normal" x-text="'• ' + projectDetailModal.project.installer_checklist.verified_by_name"></span>
+                        </span>
+                    </template>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <template x-for="pr in (projectDetailModal.media?.installer_proofs || [])" :key="pr.id">
-                        <a :href="resolveMediaUrl(pr.photo_r2_url)" target="_blank" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 underline" x-text="pr.proof_code"></a>
+                        <div class="rounded-xl border border-slate-200 p-1.5 bg-slate-50 space-y-1">
+                            <a :href="resolveMediaUrl(pr.photo_r2_url)" target="_blank" class="block hover:opacity-90 transition">
+                                <img :src="resolveMediaUrl(pr.photo_r2_url)" :alt="pr.proof_code" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                            </a>
+                            <div class="text-[10px] font-mono font-semibold text-slate-700 truncate" x-text="pr.proof_code"></div>
+                            <template x-if="pr.location_map_url">
+                                <a :href="pr.location_map_url" target="_blank" rel="noopener noreferrer" class="inline-block text-[10px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                        </div>
                     </template>
                 </div>
             </div>
         </div>
     </div>
 </div>
-
-<!-- Admin Quotations -->
-<section x-show="tab === 'admin_quotations'" x-cloak class="space-y-4">
-    <h2 class="text-xl font-bold text-slate-900">Quotations Browser</h2>
-    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th class="p-3">Quote No</th><th class="p-3">Consumer</th><th class="p-3">Stage</th><th class="p-3">Capacity</th><th class="p-3">Net Payable</th><th class="p-3">R2 PDF</th></tr>
-            </thead>
-            <tbody class="divide-y">
-                <template x-for="q in quotations" :key="q.id">
-                    <tr>
-                        <td class="p-3 font-mono text-xs" x-text="q.quote_number"></td>
-                        <td class="p-3" x-text="q.lead ? q.lead.consumer_name + ' (' + q.lead.phone + ')' : '-'"></td>
-                        <td class="p-3 text-xs" x-text="q.generated_stage"></td>
-                        <td class="p-3 text-xs font-bold" x-text="q.capacity_kw + ' kW'"></td>
-                        <td class="p-3 font-semibold" x-text="'Rs. ' + q.net_payable"></td>
-                        <td class="p-3"><a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-xs text-amber-600 underline">Download PDF</a></td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-    </div>
-</section>
-
-<!-- Admin KYC Vault -->
-<section x-show="tab === 'admin_kyc'" x-cloak class="space-y-6">
-    <h2 class="text-xl font-bold text-slate-900">KYC Document Vault</h2>
-    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th class="p-3">Project</th><th class="p-3">Status</th><th class="p-3">R2 Links</th><th class="p-3">Action</th></tr>
-            </thead>
-            <tbody class="divide-y">
-                <template x-for="doc in kycVault" :key="doc.id">
-                    <tr>
-                        <td class="p-3 text-xs font-mono" x-text="doc.project ? doc.project.project_code + ' - ' + (doc.lead?.consumer_name || '') : '-'"></td>
-                        <td class="p-3 text-xs" x-text="doc.verification_status"></td>
-                        <td class="p-3 text-xs space-x-2">
-                            <template x-if="doc.aadhaar_front_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_front_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar F</a></template>
-                            <template x-if="doc.aadhaar_back_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_back_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar B</a></template>
-                            <template x-if="doc.pan_front_r2_url"><a :href="resolveMediaUrl(doc.pan_front_r2_url)" target="_blank" class="text-amber-600 underline">PAN</a></template>
-                            <template x-if="doc.cancelled_cheque_image_r2_url"><a :href="resolveMediaUrl(doc.cancelled_cheque_image_r2_url)" target="_blank" class="text-amber-600 underline">Cheque</a></template>
-                            <template x-if="doc.electricity_bill_pdf_r2_url"><a :href="resolveMediaUrl(doc.electricity_bill_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Bill</a></template>
-                            <template x-if="doc.vendor_customer_agreement_pdf_r2_url"><a :href="resolveMediaUrl(doc.vendor_customer_agreement_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Agreement</a></template>
-                            <template x-if="doc.installation_site_image_r2_url"><a :href="resolveMediaUrl(doc.installation_site_image_r2_url)" target="_blank" class="text-amber-600 underline">Site</a></template>
-                            <template x-if="doc.consumer_signature_image_r2_url"><a :href="resolveMediaUrl(doc.consumer_signature_image_r2_url)" target="_blank" class="text-amber-600 underline">Sign</a></template>
-                            <template x-if="doc.documentator_compiled_pdf_r2_url"><a :href="resolveMediaUrl(doc.documentator_compiled_pdf_r2_url)" target="_blank" class="text-emerald-700 font-bold underline">Compiled PDF</a></template>
-                        </td>
-                        <td class="p-3 flex gap-2">
-                            <button @click="verifyKyc(doc.id, 'verified')" class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">Verify</button>
-                            <button @click="verifyKyc(doc.id, 'rejected')" class="px-2 py-1 rounded bg-red-100 text-red-800 text-xs font-semibold">Reject</button>
-                        </td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-    </div>
-</section>
-
-<!-- Admin Subsidies -->
-<section x-show="tab === 'admin_subsidies'" x-cloak class="space-y-4">
-    <h2 class="text-xl font-bold text-slate-900">Dual Subsidy Status Overview</h2>
-    <div class="grid md:grid-cols-2 gap-4">
-        <template x-for="sp in subsidyProjects" :key="sp.id">
-            <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
-                <div class="flex justify-between">
-                    <div class="font-bold text-slate-900" x-text="sp.project_code + ' — ' + (sp.lead?.consumer_name || '')"></div>
-                    <span class="text-xs px-2 py-0.5 rounded-full bg-slate-100" x-text="sp.current_stage"></span>
-                </div>
-                <div class="text-xs text-slate-600">
-                    Central: <strong x-text="sp.subsidy_and_collection?.central_subsidy_status"></strong> |
-                    State: <strong x-text="sp.subsidy_and_collection?.state_subsidy_status"></strong>
-                </div>
-            </div>
-        </template>
-    </div>
-</section>
-
-<!-- Super Admin Audit Logs -->
-<section x-show="tab === 'admin_audit'" x-cloak class="space-y-4">
-    <h2 class="text-xl font-bold text-slate-900">System Audit Logs (Super Admin)</h2>
-    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th class="p-3">Time</th><th class="p-3">Actor</th><th class="p-3">Action</th><th class="p-3">Target</th></tr>
-            </thead>
-            <tbody class="divide-y">
-                <template x-for="log in auditLogs" :key="log.id">
-                    <tr>
-                        <td class="p-3 text-xs font-mono" x-text="log.created_at"></td>
-                        <td class="p-3 text-xs" x-text="(log.user?.name || 'System') + ' (' + log.role + ')'"></td>
-                        <td class="p-3 text-xs font-bold" x-text="log.action"></td>
-                        <td class="p-3 text-xs font-mono" x-text="log.target_table + '#' + log.target_id"></td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-    </div>
-</section>
-
-<!-- Super Admin Dynamic Form Definitions -->
-<section x-show="tab === 'admin_forms'" x-cloak class="space-y-4">
-    <h2 class="text-xl font-bold text-slate-900">Dynamic Form Definitions (Self-Adjustable Schema)</h2>
-    <form @submit.prevent="createFormDefinition" class="bg-white rounded-2xl border border-slate-200 p-5 grid sm:grid-cols-6 gap-3 items-center">
-        <select x-model="newFormDef.form_name" class="border rounded-xl px-3 py-2 text-sm">
-            <option value="site_assessment_form">Site Assessment Form</option>
-            <option value="lead_form">Lead Form</option>
-        </select>
-        <input type="text" x-model="newFormDef.field_key" placeholder="field_key *" required class="border rounded-xl px-3 py-2 text-sm">
-        <input type="text" x-model="newFormDef.field_label" placeholder="Field Label *" required class="border rounded-xl px-3 py-2 text-sm">
-        <select x-model="newFormDef.field_type" class="border rounded-xl px-3 py-2 text-sm">
-            <option value="text">Text</option>
-            <option value="number">Number</option>
-            <option value="select">Select</option>
-            <option value="boolean">Boolean</option>
-            <option value="date">Date</option>
-        </select>
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <input type="checkbox" x-model="newFormDef.is_required" class="rounded"> Required
-        </label>
-        <button type="submit" class="bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold">+ Add Field</button>
-    </form>
-    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-        <table class="w-full text-sm text-left">
-            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr><th class="p-3">Form</th><th class="p-3">Key</th><th class="p-3">Label</th><th class="p-3">Type</th><th class="p-3">Required</th><th class="p-3">Active</th></tr>
-            </thead>
-            <tbody class="divide-y">
-                <template x-for="def in formDefinitions" :key="def.id">
-                    <tr>
-                        <td class="p-3 text-xs font-mono" x-text="def.form_name"></td>
-                        <td class="p-3 text-xs font-mono font-bold" x-text="def.field_key"></td>
-                        <td class="p-3 text-xs" x-text="def.field_label"></td>
-                        <td class="p-3 text-xs" x-text="def.field_type"></td>
-                        <td class="p-3 text-xs"><button @click="toggleFormDef(def, 'is_required')" class="px-2 py-0.5 rounded bg-slate-100 font-semibold" x-text="def.is_required ? 'Yes' : 'No'"></button></td>
-                        <td class="p-3 text-xs"><button @click="toggleFormDef(def, 'is_active')" class="px-2 py-0.5 rounded font-semibold" :class="def.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'" x-text="def.is_active ? 'Active' : 'Inactive'"></button></td>
-                    </tr>
-                </template>
-            </tbody>
-        </table>
-    </div>
-</section>
+@endpush

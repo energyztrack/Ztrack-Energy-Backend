@@ -1,0 +1,26 @@
+# /etc/mysql/mysql.conf.d/99-ztrack-tuning.cnf
+# Ztrack Energy — MySQL 8.0 InnoDB Tuning for 10,000+ Projects on Single Ubuntu KVM (4-8 GB RAM)
+
+[mysqld]
+# Buffer Pool (~50% of 4GB-8GB dedicated DB/App KVM RAM; adjust to 4G on 8GB+ RAM hosts)
+innodb_buffer_pool_size = 2G
+innodb_buffer_pool_instances = 2
+innodb_redo_log_capacity = 512M
+innodb_flush_log_at_trx_commit = 1
+innodb_flush_method = O_DIRECT
+innodb_file_per_table = 1
+innodb_io_capacity = 1000
+innodb_io_capacity_max = 2000
+
+# Connections & Concurrency
+max_connections = 200
+thread_cache_size = 32
+table_open_cache = 4000
+tmp_table_size = 64M
+max_heap_table_size = 64M
+
+# Slow Query Telemetry (flags queries > 200ms)
+slow_query_log = 1
+slow_query_log_file = /var/log/mysql/mysql-slow.log
+long_query_time = 0.2
+log_queries_not_using_indexes = 0

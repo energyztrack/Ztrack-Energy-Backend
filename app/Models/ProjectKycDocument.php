@@ -23,6 +23,11 @@ class ProjectKycDocument extends Model
         'consumer_signature_image_r2_url',
         'documentator_compiled_pdf_r2_url',
         'notary_document_pdf_r2_url',
+        'latitude',
+        'longitude',
+        'location_map_url',
+        'stamped_at',
+        'artifact_locations_json',
         'verification_status',
         'verified_by',
         'verified_at',
@@ -30,6 +35,10 @@ class ProjectKycDocument extends Model
     ];
 
     protected $casts = [
+        'latitude' => 'decimal:8',
+        'longitude' => 'decimal:8',
+        'stamped_at' => 'datetime',
+        'artifact_locations_json' => 'array',
         'verified_at' => 'datetime',
     ];
 

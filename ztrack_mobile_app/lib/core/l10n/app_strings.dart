@@ -24,7 +24,10 @@ class AppStrings {
   String get scanBarcode => isHindi ? 'बारकोड स्कैन करें' : 'Scan Barcode';
   String get barcodeVerified => isHindi ? 'सत्यापित' : 'Verified';
   String get stagesTitle => isHindi ? '21-बिंदु इंस्टॉलेशन प्रमाण फोटो' : '21-Point Geo-Tagged Proofs';
-  String get captureGeoPhoto => isHindi ? 'GPS फोटो अपलोड करें' : 'Capture GPS Photo';
+  String get captureGeoPhoto => isHindi ? 'फोटो लें' : 'Capture';
+  String get retakePhoto => isHindi ? 'रीटेक' : 'Retake';
+  String get openLocationLink => isHindi ? 'लोकेशन लिंक खोलें' : 'Open Location Link';
+  String get openSiteLocation => isHindi ? 'साइट लोकेशन खोलें' : 'Open Site Location';
   String get securityChequeTitle => isHindi ? 'सिक्योरिटी चेक फोटो (राज्य एवं केंद्र)' : 'Security Cheque Photos (State & Central)';
   String get securityChequeLocked => isHindi
       ? 'पहले सभी 4 बारकोड स्कैन और सभी 6 फोटो चरण पूरे करें।'
