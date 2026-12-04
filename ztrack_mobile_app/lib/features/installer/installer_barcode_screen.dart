@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../core/network/api_client.dart';
 import '../../core/routing/app_routes.dart';
-import 'installer_inventory_screen.dart';
 
 class BarcodeScannerView extends StatefulWidget {
   final String title;
@@ -296,7 +295,7 @@ class _InstallerBarcodeScreenState extends State<InstallerBarcodeScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ApiClient.extractErrorMessage(e)), backgroundColor: Colors.red[700]),
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true)), backgroundColor: Colors.red[700]),
         );
       }
     } finally {
@@ -324,24 +323,6 @@ class _InstallerBarcodeScreenState extends State<InstallerBarcodeScreen> {
     }
   }
 
-  Future<void> _openInventoryForm() async {
-    await AppRoutes.pushNamed<void>(
-      context,
-      AppRoutes.installerInventory,
-      arguments: InstallerProjectRouteArgs(
-        projectId: widget.projectId,
-        projectCode: _projectCode,
-      ),
-      fallbackBuilder: (_) => InstallerInventoryScreen(
-        projectId: widget.projectId,
-        projectCode: _projectCode,
-      ),
-    );
-    if (!widget.skipInitialFetch && mounted) {
-      await _loadBarcodeData(showLoader: false);
-    }
-  }
-
   Future<void> _submitSerials() async {
     if (_submitting) return;
 
@@ -351,7 +332,7 @@ class _InstallerBarcodeScreenState extends State<InstallerBarcodeScreen> {
 
     if (_solarPanelQtyTaken <= 0 && savedPanels.isEmpty) {
       setState(() {
-        _errorMsg = 'Please enter Solar Panel quantity in "Inventory Quantities Taken" first.';
+        _errorMsg = 'Solar Panels have not been issued by the Manager yet.';
       });
       return;
     }
@@ -468,7 +449,7 @@ class _InstallerBarcodeScreenState extends State<InstallerBarcodeScreen> {
       }
     } catch (e) {
       if (mounted) {
-        final msg = ApiClient.extractErrorMessage(e);
+        final msg = ApiClient.extractErrorMessage(e, bilingual: true);
         setState(() => _errorMsg = msg);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
@@ -611,20 +592,9 @@ class _InstallerBarcodeScreenState extends State<InstallerBarcodeScreen> {
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(color: Colors.amber.shade300),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const Text(
-                                  'No Solar Panels logged in "Inventory Quantities Taken" yet.',
-                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                                ),
-                                const SizedBox(height: 8),
-                                OutlinedButton.icon(
-                                  onPressed: _openInventoryForm,
-                                  icon: const Icon(Icons.inventory_2_outlined, size: 16),
-                                  label: const Text('सामान की मात्रा / Inventory Quantities Taken'),
-                                ),
-                              ],
+                            child: const Text(
+                              'Solar Panels have not been issued by the Manager yet. Please contact Operations Manager.',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                             ),
                           ),
                         ] else ...[

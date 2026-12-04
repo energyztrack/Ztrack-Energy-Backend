@@ -72,16 +72,46 @@ class DocumentatorProjectResource extends JsonResource
         };
 
         $caNumber = $assessment?->ca_number ?: $lead?->ca_number;
+        $wiringVideoUrl = !empty($this->wiring_video_r2_url)
+            ? $r2->resolveReachableUrl((string) $this->wiring_video_r2_url)
+            : null;
+        $wiringVideoDownloadUrl = !empty($this->wiring_video_r2_url)
+            ? $r2->signedDownloadUrl('wiring_video', $this->id)
+            : null;
+        $wiringVideoMapUrl = $r2->buildGoogleMapsUrl(
+            $this->wiring_video_lat !== null ? (float) $this->wiring_video_lat : null,
+            $this->wiring_video_lng !== null ? (float) $this->wiring_video_lng : null
+        );
 
         return [
             'id' => $this->id,
             'project_code' => $this->project_code,
             'ca_number' => $caNumber,
+            'documentator_id' => $this->documentator_id,
+            'documentator' => $this->relationLoaded('documentator') && $this->documentator ? [
+                'id' => $this->documentator->id,
+                'custom_id' => $this->documentator->custom_id,
+                'name' => $this->documentator->name,
+            ] : null,
             'current_stage' => $this->current_stage,
             'active_team' => $this->active_team,
             'status' => $this->status,
             'installation_completed_at' => optional($this->installation_completed_at)->toIso8601String(),
             'installer_checklist' => $this->installerChecklistSummary(),
+            'wiring_video_r2_url' => $wiringVideoUrl,
+            'wiring_video_download_url' => $wiringVideoDownloadUrl,
+            'wiring_video_lat' => $this->wiring_video_lat !== null ? (float) $this->wiring_video_lat : null,
+            'wiring_video_lng' => $this->wiring_video_lng !== null ? (float) $this->wiring_video_lng : null,
+            'wiring_video_location_map_url' => $wiringVideoMapUrl,
+            'wiring_video_captured_at' => optional($this->wiring_video_captured_at)->toIso8601String(),
+            'wiring_video' => !empty($this->wiring_video_r2_url) ? [
+                'video_r2_url' => $wiringVideoUrl,
+                'download_url' => $wiringVideoDownloadUrl,
+                'lat' => $this->wiring_video_lat !== null ? (float) $this->wiring_video_lat : null,
+                'lng' => $this->wiring_video_lng !== null ? (float) $this->wiring_video_lng : null,
+                'location_map_url' => $wiringVideoMapUrl,
+                'captured_at' => optional($this->wiring_video_captured_at)->toIso8601String(),
+            ] : null,
 
             'consumer_details' => $lead ? [
                 'lead_id' => $lead->id,

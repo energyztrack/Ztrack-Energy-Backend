@@ -42,11 +42,46 @@ class WorkflowBugsFixTest extends TestCase
             'address' => 'Sector 75, Noida',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
 
+        $teleSupervisor = User::create([
+            'name' => 'Bug2 Tele Supervisor',
+            'email' => 'tele.sup.bug2@ztrack.test',
+            'phone' => '9871110001',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'Bug2 Exec Supervisor',
+            'email' => 'exec.sup.bug2@ztrack.test',
+            'phone' => '9871110002',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
+
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', null);
+
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 
@@ -91,7 +126,7 @@ class WorkflowBugsFixTest extends TestCase
             'site_consumer_name' => 'Gated Flow Consumer',
             'site_phone' => '9871112233',
             'site_address' => 'Sector 75, Noida',
-            'site_connection_type' => 'domestic',
+            'site_connection_type' => 'residential',
         ], ['Accept' => 'application/json'])
             ->assertCreated()
             ->assertJsonPath('data.site_assessment_submitted', true)
@@ -106,11 +141,28 @@ class WorkflowBugsFixTest extends TestCase
 
         $this->assertDatabaseMissing('projects', ['lead_id' => $leadId]);
 
-        // Step 2: Now submit Vendor-Customer Agreement & KYC -> succeeds and creates project
-        $this->post("/api/executive/visits/{$leadId}/submit-agreement", $agreementPayload, ['Accept' => 'application/json'])
+        // Step 2: Now submit Vendor-Customer Agreement & KYC -> succeeds and creates project at manager_review
+        $agreeRes = $this->post("/api/executive/visits/{$leadId}/submit-agreement", $agreementPayload, ['Accept' => 'application/json'])
             ->assertCreated()
             ->assertJsonPath('data.has_site_assessment', true)
             ->assertJsonPath('data.has_vendor_agreement', true)
+            ->assertJsonPath('data.project.current_stage', 'manager_review')
+            ->assertJsonPath('data.project.active_team', 'manager');
+
+        $this->assertDatabaseHas('projects', [
+            'lead_id' => $leadId,
+            'current_stage' => 'manager_review',
+            'active_team' => 'manager',
+        ]);
+
+        $projectId = (int) $agreeRes->json('data.project.id');
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $installer->id,
+        ])
+            ->assertOk()
             ->assertJsonPath('data.project.current_stage', 'installers_onsite');
 
         $this->assertDatabaseHas('projects', ['lead_id' => $leadId, 'current_stage' => 'installers_onsite']);
@@ -122,13 +174,43 @@ class WorkflowBugsFixTest extends TestCase
         $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
         $installer = User::where('sub_role', 'installer')->where('is_active', true)->firstOrFail();
 
+        $teleSupervisor = User::create([
+            'name' => 'Bug3 Tele Supervisor',
+            'email' => 'tele.sup.bug3@ztrack.test',
+            'phone' => '9872220001',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'Bug3 Exec Supervisor',
+            'email' => 'exec.sup.bug3@ztrack.test',
+            'phone' => '9872220002',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'State Machine Lead',
             'phone' => '9872223344',
             'address' => 'Sector 18, Noida',
             'pincode' => '201301',
             'capacity_kw' => 4.00,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
+
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
 
         Sanctum::actingAs($teleSales);
 
@@ -137,17 +219,22 @@ class WorkflowBugsFixTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.lead.can_assign_visit', true);
 
-        // 2. Assign visit -> stage becomes visit_assigned, can_assign_visit becomes false
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
-            'scheduled_visit_date' => now()->toDateString(),
-        ])->assertOk()->assertJsonPath('data.lead.can_assign_visit', false);
+        // 2. Forward to Sales Exec Team -> stage becomes visit_assigned, sales_executive_id = null, can_assign_visit becomes false
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', null)
+            ->assertJsonPath('data.lead.can_assign_visit', false);
 
-        // Duplicate assign-visit while active MUST be rejected with 422
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        // Duplicate forward while active MUST be rejected with 422
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertStatus(422);
+
+        // Sales Exec Supervisor assigns visit to $salesExec with date
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
-        ])->assertStatus(422);
+        ])->assertOk();
 
         // 3. Sales Executive postpones visit -> follow_up -> can_assign_visit becomes true again
         Sanctum::actingAs($salesExec);
@@ -163,11 +250,10 @@ class WorkflowBugsFixTest extends TestCase
             ->assertJsonPath('data.lead.current_stage', 'follow_up')
             ->assertJsonPath('data.lead.can_assign_visit', true);
 
-        // 4. Re-assign visit -> can_assign_visit becomes false again
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
-            'scheduled_visit_date' => now()->toDateString(),
-        ])->assertOk()->assertJsonPath('data.lead.can_assign_visit', false);
+        // 4. Re-forward -> can_assign_visit becomes false again
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.can_assign_visit', false);
 
         // 5. Tele-Sales logs a follow-up directly -> tele_follow_up -> can_assign_visit becomes true again
         $this->postJson("/api/telesales/leads/{$leadId}/follow-up", [
@@ -195,7 +281,7 @@ class WorkflowBugsFixTest extends TestCase
             'state' => 'UP',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
-            'connection_type' => 'domestic',
+            'connection_type' => 'residential',
             'current_stage' => 'documentation',
             'active_team' => 'documentator',
             'sales_executive_id' => $salesExec->id,
@@ -227,11 +313,42 @@ class WorkflowBugsFixTest extends TestCase
             ->assertJsonPath('data.project.id', $project->id)
             ->assertJsonPath('data.project.consumer_details.consumer_name', 'Aarti Kulkarni');
 
+        $subSupervisor = User::create([
+            'name' => 'Bug5 Sub Supervisor',
+            'email' => 'sub.sup.bug5@ztrack.test',
+            'phone' => '9873330001',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'subsidy_team',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $subSupervisor->syncRoles(['subsidy_team']);
+
+        $colSupervisor = User::create([
+            'name' => 'Bug5 Col Supervisor',
+            'email' => 'col.sup.bug5@ztrack.test',
+            'phone' => '9873330002',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'collection_team',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $colSupervisor->syncRoles(['collection_team']);
+
         $this->post("/api/documentator/projects/{$project->id}/submit-pdf", [
             'documentator_compiled_pdf' => UploadedFile::fake()->create('aarti_compiled.pdf', 200, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertOk()
-            ->assertJsonPath('data.project.current_stage', 'subsidy_processing');
+            ->assertJsonPath('data.project.current_stage', 'subsidy_processing')
+            ->assertJsonPath('data.project.subsidy_team_id', null);
+
+        // Subsidy Supervisor assigns project to Subsidy member first
+        Sanctum::actingAs($subSupervisor);
+        $this->postJson("/api/supervisor/projects/{$project->id}/assign-member", [
+            'member_id' => $subsidyUser->id,
+        ])->assertOk();
 
         // Bug 5: Subsidy Team sees tagged PDF label
         Sanctum::actingAs($subsidyUser);
@@ -247,24 +364,33 @@ class WorkflowBugsFixTest extends TestCase
             ->assertJsonPath('data.collection_alert_triggered', false)
             ->assertJsonPath('data.project.current_stage', 'subsidy_processing');
 
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $colSupervisor->id]);
         $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collectionUser->id]);
 
-        // Marking 'disbursed' MUST transition to subsidy_collection & alert Collection Team with full consumer + disbursed details
+        // Marking 'disbursed' MUST transition to subsidy_collection (collection_team_id = null) & alert Collection Supervisor ONLY
         $this->patchJson("/api/subsidy/projects/{$project->id}/update-status", [
             'central_subsidy_status' => 'disbursed',
             'central_disbursed_amount' => 78000,
         ])->assertOk()
             ->assertJsonPath('data.collection_alert_triggered', true)
             ->assertJsonPath('data.project.current_stage', 'subsidy_collection')
-            ->assertJsonPath('data.project.active_team', 'collection_team');
+            ->assertJsonPath('data.project.active_team', 'collection_team')
+            ->assertJsonPath('data.project.collection_team_id', null);
 
-        $notif = $collectionUser->notifications()->latest()->first();
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collectionUser->id]);
+        $notif = $colSupervisor->notifications()->latest()->first();
         $this->assertNotNull($notif);
         $this->assertSame('Aarti Kulkarni', $notif->data['data']['consumer_name']);
         $this->assertSame('9876501234', $notif->data['data']['consumer_phone']);
         $this->assertStringContainsString('Plot 45, Sector 62, Noida', $notif->data['data']['consumer_address']);
         $this->assertSame($project->project_code, $notif->data['data']['project_code']);
         $this->assertEquals(78000, $notif->data['data']['disbursed_amount']);
+
+        // Collection Supervisor assigns regular collector before reconciliation
+        Sanctum::actingAs($colSupervisor);
+        $this->postJson("/api/supervisor/projects/{$project->id}/assign-member", [
+            'member_id' => $collectionUser->id,
+        ])->assertOk();
 
         // Collection Team sees alert card summary & closes project
         Sanctum::actingAs($collectionUser);
@@ -362,6 +488,8 @@ class WorkflowBugsFixTest extends TestCase
             'state_expected_amount' => 30000,
         ]);
 
+        $collector2->update(['is_supervisor' => true]);
+
         Sanctum::actingAs($subsidyUser);
         $subRes = $this->patchJson("/api/subsidy/projects/{$project->id}/update-status", [
             'central_subsidy_status' => 'subsidy_reimbursed',
@@ -370,17 +498,21 @@ class WorkflowBugsFixTest extends TestCase
             ->assertJsonPath('data.subsidy.central_subsidy_status', 'subsidy_reimbursed')
             ->assertJsonPath('data.collection_alert_triggered', true)
             ->assertJsonPath('data.project.current_stage', 'subsidy_collection')
-            ->assertJsonPath('data.project.active_team', 'collection_team');
+            ->assertJsonPath('data.project.active_team', 'collection_team')
+            ->assertJsonPath('data.project.collection_team_id', null);
 
         $this->assertArrayNotHasKey('whatsapp_location_link', $subRes->json('data.project.lead'));
 
-        // Both active collectors received in-app notifications + queued FCM Push Job
-        $this->assertDatabaseHas('notifications', ['notifiable_id' => $collector1->id]);
+        // ONLY Collection Supervisor received in-app + queued FCM Push Job; regular collector did NOT until assigned
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collector1->id]);
         $this->assertDatabaseHas('notifications', ['notifiable_id' => $collector2->id]);
-        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\SendFcmPushJob::class, fn ($job) => $job->userId === $collector1->id);
+        \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\SendFcmPushJob::class, fn ($job) => $job->userId === $collector1->id);
         \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\SendFcmPushJob::class, fn ($job) => $job->userId === $collector2->id);
 
-        // CollectionProjectResource explicitly includes whatsapp_location_link, ca_number, pincode, and reimbursed amounts
+        // Regular collector sees 0 projects before assignment; Supervisor collector sees unassigned alert with location link
+        Sanctum::actingAs($collector1);
+        $this->getJson('/api/collection/projects')->assertOk()->assertJsonCount(0, 'data.projects.data');
+
         Sanctum::actingAs($collector2);
         $this->getJson('/api/collection/projects')
             ->assertOk()

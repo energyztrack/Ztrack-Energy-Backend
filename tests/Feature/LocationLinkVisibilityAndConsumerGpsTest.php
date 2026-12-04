@@ -164,11 +164,10 @@ class LocationLinkVisibilityAndConsumerGpsTest extends TestCase
             'whatsapp_location_link' => $secretUrl,
         ])->assertOk()->assertJsonPath('data.lead.whatsapp_location_link', $secretUrl);
 
-        // 2. Move lead downstream via assign-visit -> tele_sales must no longer receive or edit whatsapp_location_link.
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $assignedExec->id,
-            'scheduled_visit_date' => now()->addDay()->toDateString(),
-        ])->assertOk();
+        // 2. Move lead downstream via forward-to-sales -> tele_sales must no longer receive or edit whatsapp_location_link.
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', null);
 
         $teleAfterAssign = $this->getJson("/api/telesales/leads/{$leadId}")->assertOk();
         $this->assertArrayNotHasKey('whatsapp_location_link', $teleAfterAssign->json('data.lead'));
@@ -180,6 +179,15 @@ class LocationLinkVisibilityAndConsumerGpsTest extends TestCase
         $this->assertSame($secretUrl, Lead::findOrFail($leadId)->whatsapp_location_link);
 
         $escapedSecret = trim((string) json_encode($secretUrl, JSON_THROW_ON_ERROR), '"');
+
+        // Sales Exec Supervisor assigns visit to $assignedExec before $assignedExec views it.
+        $execSupervisor = $this->makeEmployee('sales_executive', 'exec.sup.vis@ztrackenergy.com');
+        $execSupervisor->update(['is_supervisor' => true]);
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $assignedExec->id,
+            'scheduled_visit_date' => now()->addDay()->toDateString(),
+        ])->assertOk();
 
         // 3. Assigned Sales Executive CAN view; Unassigned Sales Executive CANNOT.
         Sanctum::actingAs($assignedExec);

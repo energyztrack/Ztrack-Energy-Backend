@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\R2MediaService;
 use App\Support\LocationLinkVisibility;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -44,6 +45,18 @@ class ProjectResource extends JsonResource
             $data['data_logger_serials'] = $serials->where('equipment_type', 'data_logger')->values()->toArray();
         }
 
+        $r2 = app(R2MediaService::class);
+        $data['has_wiring_video'] = $project->hasWiringVideo();
+        $data['wiring_video_r2_url'] = !empty($project->wiring_video_r2_url)
+            ? $r2->resolveReachableUrl((string) $project->wiring_video_r2_url)
+            : null;
+        $data['wiring_video_download_url'] = $project->hasWiringVideo()
+            ? $r2->signedDownloadUrl('wiring_video', $project->id)
+            : null;
+        $data['wiring_video_location_map_url'] = $r2->buildGoogleMapsUrl(
+            $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
+            $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null
+        );
         $data['installer_checklist'] = $project->installerChecklistSummary();
 
         return $data;

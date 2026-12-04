@@ -736,7 +736,7 @@ class _AdminInventoryViewState extends State<AdminInventoryView> with SingleTick
                   _loadTransactions();
                 },
               ),
-              for (final t in ['resupply_in', 'installer_deduction', 'admin_adjustment'])
+              for (final t in ['resupply_in', 'manager_material_issue', 'manager_material_return', 'installer_out', 'admin_adjustment'])
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
                   child: ChoiceChip(

@@ -149,7 +149,7 @@ class QuotationPdfAndCaNumberTest extends TestCase
             'state' => 'UP',
             'pincode' => '201301',
             'capacity_kw' => 3.0,
-            'connection_type' => 'domestic',
+            'connection_type' => 'residential',
             'current_stage' => 'visit_assigned',
             'active_team' => 'sales_executive',
             'tele_sales_id' => $teleSales->id,
@@ -308,5 +308,76 @@ class QuotationPdfAndCaNumberTest extends TestCase
         $this->assertSame($quoteNumber, $visit['quotations'][0]['quote_number']);
         $this->assertArrayNotHasKey('lead', $visit['quotations'][0]);
         $this->assertStringContainsString('919876501234', $visit['quotations'][0]['whatsapp_share_url']);
+    }
+
+    public function test_delhi_subsidy_scheme_calculates_exact_slabs_for_delhi_and_up(): void
+    {
+        $teleSales = User::where('sub_role', 'tele_sales')->firstOrFail();
+
+        $expectedMatrix = [
+            // [kw, central, delhiState, delhiTotal, upState, upTotal]
+            [1, 30000, 26000, 56000, 15000, 45000],
+            [2, 60000, 52000, 112000, 30000, 90000],
+            [2.5, 69000, 65000, 134000, 30000, 99000],
+            [3, 78000, 78000, 156000, 30000, 108000],
+            [4, 78000, 78000, 156000, 30000, 108000],
+            [5, 78000, 78000, 156000, 30000, 108000],
+            [6, 78000, 78000, 156000, 30000, 108000],
+            [10, 78000, 78000, 156000, 30000, 108000],
+        ];
+
+        foreach ($expectedMatrix as [$kw, $central, $delhiState, $delhiTotal, $upState, $upTotal]) {
+            $delhiCalc = QuotationCalculatorService::calculateSubsidies([
+                'capacity' => $kw,
+                'quoteFor' => 'RESIDENTIAL',
+                'systemType' => 'On-Grid',
+                'state' => 'Delhi',
+                'statesubsidy' => 'Yes',
+                'centralsubsidy' => 'Yes',
+                'rate' => 60000,
+            ]);
+            $this->assertEquals($central, $delhiCalc['central_subsidy_amount'], "Delhi central mismatch at {$kw} kW");
+            $this->assertEquals($delhiState, $delhiCalc['state_subsidy_amount'], "Delhi state mismatch at {$kw} kW");
+            $this->assertEquals($delhiTotal, $delhiCalc['total_subsidy'], "Delhi total mismatch at {$kw} kW");
+
+            $upCalc = QuotationCalculatorService::calculateSubsidies([
+                'capacity' => $kw,
+                'quoteFor' => 'RESIDENTIAL',
+                'systemType' => 'On-Grid',
+                'state' => 'UP',
+                'statesubsidy' => 'Yes',
+                'centralsubsidy' => 'Yes',
+                'rate' => 60000,
+            ]);
+            $this->assertEquals($central, $upCalc['central_subsidy_amount'], "UP central mismatch at {$kw} kW");
+            $this->assertEquals($upState, $upCalc['state_subsidy_amount'], "UP state mismatch at {$kw} kW");
+            $this->assertEquals($upTotal, $upCalc['total_subsidy'], "UP total mismatch at {$kw} kW");
+        }
+
+        $delhiLead = Lead::create([
+            'source' => 'website_form',
+            'consumer_name' => 'Karan Malhotra',
+            'phone' => '9811002233',
+            'address' => 'Rohini Sector 7, New Delhi',
+            'state' => 'Delhi',
+            'pincode' => '110085',
+            'capacity_kw' => 2.0,
+            'panel_capacity_wp' => 550,
+            'connection_type' => 'residential',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => $teleSales->id,
+        ]);
+
+        Sanctum::actingAs($teleSales);
+        $this->postJson("/api/telesales/leads/{$delhiLead->id}/quotation", [
+            'capacity' => 2,
+            'rate' => 70000,
+        ])->assertCreated()
+            ->assertJsonPath('data.quotation.state', 'Delhi')
+            ->assertJsonPath('data.calculations.central_subsidy_amount', 60000)
+            ->assertJsonPath('data.calculations.state_subsidy_amount', 52000)
+            ->assertJsonPath('data.calculations.total_subsidy', 112000)
+            ->assertJsonPath('data.calculations.net_payable', 28000);
     }
 }

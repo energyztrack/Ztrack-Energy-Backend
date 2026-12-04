@@ -11,6 +11,8 @@ class InventoryTransaction extends Model
 
     public const TYPES = [
         'resupply_in',
+        'manager_material_issue',
+        'manager_material_return',
         'installer_out',
         'admin_adjustment',
         'damaged_return',

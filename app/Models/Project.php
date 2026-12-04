@@ -14,6 +14,7 @@ class Project extends Model
         'lead',
         'follow_up',
         'visit_assigned',
+        'manager_review',
         'installers_onsite',
         'documentation',
         'subsidy_processing',
@@ -24,6 +25,7 @@ class Project extends Model
     public const TEAMS = [
         'tele_sales',
         'sales_executive',
+        'manager',
         'installer',
         'documentator',
         'subsidy_team',
@@ -43,6 +45,7 @@ class Project extends Model
         'approved_quote_id',
         'tele_sales_id',
         'sales_executive_id',
+        'manager_id',
         'installer_id',
         'documentator_id',
         'subsidy_team_id',
@@ -57,6 +60,10 @@ class Project extends Model
         'installer_checklist_verified_at',
         'installer_checklist_verified_by',
         'installer_checklist_items_json',
+        'wiring_video_r2_url',
+        'wiring_video_lat',
+        'wiring_video_lng',
+        'wiring_video_captured_at',
         'documentation_completed_at',
         'subsidy_collected_at',
         'closed_at',
@@ -70,6 +77,9 @@ class Project extends Model
         'installation_completed_at' => 'datetime',
         'installer_checklist_verified_at' => 'datetime',
         'installer_checklist_items_json' => 'array',
+        'wiring_video_lat' => 'float',
+        'wiring_video_lng' => 'float',
+        'wiring_video_captured_at' => 'datetime',
         'documentation_completed_at' => 'datetime',
         'subsidy_collected_at' => 'datetime',
         'closed_at' => 'datetime',
@@ -127,6 +137,11 @@ class Project extends Model
     public function salesExecutive()
     {
         return $this->belongsTo(User::class, 'sales_executive_id');
+    }
+
+    public function manager()
+    {
+        return $this->belongsTo(User::class, 'manager_id');
     }
 
     public function installer()
@@ -216,6 +231,11 @@ class Project extends Model
     public function allMandatoryProofsUploaded(): bool
     {
         return count($this->missingProofCodes()) === 0;
+    }
+
+    public function hasWiringVideo(): bool
+    {
+        return !empty($this->wiring_video_r2_url);
     }
 
     public function proofProgressPercent(): int

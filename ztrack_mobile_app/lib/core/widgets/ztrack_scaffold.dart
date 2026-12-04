@@ -85,15 +85,46 @@ class _ZtrackScaffoldState extends State<ZtrackScaffold> {
         key: _scaffoldKey,
         drawer: widget.drawer,
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          titleSpacing: widget.drawer != null ? 0 : 12,
+          title: Row(
             children: [
-              Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              if (auth.user != null)
-                Text(
-                  '${auth.user!['name']} (${auth.effectiveRole.replaceAll('_', ' ').toUpperCase()})',
-                  style: const TextStyle(fontSize: 11, color: Color(0xFFFCD34D)),
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
                 ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/branding/ztrack_logo.png',
+                    width: 36,
+                    height: 36,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    if (auth.user != null)
+                      Text(
+                        '${auth.user!['name']} (${auth.effectiveRole.replaceAll('_', ' ').toUpperCase()})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFFCD34D)),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
           actions: [

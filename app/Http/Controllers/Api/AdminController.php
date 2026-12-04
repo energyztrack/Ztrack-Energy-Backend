@@ -21,14 +21,26 @@ use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use App\Services\R2MediaService;
 use App\Support\EditPermissions;
+use App\Support\SimpleXlsxWriter;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class AdminController extends Controller
 {
+    private const SUPERVISOR_ELIGIBLE_SUB_ROLES = [
+        'tele_sales',
+        'sales_executive',
+        'documentator',
+        'subsidy_team',
+        'collection_team',
+    ];
+
     public function __construct(
         private R2MediaService $r2,
         private FcmNotificationService $fcm
@@ -187,11 +199,12 @@ class AdminController extends Controller
     {
         $query = Project::select([
             'id', 'project_code', 'lead_id', 'approved_quote_id',
-            'tele_sales_id', 'sales_executive_id', 'installer_id',
+            'tele_sales_id', 'sales_executive_id', 'manager_id', 'installer_id',
             'documentator_id', 'subsidy_team_id', 'collection_team_id',
             'current_stage', 'active_team', 'status', 'total_value',
             'estimated_completion', 'installer_checklist_verified_at',
             'installer_checklist_verified_by', 'installer_checklist_items_json',
+            'wiring_video_r2_url', 'wiring_video_lat', 'wiring_video_lng', 'wiring_video_captured_at',
             'created_at', 'updated_at',
         ])->with([
             'lead:id,reference_no,consumer_name,phone,ca_number,pincode,whatsapp_location_link,capacity_kw,payment_mode,current_stage,active_team',
@@ -199,6 +212,7 @@ class AdminController extends Controller
             'approvedQuote:id,quote_number,capacity_kw,base_amount,gst_amount,net_payable,pdf_r2_url',
             'teleSales:id,custom_id,name',
             'salesExecutive:id,custom_id,name',
+            'manager:id,custom_id,name',
             'installer:id,custom_id,name',
             'installerChecklistVerifier:id,custom_id,name',
             'documentator:id,custom_id,name',
@@ -265,6 +279,7 @@ class AdminController extends Controller
             'approvedQuote',
             'teleSales:id,custom_id,name,phone',
             'salesExecutive:id,custom_id,name,phone',
+            'manager:id,custom_id,name,phone',
             'installer:id,custom_id,name,phone',
             'installerChecklistVerifier:id,custom_id,name',
             'documentator:id,custom_id,name,phone',
@@ -309,6 +324,15 @@ class AdminController extends Controller
                 'installer_proofs' => $project->installerProofs,
                 'proof_checklist' => $proofChecklist,
                 'equipment_serials' => $project->equipmentSerials,
+                'wiring_video_r2_url' => $project->wiring_video_r2_url ? $this->r2->resolveReachableUrl((string) $project->wiring_video_r2_url) : null,
+                'wiring_video_download_url' => $project->wiring_video_r2_url ? $this->r2->signedDownloadUrl('wiring_video', $project->id) : null,
+                'wiring_video_lat' => $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
+                'wiring_video_lng' => $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null,
+                'wiring_video_location_map_url' => $this->r2->buildGoogleMapsUrl(
+                    $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
+                    $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null
+                ),
+                'wiring_video_captured_at' => optional($project->wiring_video_captured_at)->toIso8601String(),
             ],
             'edit_permissions' => EditPermissions::forProject($request->user(), $project),
         ], 'Project details fetched.');
@@ -322,8 +346,8 @@ class AdminController extends Controller
         $project = Project::with(['lead', 'siteAssessmentForm', 'subsidyAndCollection'])->findOrFail($id);
 
         $validated = $request->validate([
-            'current_stage' => 'sometimes|in:lead,follow_up,visit_assigned,installers_onsite,documentation,subsidy_processing,subsidy_collection,closed',
-            'active_team' => 'sometimes|in:tele_sales,sales_executive,installer,documentator,subsidy_team,collection_team,none',
+            'current_stage' => 'sometimes|in:lead,follow_up,visit_assigned,manager_review,installers_onsite,documentation,subsidy_processing,subsidy_collection,closed',
+            'active_team' => 'sometimes|in:tele_sales,sales_executive,manager,installer,documentator,subsidy_team,collection_team,none',
             'status' => 'sometimes|in:upcoming,undergoing,completed',
             'total_value' => 'sometimes|numeric|min:0',
             'estimated_completion' => 'nullable|date',
@@ -447,6 +471,7 @@ class AdminController extends Controller
         $validated = $request->validate([
             'tele_sales_id' => 'nullable|exists:users,id',
             'sales_executive_id' => 'nullable|exists:users,id',
+            'manager_id' => 'nullable|exists:users,id',
             'installer_id' => 'nullable|exists:users,id',
             'documentator_id' => 'nullable|exists:users,id',
             'subsidy_team_id' => 'nullable|exists:users,id',
@@ -456,6 +481,7 @@ class AdminController extends Controller
         $assignmentFields = [
             'tele_sales_id',
             'sales_executive_id',
+            'manager_id',
             'installer_id',
             'documentator_id',
             'subsidy_team_id',
@@ -512,6 +538,7 @@ class AdminController extends Controller
             return $locked->fresh([
                 'teleSales:id,custom_id,name',
                 'salesExecutive:id,custom_id,name',
+                'manager:id,custom_id,name',
                 'installer:id,custom_id,name',
                 'documentator:id,custom_id,name',
                 'subsidyTeam:id,custom_id,name',
@@ -847,6 +874,9 @@ class AdminController extends Controller
         if ($request->filled('is_active')) {
             $query->where('is_active', filter_var($request->is_active, FILTER_VALIDATE_BOOLEAN));
         }
+        if ($request->filled('is_supervisor')) {
+            $query->where('is_supervisor', filter_var($request->is_supervisor, FILTER_VALIDATE_BOOLEAN));
+        }
         if ($request->filled('pincode')) {
             $query->byPincode($request->pincode);
         }
@@ -867,6 +897,12 @@ class AdminController extends Controller
             $u->setAttribute('max_daily_visits', $u->max_daily_visits);
             $u->setAttribute('today_visits_assigned', (int) ($u->today_visits_assigned ?? 0));
             $u->setAttribute('has_pin', !empty($u->pin_hash));
+            $u->setAttribute(
+                'is_supervisor',
+                $u->role === 'employee'
+                    && in_array($u->sub_role, self::SUPERVISOR_ELIGIBLE_SUB_ROLES, true)
+                    && $u->isSupervisor()
+            );
             return $u;
         });
 
@@ -890,7 +926,7 @@ class AdminController extends Controller
             'phone' => 'required|string|regex:/^[0-9]{10,15}$/|unique:users,phone',
             'password' => 'required|string|min:8',
             'role' => "nullable|in:{$allowedRoles}",
-            'sub_role' => 'nullable|required_if:role,employee|in:tele_sales,sales_executive,installer,documentator,subsidy_team,collection_team',
+            'sub_role' => 'nullable|required_if:role,employee|in:tele_sales,sales_executive,manager,installer,documentator,subsidy_team,collection_team',
             'employee_code' => 'nullable|string|max:30|unique:employee_profiles,employee_code',
             'assigned_pincodes' => 'nullable|array',
             'assigned_pincodes.*' => 'string|max:10',
@@ -900,6 +936,7 @@ class AdminController extends Controller
             'designation' => 'nullable|string|max:100',
             'department' => 'nullable|string|max:100',
             'is_active' => 'nullable|boolean',
+            'is_supervisor' => 'nullable|boolean',
         ]);
 
         $role = $validated['role'] ?? 'employee';
@@ -909,6 +946,9 @@ class AdminController extends Controller
 
         $user = DB::transaction(function () use ($validated, $role, $actor) {
             $subRole = $role === 'employee' ? $validated['sub_role'] : null;
+            $isSupervisor = ($role === 'employee' && in_array($subRole, self::SUPERVISOR_ELIGIBLE_SUB_ROLES, true))
+                ? (bool) ($validated['is_supervisor'] ?? false)
+                : false;
 
             $user = User::create([
                 'name' => $validated['name'],
@@ -918,6 +958,7 @@ class AdminController extends Controller
                 'pin_hash' => !empty($validated['pin_code']) ? Hash::make($validated['pin_code']) : null,
                 'role' => $role,
                 'sub_role' => $subRole,
+                'is_supervisor' => $isSupervisor,
                 'preferred_language' => $validated['preferred_language'] ?? ($subRole === 'installer' ? 'hi' : 'en'),
                 'is_active' => $validated['is_active'] ?? true,
             ]);
@@ -940,6 +981,7 @@ class AdminController extends Controller
                 'name' => $user->name,
                 'role' => $role,
                 'sub_role' => $subRole,
+                'is_supervisor' => $isSupervisor,
                 'phone' => $user->phone,
             ]);
 
@@ -978,7 +1020,7 @@ class AdminController extends Controller
             'phone' => ['sometimes', 'string', 'regex:/^[0-9]{10,15}$/', Rule::unique('users', 'phone')->ignore($user->id)],
             'password' => 'nullable|string|min:8',
             'role' => "sometimes|in:{$allowedRoles}",
-            'sub_role' => 'nullable|in:tele_sales,sales_executive,installer,documentator,subsidy_team,collection_team',
+            'sub_role' => 'nullable|in:tele_sales,sales_executive,manager,installer,documentator,subsidy_team,collection_team',
             'assigned_pincodes' => 'nullable|array',
             'assigned_pincodes.*' => 'string|max:10',
             'max_daily_visits' => 'nullable|integer|min:1|max:50',
@@ -986,6 +1028,7 @@ class AdminController extends Controller
             'clear_pin' => 'nullable|boolean',
             'preferred_language' => 'nullable|in:en,hi',
             'is_active' => 'nullable|boolean',
+            'is_supervisor' => 'nullable|boolean',
             'designation' => 'nullable|string|max:100',
             'department' => 'nullable|string|max:100',
         ]);
@@ -1006,6 +1049,11 @@ class AdminController extends Controller
 
             if (array_key_exists('is_active', $validated)) {
                 $updateData['is_active'] = (bool) $validated['is_active'];
+            }
+            if ($role !== 'employee' || !in_array($subRole, self::SUPERVISOR_ELIGIBLE_SUB_ROLES, true)) {
+                $updateData['is_supervisor'] = false;
+            } elseif (array_key_exists('is_supervisor', $validated)) {
+                $updateData['is_supervisor'] = (bool) $validated['is_supervisor'];
             }
             if (!empty($validated['password'])) {
                 $updateData['password'] = Hash::make($validated['password']);
@@ -1158,8 +1206,8 @@ class AdminController extends Controller
             'address', 'city', 'state', 'pincode', 'whatsapp_location_link',
             'capacity_kw', 'panel_capacity_wp', 'connection_type', 'system_type',
             'property_type', 'payment_mode', 'current_stage', 'active_team',
-            'tele_sales_id', 'sales_executive_id', 'scheduled_visit_date',
-            'next_follow_up_at', 'follow_up_remarks', 'created_at', 'updated_at',
+            'tele_sales_id', 'claimed_at', 'sales_executive_id', 'scheduled_visit_date',
+            'next_follow_up_at', 'follow_up_remarks', 'remark', 'created_at', 'updated_at',
         ])->with([
             'teleSales:id,custom_id,name',
             'salesExecutive:id,custom_id,name',
@@ -1199,7 +1247,7 @@ class AdminController extends Controller
             COUNT(*) as total,
             SUM(CASE WHEN current_stage IN ('lead', 'follow_up', 'tele_follow_up', 'reverted_follow_up', 'visit_assigned') THEN 1 ELSE 0 END) as current_count,
             SUM(CASE WHEN current_stage IN ('follow_up', 'tele_follow_up', 'reverted_follow_up') THEN 1 ELSE 0 END) as follow_up_count,
-            SUM(CASE WHEN current_stage IN ('installers_onsite', 'documentation', 'subsidy_processing', 'subsidy_collection', 'closed') THEN 1 ELSE 0 END) as converted_count,
+            SUM(CASE WHEN current_stage IN ('manager_review', 'installers_onsite', 'documentation', 'subsidy_processing', 'subsidy_collection', 'closed') THEN 1 ELSE 0 END) as converted_count,
             SUM(CASE WHEN current_stage = 'lost' THEN 1 ELSE 0 END) as lost_count,
             SUM(CASE WHEN current_stage IN ('closed', 'lost') THEN 1 ELSE 0 END) as past_count
         ")->first();
@@ -1218,6 +1266,327 @@ class AdminController extends Controller
             ],
             'leads' => $leads,
         ], 'Admin leads fetched.');
+    }
+
+    /**
+     * GET /api/admin/website-data
+     * Website Form Data monitor with occupancy/employee/date/search filters and exact From-To row range slicing.
+     */
+    public function websiteData(Request $request)
+    {
+        $range = $this->resolveWebsiteDataRange($request);
+
+        $allCountsRow = Lead::query()
+            ->where('source', 'website_form')
+            ->selectRaw('
+                COUNT(*) as total_count,
+                SUM(CASE WHEN tele_sales_id IS NULL THEN 1 ELSE 0 END) as unclaimed_count,
+                SUM(CASE WHEN tele_sales_id IS NOT NULL THEN 1 ELSE 0 END) as occupied_count
+            ')
+            ->first();
+
+        $query = $this->buildWebsiteDataQuery($request);
+        $filteredTotal = (clone $query)->count();
+        $perPage = $this->resolvePerPage($request, 25, 100);
+        $page = max(1, $request->integer('page', 1));
+
+        if ($range['has_range']) {
+            $offset = $range['offset'];
+            $limit = $range['limit'];
+            $sliceTotal = min(max(0, $filteredTotal - $offset), $limit);
+            $pageOffset = $offset + (($page - 1) * $perPage);
+            $take = max(0, min($perPage, $limit - (($page - 1) * $perPage)));
+            $rows = $take > 0 ? (clone $query)->skip($pageOffset)->take($take)->get() : collect();
+            $serialBase = $pageOffset;
+        } else {
+            $sliceTotal = $filteredTotal;
+            $pageOffset = ($page - 1) * $perPage;
+            $rows = (clone $query)->skip($pageOffset)->take($perPage)->get();
+            $serialBase = $pageOffset;
+        }
+
+        $transformed = $rows->values()->map(function (Lead $lead, int $idx) use ($request, $serialBase) {
+            $data = (new LeadResource($lead))->toArray($request);
+            $data['serial_no'] = $serialBase + $idx + 1;
+            $data['is_occupied'] = $lead->tele_sales_id !== null;
+            $data['occupancy_status'] = $lead->tele_sales_id !== null ? 'occupied' : 'unclaimed';
+            $data['occupied_by_name'] = $lead->teleSales?->name;
+            $data['occupied_by_id'] = $lead->tele_sales_id;
+            $data['submitted_at'] = optional($lead->created_at)->toIso8601String();
+
+            return $data;
+        });
+
+        $paginator = new LengthAwarePaginator(
+            $transformed,
+            $sliceTotal,
+            $perPage,
+            $page,
+            [
+                'path' => $request->url(),
+                'query' => $request->query(),
+            ]
+        );
+
+        $teleSalesAgents = User::query()
+            ->where('role', 'employee')
+            ->where('sub_role', 'tele_sales')
+            ->orderBy('name')
+            ->get(['id', 'custom_id', 'name', 'phone', 'is_active']);
+
+        return $this->apiSuccess([
+            'counts' => [
+                'total' => (int) ($allCountsRow->total_count ?? 0),
+                'unclaimed' => (int) ($allCountsRow->unclaimed_count ?? 0),
+                'occupied' => (int) ($allCountsRow->occupied_count ?? 0),
+                'filtered_total' => $filteredTotal,
+                'showing_total' => $sliceTotal,
+            ],
+            'applied_range' => [
+                'has_range' => $range['has_range'],
+                'from' => $range['from'],
+                'to' => $range['to'],
+            ],
+            'tele_sales_agents' => $teleSalesAgents,
+            'website_leads' => $paginator,
+        ], 'Admin website form data fetched.');
+    }
+
+    /**
+     * GET /api/admin/website-data/export
+     * Downloadable Excel (.xlsx default, or ?format=csv) respecting all active filters and From-To range.
+     */
+    public function exportWebsiteData(Request $request)
+    {
+        return $this->buildWebsiteDataExportResponse($request);
+    }
+
+    /**
+     * GET /api/admin/website-data/export-url
+     * Generate a short-lived relative signed URL so mobile/browser download managers can download the .xlsx directly.
+     */
+    public function websiteDataExportUrl(Request $request)
+    {
+        $this->resolveWebsiteDataRange($request);
+
+        $params = array_filter([
+            'uid' => $request->user()->id,
+            'format' => strtolower((string) $request->input('format', 'xlsx')) === 'csv' ? 'csv' : 'xlsx',
+            'occupancy' => $request->input('occupancy') ?? $request->input('status'),
+            'tele_sales_id' => $request->input('tele_sales_id'),
+            'date_from' => $request->input('date_from'),
+            'date_to' => $request->input('date_to'),
+            'pincode' => $request->input('pincode'),
+            'search' => $request->input('search'),
+            'from' => $request->input('from'),
+            'to' => $request->input('to'),
+        ], static fn ($v) => $v !== null && $v !== '');
+
+        $relativeSigned = URL::temporarySignedRoute(
+            'admin.website_data.export.signed',
+            now()->addMinutes(10),
+            $params,
+            false
+        );
+
+        return $this->apiSuccess([
+            'export_url' => $relativeSigned,
+        ], 'Signed export URL generated.');
+    }
+
+    /**
+     * GET /downloads/website-data-export (relative signed URL for mobile Download Manager).
+     */
+    public function exportWebsiteDataSigned(Request $request)
+    {
+        if (!URL::hasValidSignature($request, false)) {
+            abort(403, 'Invalid or expired export link.');
+        }
+
+        $actor = User::find($request->integer('uid'));
+        if (!$actor || !$actor->isAdmin() || !$actor->is_active) {
+            abort(403, 'Admin access required.');
+        }
+
+        return $this->buildWebsiteDataExportResponse($request);
+    }
+
+    private function buildWebsiteDataQuery(Request $request)
+    {
+        $query = Lead::query()
+            ->where('source', 'website_form')
+            ->select([
+                'id', 'reference_no', 'source', 'consumer_name', 'phone', 'ca_number', 'email',
+                'address', 'city', 'state', 'pincode', 'whatsapp_location_link',
+                'capacity_kw', 'panel_capacity_wp', 'connection_type', 'system_type',
+                'property_type', 'payment_mode', 'current_stage', 'active_team',
+                'tele_sales_id', 'claimed_at', 'sales_executive_id', 'scheduled_visit_date',
+                'next_follow_up_at', 'follow_up_remarks', 'remark', 'created_at', 'updated_at',
+            ])
+            ->with([
+                'teleSales:id,custom_id,name,phone',
+                'salesExecutive:id,custom_id,name',
+                'project:id,lead_id,project_code,current_stage,active_team,status',
+            ])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        $occupancy = strtolower(trim((string) ($request->input('occupancy') ?? $request->input('status') ?? 'all')));
+        if (in_array($occupancy, ['unclaimed', 'available', 'unassigned'], true)) {
+            $query->whereNull('tele_sales_id');
+        } elseif (in_array($occupancy, ['occupied', 'claimed', 'assigned'], true)) {
+            $query->whereNotNull('tele_sales_id');
+        }
+
+        if ($request->filled('tele_sales_id')) {
+            $query->where('tele_sales_id', $request->integer('tele_sales_id'));
+        }
+        if ($request->filled('date_from')) {
+            $query->whereDate('created_at', '>=', $request->input('date_from'));
+        }
+        if ($request->filled('date_to')) {
+            $query->whereDate('created_at', '<=', $request->input('date_to'));
+        }
+        if ($request->filled('pincode')) {
+            $query->where('pincode', trim((string) $request->input('pincode')));
+        }
+        if ($request->filled('search')) {
+            $term = '%' . trim((string) $request->input('search')) . '%';
+            $query->where(function ($q) use ($term) {
+                $q->where('consumer_name', 'like', $term)
+                    ->orWhere('phone', 'like', $term)
+                    ->orWhere('reference_no', 'like', $term)
+                    ->orWhere('pincode', 'like', $term)
+                    ->orWhere('address', 'like', $term)
+                    ->orWhere('remark', 'like', $term);
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return array{has_range: bool, from: int|null, to: int|null, offset: int, limit: int|null}
+     */
+    private function resolveWebsiteDataRange(Request $request): array
+    {
+        $hasFrom = $request->filled('from');
+        $hasTo = $request->filled('to');
+        if (!$hasFrom && !$hasTo) {
+            return [
+                'has_range' => false,
+                'from' => null,
+                'to' => null,
+                'offset' => 0,
+                'limit' => null,
+            ];
+        }
+
+        $validated = $request->validate([
+            'from' => 'nullable|integer|min:1|max:100000',
+            'to' => 'nullable|integer|min:1|max:100000',
+        ]);
+
+        $from = isset($validated['from']) ? (int) $validated['from'] : 1;
+        $to = isset($validated['to']) ? (int) $validated['to'] : ($from + 9);
+
+        if ($to < $from) {
+            throw ValidationException::withMessages([
+                'to' => ['"To" row number must be greater than or equal to "From" row number.'],
+            ]);
+        }
+
+        $limit = min(10000, $to - $from + 1);
+
+        return [
+            'has_range' => true,
+            'from' => $from,
+            'to' => $to,
+            'offset' => $from - 1,
+            'limit' => $limit,
+        ];
+    }
+
+    private function buildWebsiteDataExportResponse(Request $request)
+    {
+        $range = $this->resolveWebsiteDataRange($request);
+        $format = strtolower(trim((string) $request->input('format', 'xlsx')));
+        if (!in_array($format, ['xlsx', 'csv'], true)) {
+            $format = 'xlsx';
+        }
+
+        $query = $this->buildWebsiteDataQuery($request);
+        if ($range['has_range']) {
+            $leads = (clone $query)->skip($range['offset'])->take($range['limit'])->get();
+        } else {
+            $leads = (clone $query)->take(10000)->get();
+        }
+
+        $headers = [
+            'Serial No.',
+            'Consumer Name',
+            'Phone',
+            'Address',
+            'Pincode',
+            'Capacity kW',
+            'Payment Plan',
+            'Remark',
+            'Submitted Date',
+            'Occupied By (Tele-Sales Name)',
+            'Current Stage',
+        ];
+
+        $tz = config('app.timezone', 'Asia/Kolkata') ?: 'UTC';
+        $rows = [];
+        foreach ($leads->values() as $idx => $lead) {
+            $serialNo = ($range['has_range'] ? $range['offset'] : 0) + $idx + 1;
+            $paymentPlan = $lead->payment_mode === Lead::PAYMENT_POST_CONNECTION
+                ? 'Pay After Connection (<= 3 kW)'
+                : 'Pre-Payment (> 3 kW)';
+            $submittedDate = $lead->created_at
+                ? $lead->created_at->copy()->timezone($tz)->format('Y-m-d H:i')
+                : '';
+
+            $rows[] = [
+                (int) $serialNo,
+                (string) ($lead->consumer_name ?? ''),
+                (string) ($lead->phone ?? ''),
+                (string) ($lead->address ?? ''),
+                (string) ($lead->pincode ?? ''),
+                $lead->capacity_kw !== null ? (float) $lead->capacity_kw : '',
+                $paymentPlan,
+                (string) ($lead->remark ?? ''),
+                $submittedDate,
+                (string) ($lead->teleSales?->name ?: 'Unassigned'),
+                (string) ($lead->current_stage ?? 'lead'),
+            ];
+        }
+
+        $rangeTag = $range['has_range'] ? "rows_{$range['from']}_to_{$range['to']}" : 'all';
+        $dateTag = now()->format('Ymd_His');
+
+        if ($format === 'csv') {
+            $content = SimpleXlsxWriter::buildCsv($headers, $rows);
+            $filename = "ztrack_website_data_{$rangeTag}_{$dateTag}.csv";
+
+            return response($content, 200, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+                'Cache-Control' => 'no-store, no-cache',
+                'Access-Control-Expose-Headers' => 'Content-Disposition',
+            ]);
+        }
+
+        $binary = SimpleXlsxWriter::build($headers, $rows, 'Website Form Data');
+        $filename = "ztrack_website_data_{$rangeTag}_{$dateTag}.xlsx";
+
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            'Content-Length' => (string) strlen($binary),
+            'Cache-Control' => 'no-store, no-cache',
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        ]);
     }
 
     public function quotations(Request $request)
@@ -1291,7 +1660,7 @@ class AdminController extends Controller
             'id', 'project_code', 'lead_id', 'current_stage', 'active_team',
             'status', 'subsidy_team_id', 'collection_team_id', 'created_at', 'updated_at',
         ])->with([
-            'lead:id,reference_no,consumer_name,phone,ca_number,pincode,capacity_kw',
+            'lead:id,reference_no,consumer_name,phone,ca_number,state,pincode,capacity_kw',
             'siteAssessmentForm:id,lead_id,project_id,ca_number',
             'subsidyTeam:id,custom_id,name',
             'collectionTeam:id,custom_id,name',

@@ -60,33 +60,42 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF59E0B),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              alignment: Alignment.center,
-                              child: const Text('Z', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-                            ),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(s.appTitle, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                                Text(s.loginTitle, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-                              ],
-                            ),
-                          ],
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset(
+                            'assets/branding/ztrack_logo.png',
+                            width: 42,
+                            height: 42,
+                            fit: BoxFit.contain,
+                          ),
                         ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s.appTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                s.loginTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         ActionChip(
                           avatar: const Icon(Icons.translate, size: 16),
                           label: Text(s.languageToggle),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           onPressed: () => auth.toggleLanguage(),
                         ),
                       ],

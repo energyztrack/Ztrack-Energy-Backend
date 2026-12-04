@@ -4,6 +4,14 @@ import '../../core/network/api_client.dart';
 import '../../core/state/auth_provider.dart';
 import 'admin_models.dart';
 
+const Set<String> _kSupervisorEligibleSubRoles = {
+  'tele_sales',
+  'sales_executive',
+  'documentator',
+  'subsidy_team',
+  'collection_team',
+};
+
 class AdminEmployeesView extends StatefulWidget {
   const AdminEmployeesView({super.key});
 
@@ -113,6 +121,7 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
     String subRole = (existing?['sub_role']?.toString() ?? 'sales_executive');
     String lang = (existing?['preferred_language']?.toString() ?? 'en');
     bool isActive = existing?['is_active'] != false;
+    bool isSupervisor = _kSupervisorEligibleSubRoles.contains(subRole) && existing?['is_supervisor'] == true;
     bool clearPin = false;
     bool saving = false;
 
@@ -169,7 +178,12 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                         if (isEdit && role == 'super_admin')
                           const DropdownMenuItem(value: 'super_admin', child: Text('Super Admin')),
                       ],
-                      onChanged: (v) => setS(() => role = v ?? 'employee'),
+                      onChanged: (v) => setS(() {
+                        role = v ?? 'employee';
+                        if (role != 'employee') {
+                          isSupervisor = false;
+                        }
+                      }),
                     ),
                   ),
                 if (role == 'employee') ...[
@@ -179,8 +193,41 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                     items: kSubRoleOptions
                         .map((o) => DropdownMenuItem(value: o['key'], child: Text(o['label']!)))
                         .toList(),
-                    onChanged: (v) => setS(() => subRole = v ?? 'sales_executive'),
+                    onChanged: (v) => setS(() {
+                      subRole = v ?? 'sales_executive';
+                      if (!_kSupervisorEligibleSubRoles.contains(subRole)) {
+                        isSupervisor = false;
+                      }
+                    }),
                   ),
+                  if (subRole == 'manager') ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        border: Border.all(color: const Color(0xFFF59E0B)),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.supervisor_account, size: 18, color: Color(0xFF92400E)),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Acts as Supervisor for the Installers team',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   if (!isEdit)
                     Padding(
@@ -250,6 +297,18 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                     ),
                   ],
                 ),
+                if (role == 'employee' && _kSupervisorEligibleSubRoles.contains(subRole)) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Is Department Supervisor', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    subtitle: const Text(
+                      'Sees all unassigned & team projects in their department stage and can assign/reassign members.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: isSupervisor,
+                    onChanged: (v) => setS(() => isSupervisor = v),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
@@ -281,6 +340,8 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                                 'email': emailCtrl.text.trim().isEmpty ? null : emailCtrl.text.trim(),
                                 'role': role,
                                 if (role == 'employee') 'sub_role': subRole,
+                                if (role == 'employee')
+                                  'is_supervisor': _kSupervisorEligibleSubRoles.contains(subRole) ? isSupervisor : false,
                                 if (role == 'employee') 'assigned_pincodes': pincodes,
                                 if (role == 'employee') 'max_daily_visits': int.tryParse(maxVisitsCtrl.text.trim()) ?? 5,
                                 if (role == 'employee' && designationCtrl.text.trim().isNotEmpty)
@@ -488,6 +549,7 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                               final roleStr = (emp['sub_role'] ?? emp['role'] ?? '').toString();
                               final pincodes = List<dynamic>.from(emp['assigned_pincodes'] ?? profile['assigned_pincodes'] ?? const []);
                               final isActive = emp['is_active'] != false;
+                              final isSupervisor = emp['is_supervisor'] == true;
                               final hasPin = emp['has_pin'] == true;
                               final isSelf = emp['id'] == currentUserId;
                               final targetIsAdmin = emp['role'] == 'admin' || emp['role'] == 'super_admin';
@@ -526,6 +588,18 @@ class _AdminEmployeesViewState extends State<AdminEmployeesView> {
                                             backgroundColor: isActive ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
                                             textColor: isActive ? const Color(0xFF065F46) : const Color(0xFF991B1B),
                                           ),
+                                          if (isSupervisor && _kSupervisorEligibleSubRoles.contains(emp['sub_role']?.toString()))
+                                            const AdminStatusBadge(
+                                              label: 'Department Supervisor',
+                                              backgroundColor: Color(0xFFFEF3C7),
+                                              textColor: Color(0xFF92400E),
+                                            ),
+                                          if (emp['sub_role']?.toString() == 'manager')
+                                            const AdminStatusBadge(
+                                              label: 'Installers Supervisor',
+                                              backgroundColor: Color(0xFFDBEAFE),
+                                              textColor: Color(0xFF1E40AF),
+                                            ),
                                           AdminStatusBadge(
                                             label: hasPin ? '4-Digit PIN Set' : 'No PIN',
                                             backgroundColor: hasPin ? const Color(0xFFDBEAFE) : const Color(0xFFF1F5F9),

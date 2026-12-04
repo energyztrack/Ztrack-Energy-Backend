@@ -123,6 +123,7 @@ void main() {
       'Employees & PINs',
       'Warehouse & Resupply',
       'All Leads',
+      'Website Form Data',
       'Projects & Assignments',
       'Quotations Browser',
       'KYC Document Vault',
@@ -139,10 +140,13 @@ void main() {
 
     // Section 2 — Departmental Workspaces (scroll drawer to inspect)
     for (final label in const [
+      'Data from Website',
       'Lead Queue & Visits',
       'Follow-Ups Queue',
       'Assigned Site Visits',
       'Follow-Ups History',
+      'Operations Manager Queue',
+      'Installer App (21 Proofs)',
       'Documentator Desk',
       'Dual Subsidy Tracker',
       'Subsidy Reconciliation',
@@ -186,17 +190,19 @@ void main() {
     expect(find.text('Admin Accounts'), findsWidgets);
   });
 
-  test('AdminSection metadata covers all 8 Admin Oversight and 3 Super Admin sections', () {
-    expect(AdminSection.values.length, 11);
+  test('AdminSection metadata covers all 9 Admin Oversight and 3 Super Admin sections', () {
+    expect(AdminSection.values.length, 12);
     expect(AdminSection.overview.title, 'Overview & Occupancy');
     expect(AdminSection.employees.title, 'Employees & PINs');
     expect(AdminSection.inventory.title, 'Warehouse & Resupply');
     expect(AdminSection.leads.title, 'All Leads');
+    expect(AdminSection.websiteData.title, 'Website Form Data');
     expect(AdminSection.projects.title, 'Projects & Assignments');
     expect(AdminSection.quotations.title, 'Quotations Browser');
     expect(AdminSection.kycVault.title, 'KYC Document Vault');
     expect(AdminSection.subsidies.title, 'Subsidy Overview');
-    expect(kProjectStageOptions.length, 8);
+    expect(kProjectStageOptions.length, 9);
+    expect(kSubRoleOptions.any((r) => r['key'] == 'manager'), isTrue);
     expect(kInstallerProofLabels.length, 21);
   });
 }

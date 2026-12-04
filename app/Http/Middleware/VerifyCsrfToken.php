@@ -12,14 +12,9 @@ class VerifyCsrfToken extends Middleware
      * @var array<int, string>
      */
     protected $except = [
-        // Exclude API routes from CSRF protection
-        '/api/*',
-        
-        // Exclude password reset routes if they're still causing issues
-        '/reset-password',
-        '/forgot-password',
-        
-        // Add any other web routes that might need exclusion
-        // (but be careful with security implications)
+        'api/*',
+        'sanctum/csrf-cookie',
+        'reset-password',
+        'forgot-password',
     ];
 }

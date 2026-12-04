@@ -32,7 +32,7 @@ class QuotationController extends Controller
             'mobile' => 'required|string|regex:/^[0-9]{10,15}$/',
             'address' => 'nullable|string|max:1000',
             'ca_number' => 'nullable|string|max:60',
-            'state' => 'required|string|max:60',
+            'state' => 'nullable|string|max:60',
             'quoteFor' => 'required|string|in:RESIDENTIAL,COMMERCIAL,RWA',
             'systemType' => 'required|string|in:On-Grid,Off-Grid,Hybrid',
             'capacity' => 'required|numeric|min:0.5|max:1000',
@@ -64,6 +64,7 @@ class QuotationController extends Controller
             : rtrim(rtrim(number_format($capacityVal, 2, '.', ''), '0'), '.');
 
         $payload = array_merge([
+            'state' => 'Delhi',
             'address' => $lead?->address,
             'ca_number' => $lead?->siteAssessmentForm?->ca_number ?: $lead?->ca_number,
             'installation_charge' => 0,
@@ -266,7 +267,7 @@ class QuotationController extends Controller
             'mobile' => $quotation->lead?->phone ?? ($calcJson['mobile'] ?? '0000000000'),
             'address' => $quotation->lead?->address ?? ($calcJson['address'] ?? null),
             'ca_number' => $quotation->lead?->siteAssessmentForm?->ca_number ?: ($quotation->lead?->ca_number ?? ($calcJson['ca_number'] ?? null)),
-            'state' => $quotation->state ?: 'UP',
+            'state' => $quotation->state ?: 'Delhi',
             'quoteFor' => $quotation->quote_for ?: 'RESIDENTIAL',
             'systemType' => $quotation->system_type ?: 'On-Grid',
             'capacity' => (float) $quotation->capacity_kw,

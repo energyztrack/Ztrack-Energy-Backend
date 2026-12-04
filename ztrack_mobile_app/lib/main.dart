@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'core/l10n/app_strings.dart';
+import 'core/network/api_client.dart';
 import 'core/routing/app_routes.dart';
 import 'core/state/auth_provider.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ApiClient.instance.initialize();
   final auth = AuthProvider();
   await auth.bootstrap();
 

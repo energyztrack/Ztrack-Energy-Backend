@@ -193,6 +193,7 @@ class ProductionHardeningTest extends TestCase
             'pincode' => '110001',
             'address' => '12 Solar Lane, Delhi',
             'capacity_kw' => 5,
+            'connection_type' => 'residential',
             'monthly_bill' => 4500,
         ])->assertStatus(201);
 

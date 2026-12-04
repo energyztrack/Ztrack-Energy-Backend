@@ -6,9 +6,11 @@ import '../../features/auth/login_screen.dart';
 import '../../features/collection/collection_screen.dart';
 import '../../features/documentator/documentator_screen.dart';
 import '../../features/installer/installer_screen.dart';
+import '../../features/manager/manager_screen.dart';
 import '../../features/sales_executive/sales_exec_screen.dart';
 import '../../features/subsidy/subsidy_screen.dart';
 import '../../features/tele_sales/tele_sales_screen.dart';
+import '../../features/tele_sales/website_data_screen.dart';
 
 class AdminSectionArgs {
   final AdminSection section;
@@ -40,6 +42,7 @@ class TeleSalesLeadDetailArgs {
   final Map<String, dynamic> lead;
   final VoidCallback onGenerateQuote;
   final VoidCallback onAssignVisit;
+  final Future<Map<String, dynamic>?> Function()? onForwardToSales;
   final VoidCallback onLogFollowUp;
   final ValueChanged<String?> onOpenUrl;
   final bool fetchOnInit;
@@ -48,6 +51,7 @@ class TeleSalesLeadDetailArgs {
     required this.lead,
     required this.onGenerateQuote,
     required this.onAssignVisit,
+    this.onForwardToSales,
     required this.onLogFollowUp,
     required this.onOpenUrl,
     this.fetchOnInit = true,
@@ -92,12 +96,14 @@ class AppRoutes {
   static const String adminSection = '/admin/section';
   static const String adminProjectDetail = '/admin/project-detail';
   static const String teleSalesHome = '/tele-sales';
+  static const String teleSalesWebsiteData = '/tele-sales/website-data';
   static const String teleSalesLeadDetail = '/tele-sales/lead-detail';
   static const String salesExecutiveHome = '/sales-executive';
   static const String executiveVisitDetail = '/sales-executive/visit-detail';
+  static const String managerQueue = '/manager/queue';
+  static const String managerDetail = '/manager/project-detail';
   static const String installerHome = '/installer';
   static const String installerWorkOrder = '/installer/work-order';
-  static const String installerInventory = '/installer/inventory';
   static const String installerSerialScan = '/installer/serial-scan';
   static const String barcodeScanner = '/installer/barcode-scanner';
   static const String documentatorHome = '/documentator';
@@ -115,6 +121,8 @@ class AppRoutes {
         return teleSalesHome;
       case 'sales_executive':
         return salesExecutiveHome;
+      case 'manager':
+        return managerQueue;
       case 'installer':
         return installerHome;
       case 'documentator':
@@ -180,6 +188,8 @@ class AppRoutes {
   static Route<dynamic>? onGenerateRoute(RouteSettings settings) {
     final args = settings.arguments;
     switch (settings.name) {
+      case '/':
+        return null;
       case login:
         return MaterialPageRoute<void>(
           settings: settings,
@@ -217,6 +227,11 @@ class AppRoutes {
           settings: settings,
           builder: (_) => TeleSalesScreen(initialTabIndex: initialTabIndex),
         );
+      case teleSalesWebsiteData:
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => const WebsiteDataScreen(),
+        );
       case teleSalesLeadDetail:
         final detailArgs = args as TeleSalesLeadDetailArgs;
         return MaterialPageRoute<void>(
@@ -226,6 +241,7 @@ class AppRoutes {
             fetchOnInit: detailArgs.fetchOnInit,
             onGenerateQuote: detailArgs.onGenerateQuote,
             onAssignVisit: detailArgs.onAssignVisit,
+            onForwardToSales: detailArgs.onForwardToSales,
             onLogFollowUp: detailArgs.onLogFollowUp,
             onOpenUrl: detailArgs.onOpenUrl,
           ),
@@ -256,14 +272,16 @@ class AppRoutes {
           settings: settings,
           builder: (_) => InstallerWorkOrderScreen(projectId: projectId),
         );
-      case installerInventory:
-        final invArgs = args as InstallerProjectRouteArgs;
+      case managerQueue:
         return MaterialPageRoute<void>(
           settings: settings,
-          builder: (_) => InstallerInventoryScreen(
-            projectId: invArgs.projectId,
-            projectCode: invArgs.projectCode,
-          ),
+          builder: (_) => const ManagerQueueScreen(),
+        );
+      case managerDetail:
+        final projectId = args as int;
+        return MaterialPageRoute<bool>(
+          settings: settings,
+          builder: (_) => ManagerDetailScreen(projectId: projectId),
         );
       case installerSerialScan:
         final scanArgs = args as InstallerProjectRouteArgs;

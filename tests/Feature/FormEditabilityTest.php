@@ -175,7 +175,7 @@ class FormEditabilityTest extends TestCase
             'state' => 'UP',
             'pincode' => '201301',
             'capacity_kw' => 4.0,
-            'connection_type' => 'domestic',
+            'connection_type' => 'residential',
             'current_stage' => 'visit_assigned',
             'active_team' => 'sales_executive',
             'tele_sales_id' => $teleSales->id,
@@ -197,7 +197,7 @@ class FormEditabilityTest extends TestCase
                 'site_consumer_name' => 'Original Consumer',
                 'site_phone' => '9876500002',
                 'site_address' => 'Sector 21, Noida',
-                'site_connection_type' => 'domestic',
+                'site_connection_type' => 'residential',
             ],
             'assessment_pdf_r2_url' => 'https://example.test/old-assessment.pdf',
         ]);

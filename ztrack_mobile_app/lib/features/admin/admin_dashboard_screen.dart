@@ -11,6 +11,7 @@ import 'admin_overview_view.dart';
 import 'admin_projects_view.dart';
 import 'admin_quotations_view.dart';
 import 'admin_subsidy_overview_view.dart';
+import 'admin_website_data_view.dart';
 import 'super_admin_governance_views.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
@@ -100,6 +101,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         return const AdminInventoryView();
       case AdminSection.leads:
         return const AdminLeadsView();
+      case AdminSection.websiteData:
+        return const AdminWebsiteDataView();
       case AdminSection.projects:
         return AdminProjectsView(initialStageFilter: _projectsInitialStage);
       case AdminSection.quotations:

@@ -14,7 +14,7 @@ class QuotationCalculatorService
         $capacity = (float) $data['capacity'];
         $quoteFor = $data['quoteFor'];
         $systemType = $data['systemType'];
-        $state = $data['state'];
+        $state = $data['state'] ?? 'Delhi';
         $stateSubsidy = $data['statesubsidy'] ?? 'No';
         $centralSubsidy = $data['centralsubsidy'] ?? 'No';
         $tataKit = $data['tataKit'] ?? 'No';
@@ -36,11 +36,18 @@ class QuotationCalculatorService
         $centralSubsidyAmount = 0;
         $stateSubsidyAmount = 0;
         $gbiAmount = 0;
+        $normalizedState = strtolower(trim((string) $state));
+        $isDelhi = in_array($normalizedState, ['delhi', 'new delhi', 'dl', 'delhi ncr', 'nct of delhi'], true);
 
         if ($quoteFor === 'RESIDENTIAL' && $systemType === 'On-Grid') {
-            if ($state === 'Delhi') {
-                $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? 78000 : 0;
-                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
+            $centralSubsidyAmount = ($centralSubsidy === 'Yes')
+                ? ($capacity <= 2 ? round($capacity * 30000, 2) : ($capacity < 3 ? round(60000 + (($capacity - 2) * 18000), 2) : 78000))
+                : 0;
+
+            if ($isDelhi) {
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes')
+                    ? min(78000, round($capacity * 26000, 2))
+                    : 0;
 
                 if ($stateSubsidy === 'Yes' || $centralSubsidy === 'Yes') {
                     if ($capacity <= 3) {
@@ -49,21 +56,17 @@ class QuotationCalculatorService
                         $gbiAmount = $energyGenerationPerMonth * 2;
                     }
                 }
-            } elseif ($state === 'UP') {
-                $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? 78000 : 0;
-                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
             } else {
-                $centralSubsidyAmount = ($centralSubsidy === 'Yes')
-                    ? ($capacity <= 2 ? $capacity * 30000 : ($capacity < 3 ? 60000 + (($capacity - 2) * 18000) : 78000))
+                $stateSubsidyAmount = ($stateSubsidy === 'Yes')
+                    ? min(30000, round($capacity * 15000, 2))
                     : 0;
-                $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? 30000 : 0;
             }
         } elseif ($quoteFor === 'COMMERCIAL' && $systemType === 'On-Grid') {
             if ($capacity <= 200) {
                 $gbiAmount = $energyGenerationPerMonth * 1;
             }
         } elseif ($quoteFor === 'RWA' && $systemType === 'On-Grid') {
-            if ($state === 'Delhi') {
+            if ($isDelhi) {
                 $centralSubsidyAmount = ($centralSubsidy === 'Yes') ? ($capacity * 18000) : 0;
                 $stateSubsidyAmount = ($stateSubsidy === 'Yes') ? ($capacity * 2000) : 0;
 
@@ -376,7 +379,8 @@ class QuotationCalculatorService
 
     private static function loadImages(): array
     {
-        $images = ['logo' => '', 'iso' => ''];
+        $images = ['logo' => PdfDocumentService::brandLogoDataUri() ?? '', 'iso' => ''];
+
         $imageDir = public_path('storage/images/');
 
         $map = [
@@ -386,6 +390,12 @@ class QuotationCalculatorService
 
         try {
             foreach ($map as $key => [$file, $mime]) {
+                if (!empty($images[$key])) {
+                    continue;
+                }
+                if ($mime === 'image/png' && !function_exists('imagecreatefrompng')) {
+                    continue;
+                }
                 $full = $imageDir . $file;
                 if (file_exists($full)) {
                     $images[$key] = "data:{$mime};base64," . base64_encode(file_get_contents($full));

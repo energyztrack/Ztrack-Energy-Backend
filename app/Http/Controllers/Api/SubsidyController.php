@@ -34,6 +34,7 @@ class SubsidyController extends Controller
             'siteAssessmentForm:id,lead_id,project_id,ca_number',
             'kycDocuments:id,project_id,lead_id,documentator_compiled_pdf_r2_url,notary_document_pdf_r2_url',
             'subsidyAndCollection',
+            'subsidyTeam:id,custom_id,name',
             'installerProofs' => fn ($q) => $q->select(['id', 'project_id', 'proof_code', 'photo_r2_url', 'latitude', 'longitude', 'location_map_url', 'stamped_at', 'captured_at'])
                 ->whereIn('proof_code', [
                     'state_subsidy_security_cheque',
@@ -46,10 +47,15 @@ class SubsidyController extends Controller
         ])->latest();
 
         if (!$user->isAdmin()) {
-            $query->where(function ($q) use ($user) {
-                $q->where('subsidy_team_id', $user->id)
-                    ->orWhereNull('subsidy_team_id');
-            });
+            if ($user->isSupervisor() && $user->sub_role === 'subsidy_team') {
+                $query->where(function ($q) use ($user) {
+                    $q->where('subsidy_team_id', $user->id)
+                        ->orWhereNull('subsidy_team_id')
+                        ->orWhere('current_stage', 'subsidy_processing');
+                });
+            } else {
+                $query->where('subsidy_team_id', $user->id);
+            }
         }
 
         if ($request->filled('current_stage')) {
@@ -72,6 +78,17 @@ class SubsidyController extends Controller
     public function updateStatus(Request $request, int $id)
     {
         $project = Project::findOrFail($id);
+        $user = $request->user();
+
+        if (!$user->isAdmin()) {
+            $authorized = ($user->isSupervisor() && $user->sub_role === 'subsidy_team'
+                && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing' || (int) $project->subsidy_team_id === (int) $user->id))
+                || ($project->subsidy_team_id !== null && (int) $project->subsidy_team_id === (int) $user->id);
+
+            if (!$authorized) {
+                return $this->apiError('This project is not assigned to you.', 403);
+            }
+        }
 
         $validated = $request->validate([
             'central_app_no' => 'nullable|string|max:100',
@@ -117,7 +134,7 @@ class SubsidyController extends Controller
         $result = DB::transaction(function () use ($project, $validated, $centralStatus, $stateStatus, $request) {
             $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
 
-            if (!$lockedProject->subsidy_team_id && $request->user()->sub_role === 'subsidy_team') {
+            if (!$lockedProject->subsidy_team_id && $request->user()->sub_role === 'subsidy_team' && !$request->user()->isSupervisor()) {
                 $lockedProject->update(['subsidy_team_id' => $request->user()->id]);
             }
 
@@ -202,7 +219,7 @@ class SubsidyController extends Controller
         return $this->apiSuccess([
             'subsidy' => $result['subsidy'],
             'collection_alert_triggered' => $result['alert_triggered'],
-            'project' => (new SubsidyProjectResource($project->fresh(['lead', 'siteAssessmentForm', 'kycDocuments', 'subsidyAndCollection', 'collectionTeam:id,custom_id,name'])))->toArray($request),
+            'project' => (new SubsidyProjectResource($project->fresh(['lead', 'siteAssessmentForm', 'kycDocuments', 'subsidyAndCollection', 'subsidyTeam:id,custom_id,name', 'collectionTeam:id,custom_id,name'])))->toArray($request),
         ], $result['alert_triggered']
             ? 'Subsidy marked Reimbursed / Disbursed. Project forwarded and Collection Team alerted with consumer details.'
             : 'Subsidy status updated in tracker.');

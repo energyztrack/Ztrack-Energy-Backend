@@ -8,6 +8,7 @@ enum AdminSection {
   employees,
   inventory,
   leads,
+  websiteData,
   projects,
   quotations,
   kycVault,
@@ -28,6 +29,8 @@ extension AdminSectionMeta on AdminSection {
         return 'Warehouse & Resupply';
       case AdminSection.leads:
         return 'All Leads';
+      case AdminSection.websiteData:
+        return 'Website Form Data';
       case AdminSection.projects:
         return 'Projects & Assignments';
       case AdminSection.quotations:
@@ -55,6 +58,8 @@ extension AdminSectionMeta on AdminSection {
         return 'Stock SKUs, resupply batches & serials';
       case AdminSection.leads:
         return 'Current, Follow-Up, Converted & Past/Lost';
+      case AdminSection.websiteData:
+        return 'Website inquiries, occupancy & Excel export';
       case AdminSection.projects:
         return '8 stages, 21 proofs & team assignments';
       case AdminSection.quotations:
@@ -82,6 +87,8 @@ extension AdminSectionMeta on AdminSection {
         return Icons.warehouse_rounded;
       case AdminSection.leads:
         return Icons.leaderboard_rounded;
+      case AdminSection.websiteData:
+        return Icons.web_rounded;
       case AdminSection.projects:
         return Icons.solar_power_rounded;
       case AdminSection.quotations:
@@ -104,6 +111,7 @@ const List<Map<String, String>> kProjectStageOptions = [
   {'key': 'lead', 'label': 'Lead'},
   {'key': 'follow_up', 'label': 'Follow Up'},
   {'key': 'visit_assigned', 'label': 'Visit Assigned'},
+  {'key': 'manager_review', 'label': 'Manager Review'},
   {'key': 'installers_onsite', 'label': 'Installers On-Site'},
   {'key': 'documentation', 'label': 'Documentation'},
   {'key': 'subsidy_processing', 'label': 'Subsidy Processing'},
@@ -114,6 +122,7 @@ const List<Map<String, String>> kProjectStageOptions = [
 const List<Map<String, String>> kSubRoleOptions = [
   {'key': 'tele_sales', 'label': 'Tele-Sales'},
   {'key': 'sales_executive', 'label': 'Sales Executive'},
+  {'key': 'manager', 'label': 'Manager'},
   {'key': 'installer', 'label': 'Installer'},
   {'key': 'documentator', 'label': 'Documentator'},
   {'key': 'subsidy_team', 'label': 'Subsidy Team'},
@@ -386,7 +395,11 @@ class AdminStatusBadge extends StatelessWidget {
         s == 'in_progress') {
       bg = const Color(0xFFDBEAFE);
       fg = const Color(0xFF1E40AF);
-    } else if (s.contains('follow') || s == 'pending' || s == 'visit_assigned' || s == 'installers_onsite') {
+    } else if (s.contains('follow') ||
+        s == 'pending' ||
+        s == 'visit_assigned' ||
+        s == 'manager_review' ||
+        s == 'installers_onsite') {
       bg = const Color(0xFFFEF3C7);
       fg = const Color(0xFF92400E);
     }

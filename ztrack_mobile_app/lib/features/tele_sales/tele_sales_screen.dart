@@ -6,7 +6,9 @@ import '../../core/network/api_client.dart';
 import '../../core/routing/app_routes.dart';
 import '../../core/state/auth_provider.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
+import '../../core/widgets/supervisor_assign_control.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
+import 'website_data_screen.dart';
 
 bool canTeleSalesAssignVisit(Map<String, dynamic> lead) {
   final stage = (lead['current_stage'] ?? '').toString().toLowerCase();
@@ -29,12 +31,14 @@ class TeleSalesScreen extends StatefulWidget {
     String reason,
     String remarks,
   )? logFollowUpOverride;
+  final Future<Map<String, dynamic>> Function(int leadId)? forwardToSalesOverride;
 
   const TeleSalesScreen({
     super.key,
     this.initialTabIndex = 0,
     this.fetchOverride,
     this.logFollowUpOverride,
+    this.forwardToSalesOverride,
   });
 
   @override
@@ -55,14 +59,15 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
   int _assignedLastPage = 1;
   bool _loadingMore = false;
   bool _loading = true;
+  int? _forwardingLeadId;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 3,
+      length: 4,
       vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 2),
+      initialIndex: widget.initialTabIndex.clamp(0, 3),
     );
     _fetchData();
   }
@@ -195,7 +200,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     final capCtrl = TextEditingController(text: '3');
     final wpCtrl = TextEditingController(text: '550');
     final waLocCtrl = TextEditingController();
-    String connType = 'domestic';
+    String connType = 'residential';
 
     await showDialog(
       context: context,
@@ -221,10 +226,9 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                 DropdownButtonFormField<String>(
                   initialValue: connType,
                   items: const [
-                    DropdownMenuItem(value: 'domestic', child: Text('Domestic')),
+                    DropdownMenuItem(value: 'residential', child: Text('Residential')),
                     DropdownMenuItem(value: 'commercial', child: Text('Commercial')),
-                    DropdownMenuItem(value: 'single_phase', child: Text('Single Phase')),
-                    DropdownMenuItem(value: 'three_phase', child: Text('Three Phase')),
+                    DropdownMenuItem(value: 'rwa_society', child: Text('RWA/Society')),
                   ],
                   onChanged: (v) => setS(() => connType = v!),
                   decoration: const InputDecoration(labelText: 'Connection Type'),
@@ -269,34 +273,48 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     final rateCtrl = TextEditingController(text: '55000');
     final capCtrl = TextEditingController(text: (lead['capacity_kw'] ?? 3).toString());
     final wpCtrl = TextEditingController(text: (lead['panel_capacity_wp'] ?? 550).toString());
+    final leadState = (lead['state'] ?? '').toString().trim().toLowerCase();
+    String selectedState = const {'up', 'u.p.', 'uttar pradesh'}.contains(leadState) ? 'UP' : 'Delhi';
 
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Quote for ${lead['consumer_name']}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: capCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Capacity (kW)')),
-            const SizedBox(height: 8),
-            TextField(controller: wpCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Panel Capacity (Wp)')),
-            const SizedBox(height: 8),
-            TextField(controller: rateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rate per kW (INR)')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                final res = await _api.post('/telesales/leads/${lead['id']}/quotation', data: {
-                  'capacity': double.tryParse(capCtrl.text) ?? lead['capacity_kw'],
-                  'panel_capacity_wp': int.tryParse(wpCtrl.text) ?? 550,
-                  'rate': double.tryParse(rateCtrl.text) ?? 55000,
-                  'statesubsidy': 'Yes',
-                  'centralsubsidy': 'Yes',
-                });
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Quote for ${lead['consumer_name']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: capCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Capacity (kW)')),
+              const SizedBox(height: 8),
+              TextField(controller: wpCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Panel Capacity (Wp)')),
+              const SizedBox(height: 8),
+              TextField(controller: rateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rate per kW (INR)')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: selectedState,
+                decoration: const InputDecoration(labelText: 'State (Subsidy Scheme)'),
+                items: const [
+                  DropdownMenuItem(value: 'Delhi', child: Text('Delhi (Rs. 1,56,000)')),
+                  DropdownMenuItem(value: 'UP', child: Text('Uttar Pradesh (Rs. 1,08,000)')),
+                ],
+                onChanged: (v) => setS(() => selectedState = v ?? 'Delhi'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  final res = await _api.post('/telesales/leads/${lead['id']}/quotation', data: {
+                    'capacity': double.tryParse(capCtrl.text) ?? lead['capacity_kw'],
+                    'panel_capacity_wp': int.tryParse(wpCtrl.text) ?? 550,
+                    'rate': double.tryParse(rateCtrl.text) ?? 55000,
+                    'state': selectedState,
+                    'statesubsidy': 'Yes',
+                    'centralsubsidy': 'Yes',
+                  });
                 final data = _api.unwrapData(res);
                 final pdfUrl = ApiClient.resolveMediaUrl(data['pdf_r2_url']?.toString());
                 final wa = data['whatsapp_share_url']?.toString();
@@ -331,6 +349,7 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
             child: const Text('Generate PDF'),
           ),
         ],
+        ),
       ),
     );
   }
@@ -446,86 +465,42 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
     );
   }
 
-  Future<void> _assignVisit(Map<String, dynamic> lead) async {
-    if (!canTeleSalesAssignVisit(lead)) return;
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    List<dynamic> execs = [];
+  Future<Map<String, dynamic>?> _forwardToSales(Map<String, dynamic> lead) async {
+    if (!canTeleSalesAssignVisit(lead)) return null;
+    final leadId = (lead['id'] as num).toInt();
+    if (_forwardingLeadId == leadId) return null;
+    if (mounted) setState(() => _forwardingLeadId = leadId);
     try {
-      final res = await _api.get('/telesales/executives/available', query: {
-        'pincode': lead['pincode'],
-        'visit_date': today,
-      });
-      execs = List<dynamic>.from(_api.unwrapData(res)['sales_executives'] ?? []);
+      final Map<String, dynamic> data;
+      if (widget.forwardToSalesOverride != null) {
+        data = await widget.forwardToSalesOverride!(leadId);
+      } else {
+        final res = await _api.post('/telesales/leads/$leadId/forward-to-sales');
+        data = _api.unwrapData(res);
+      }
+      final rawUpdated = data['lead'] is Map ? data['lead'] : data;
+      final updatedLead = rawUpdated is Map ? Map<String, dynamic>.from(rawUpdated) : null;
+      if (mounted) {
+        setState(() {
+          _currentLeads.removeWhere((x) => x['id'] == leadId);
+          _followUpLeads.removeWhere((x) => x['id'] == leadId);
+          if (updatedLead != null) {
+            _assignedLeads.removeWhere((x) => x['id'] == leadId);
+            _assignedLeads.insert(0, updatedLead);
+          }
+        });
+      }
+      _showMsg('Lead forwarded to Sales Executive Team!');
+      if (widget.fetchOverride == null && widget.forwardToSalesOverride == null) {
+        _fetchData(showLoader: false);
+      }
+      return updatedLead;
     } catch (e) {
       _showMsg(ApiClient.extractErrorMessage(e));
-      return;
+      return null;
+    } finally {
+      if (mounted) setState(() => _forwardingLeadId = null);
     }
-    if (!mounted) return;
-
-    if (execs.isEmpty) {
-      _showMsg('No Sales Executive mapped to pincode ${lead['pincode']}');
-      return;
-    }
-
-    int selectedId = execs.first['id'] as int;
-    await showModalBottomSheet(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Assign Visit — PIN ${lead['pincode']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<int>(
-                initialValue: selectedId,
-                items: execs
-                    .map((e) => DropdownMenuItem<int>(
-                          value: e['id'] as int,
-                          child: Text('${e['name']} (${e['remaining_slots']}/${e['max_daily_visits']} slots)'),
-                        ))
-                    .toList(),
-                onChanged: (v) => setSheet(() => selectedId = v!),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    try {
-                      final res = await _api.post('/telesales/leads/${lead['id']}/assign-visit', data: {
-                        'sales_executive_id': selectedId,
-                        'scheduled_visit_date': today,
-                      });
-                      final updatedLead = _api.unwrapData(res)['lead'];
-                      if (mounted) {
-                        setState(() {
-                          _currentLeads.removeWhere((x) => x['id'] == lead['id']);
-                          _followUpLeads.removeWhere((x) => x['id'] == lead['id']);
-                          if (updatedLead is Map) {
-                            _assignedLeads.removeWhere((x) => x['id'] == lead['id']);
-                            _assignedLeads.insert(0, Map<String, dynamic>.from(updatedLead));
-                          }
-                        });
-                      }
-                      _showMsg('Visit assigned & FCM notification sent!');
-                      _fetchData(showLoader: false);
-                    } catch (e) {
-                      _showMsg(ApiClient.extractErrorMessage(e));
-                    }
-                  },
-                  icon: const Icon(Icons.send),
-                  label: const Text('Confirm Visit Assignment'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _markLost(Map<String, dynamic> lead) async {
@@ -551,7 +526,8 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
         lead: lead,
         fetchOnInit: true,
         onGenerateQuote: () => _generateQuote(lead),
-        onAssignVisit: () => _assignVisit(lead),
+        onAssignVisit: () => _forwardToSales(lead),
+        onForwardToSales: () => _forwardToSales(lead),
         onLogFollowUp: () => _logFollowUp(lead),
         onOpenUrl: _openExternalUrl,
       ),
@@ -559,7 +535,8 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
         lead: lead,
         fetchOnInit: true,
         onGenerateQuote: () => _generateQuote(lead),
-        onAssignVisit: () => _assignVisit(lead),
+        onAssignVisit: () => _forwardToSales(lead),
+        onForwardToSales: () => _forwardToSales(lead),
         onLogFollowUp: () => _logFollowUp(lead),
         onOpenUrl: _openExternalUrl,
       ),
@@ -607,9 +584,13 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
           }
           final l = items[i] as Map<String, dynamic>;
           final isPost = l['payment_mode'] == 'post_connection';
+          final isWebsite = l['source'] == 'website_form';
           final quotes = List<dynamic>.from(l['quotations'] ?? []);
           final canAssign = canTeleSalesAssignVisit(l);
           final execName = l['sales_executive']?['name']?.toString();
+          final teleMemberName = l['tele_sales']?['name']?.toString();
+          final isSupervisor = context.read<AuthProvider>().isSupervisor;
+          final isForwarding = _forwardingLeadId == l['id'];
           final visitDate = formatLeadVisitDate(l['scheduled_visit_date']);
           final followUpDate = formatLeadVisitDate(l['next_follow_up_at'] ?? l['latest_follow_up']?['callback_date']);
           final followUpRemarks = (l['follow_up_remarks'] ?? l['latest_follow_up']?['remarks'])?.toString();
@@ -645,6 +626,50 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                     Text(
                       '${l['phone']} | PIN ${l['pincode']} | Stage: ${l['current_stage']}',
                       style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                    ),
+                    if ((l['remark'] ?? '').toString().trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Website Remark: ${l['remark']}',
+                          style: TextStyle(fontSize: 12, color: Colors.amber[900], fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            backgroundColor: isWebsite ? Colors.lightBlue[50] : Colors.deepPurple[50],
+                            label: Text(
+                              isWebsite ? 'Website Inquiry' : 'Direct Call',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isWebsite ? Colors.lightBlue[900] : Colors.deepPurple[900],
+                              ),
+                            ),
+                          ),
+                          if (isSupervisor)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              backgroundColor: teleMemberName != null ? Colors.teal[50] : Colors.amber[50],
+                              label: Text(
+                                teleMemberName != null ? 'Member: $teleMemberName' : 'Unassigned (Supervisor)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: teleMemberName != null ? Colors.teal[900] : Colors.amber[900],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     if (followUpDate.isNotEmpty || (followUpRemarks != null && followUpRemarks.isNotEmpty))
                       Padding(
@@ -685,11 +710,26 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                             icon: const Icon(Icons.phone_callback, size: 16),
                             label: const Text('Follow-Up'),
                           ),
+                        if (isSupervisor)
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final ok = await showSupervisorAssignMemberSheet(
+                                context,
+                                recordId: l['id'] as int,
+                                recordLabel: l['reference_no']?.toString() ?? 'Lead',
+                                isLead: true,
+                                currentAssigneeId: (l['tele_sales_id'] as num?)?.toInt(),
+                              );
+                              if (ok && mounted) _fetchData(showLoader: false);
+                            },
+                            icon: const Icon(Icons.supervisor_account, size: 16),
+                            label: const Text('Assign Member'),
+                          ),
                         if (canAssign)
                           ElevatedButton.icon(
-                            onPressed: () => _assignVisit(l),
-                            icon: const Icon(Icons.person_pin_circle, size: 16),
-                            label: const Text('Assign Visit'),
+                            onPressed: isForwarding ? null : () => _forwardToSales(l),
+                            icon: const Icon(Icons.send, size: 16),
+                            label: Text(isForwarding ? 'Forwarding...' : 'Forward to Sales Executive Team'),
                           )
                         else
                           Container(
@@ -702,7 +742,9 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                             child: Text(
                               execName != null
                                   ? 'Assigned: $execName${visitDate.isNotEmpty ? ' ($visitDate)' : ''}'
-                                  : 'Stage: ${l['current_stage']}',
+                                  : (l['current_stage'] == 'visit_assigned'
+                                      ? 'Forwarded to Sales Exec Team (Pending Assignment)'
+                                      : 'Stage: ${l['current_stage']}'),
                               style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green[900]),
                             ),
                           ),
@@ -729,6 +771,22 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
 
     return ZtrackScaffold(
       title: s.teleSalesTitle,
+      extraActions: [
+        IconButton(
+          tooltip: 'Data from Website',
+          icon: const Icon(Icons.public_rounded),
+          onPressed: () async {
+            await AppRoutes.pushNamed<void>(
+              context,
+              AppRoutes.teleSalesWebsiteData,
+              fallbackBuilder: (_) => const WebsiteDataScreen(),
+            );
+            if (mounted && widget.fetchOverride == null) {
+              _fetchData(showLoader: false);
+            }
+          },
+        ),
+      ],
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _createDirectLead,
         icon: const Icon(Icons.add_call),
@@ -738,10 +796,13 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
         children: [
           TabBar(
             controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: 'Current (${_currentLeads.length})'),
               Tab(text: 'Follow-Ups (${_followUpLeads.length})'),
               Tab(text: 'Assigned (${_assignedLeads.length})'),
+              const Tab(text: 'Data from Website'),
             ],
           ),
           Expanded(
@@ -772,6 +833,18 @@ class _TeleSalesScreenState extends State<TeleSalesScreen> with SingleTickerProv
                         lastPage: _assignedLastPage,
                         emptyMessage: 'No active site visits assigned.',
                       ),
+                      WebsiteDataBody(
+                        onClaimed: (claimedLead) {
+                          setState(() {
+                            _currentLeads.removeWhere((x) => x['id'] == claimedLead['id']);
+                            _currentLeads.insert(0, claimedLead);
+                          });
+                          if (widget.fetchOverride == null) {
+                            _fetchData(showLoader: false);
+                          }
+                        },
+                        onOpenMyLeads: () => _tabController.animateTo(0),
+                      ),
                     ],
                   ),
           ),
@@ -785,6 +858,7 @@ class TeleSalesLeadDetailScreen extends StatefulWidget {
   final Map<String, dynamic> lead;
   final VoidCallback onGenerateQuote;
   final VoidCallback onAssignVisit;
+  final Future<Map<String, dynamic>?> Function()? onForwardToSales;
   final VoidCallback onLogFollowUp;
   final ValueChanged<String?> onOpenUrl;
   final bool fetchOnInit;
@@ -794,6 +868,7 @@ class TeleSalesLeadDetailScreen extends StatefulWidget {
     required this.lead,
     required this.onGenerateQuote,
     required this.onAssignVisit,
+    this.onForwardToSales,
     required this.onLogFollowUp,
     required this.onOpenUrl,
     this.fetchOnInit = false,
@@ -806,6 +881,7 @@ class TeleSalesLeadDetailScreen extends StatefulWidget {
 class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
   late Map<String, dynamic> _lead;
   Map<String, dynamic> _editPerms = {};
+  bool _forwarding = false;
 
   @override
   void initState() {
@@ -893,6 +969,20 @@ class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('${_lead['consumer_name'] ?? ''}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: _lead['source'] == 'website_form' ? Colors.lightBlue[50] : Colors.deepPurple[50],
+                    label: Text(
+                      _lead['source'] == 'website_form' ? 'Website Inquiry' : 'Direct Call',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _lead['source'] == 'website_form' ? Colors.lightBlue[900] : Colors.deepPurple[900],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   Text('Phone: ${_lead['phone'] ?? '-'}'),
                   if ((_lead['ca_number'] ?? _lead['site_assessment_form']?['ca_number'])?.toString().trim().isNotEmpty ?? false)
@@ -900,6 +990,8 @@ class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
                   Text('Address: ${_lead['address'] ?? '-'} (PIN ${_lead['pincode'] ?? '-'})'),
                   Text('Capacity: ${_lead['capacity_kw'] ?? '-'} kW | Mode: ${_lead['payment_mode'] ?? '-'}'),
                   Text('Stage: ${_lead['current_stage'] ?? '-'}'),
+                  if ((_lead['remark'] ?? '').toString().trim().isNotEmpty)
+                    Text('Website Remark: ${_lead['remark']}', style: TextStyle(fontWeight: FontWeight.w600, color: Colors.amber[900])),
                   if (execName != null) Text('Assigned Exec: $execName${visitDate.isNotEmpty ? ' ($visitDate)' : ''}'),
                 ],
               ),
@@ -947,7 +1039,9 @@ class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
               child: Text(
                 execName != null
                     ? 'Visit Assigned: $execName${visitDate.isNotEmpty ? ' • $visitDate' : ''}'
-                    : 'Active Stage: ${_lead['current_stage']}',
+                    : (_lead['current_stage'] == 'visit_assigned'
+                        ? 'Forwarded to Sales Executive Team (Pending Supervisor Assignment)'
+                        : 'Active Stage: ${_lead['current_stage']}'),
                 style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green[900]),
               ),
             ),
@@ -969,9 +1063,26 @@ class _TeleSalesLeadDetailScreenState extends State<TeleSalesLeadDetailScreen> {
                 ),
               if (canAssign)
                 ElevatedButton.icon(
-                  onPressed: widget.onAssignVisit,
-                  icon: const Icon(Icons.person_pin_circle),
-                  label: const Text('Assign Visit'),
+                  onPressed: _forwarding
+                      ? null
+                      : () async {
+                          if (widget.onForwardToSales != null) {
+                            setState(() => _forwarding = true);
+                            final updated = await widget.onForwardToSales!();
+                            if (!mounted) return;
+                            setState(() {
+                              _forwarding = false;
+                              if (updated != null) {
+                                _lead = updated;
+                              }
+                            });
+                            await _refreshDetail();
+                          } else {
+                            widget.onAssignVisit();
+                          }
+                        },
+                  icon: const Icon(Icons.send),
+                  label: Text(_forwarding ? 'Forwarding...' : 'Forward to Sales Executive Team'),
                 ),
             ],
           ),

@@ -39,12 +39,14 @@ class ProjectPolicy
 
         if ($user->sub_role === 'sales_executive') {
             return (int) $project->sales_executive_id === (int) $user->id
-                && in_array($project->current_stage, ['visit_assigned', 'installers_onsite'], true);
+                && in_array($project->current_stage, ['visit_assigned', 'manager_review', 'installers_onsite'], true);
         }
 
         if ($user->sub_role === 'documentator') {
-            return (!$project->documentator_id || (int) $project->documentator_id === (int) $user->id)
-                && $project->current_stage === 'documentation';
+            $canAccess = (int) $project->documentator_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->documentator_id || $project->current_stage === 'documentation'));
+
+            return $canAccess && $project->current_stage === 'documentation';
         }
 
         return false;
@@ -99,13 +101,17 @@ class ProjectPolicy
         }
 
         if ($user->sub_role === 'subsidy_team') {
-            return (!$project->subsidy_team_id || (int) $project->subsidy_team_id === (int) $user->id)
-                && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection'], true);
+            $canAccess = (int) $project->subsidy_team_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing'));
+
+            return $canAccess && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection'], true);
         }
 
         if ($user->sub_role === 'collection_team') {
-            return (!$project->collection_team_id || (int) $project->collection_team_id === (int) $user->id)
-                && $project->current_stage === 'subsidy_collection';
+            $canAccess = (int) $project->collection_team_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->collection_team_id || $project->current_stage === 'subsidy_collection'));
+
+            return $canAccess && $project->current_stage === 'subsidy_collection';
         }
 
         return false;

@@ -57,7 +57,10 @@ class RoleMiddleware
         }
 
         return response()->json([
-            'message' => 'Unauthorized — Access denied for role: ' . $user->effectiveRole(),
+            'status' => false,
+            'success' => false,
+            'message' => 'You do not have permission to perform this action.',
+            'data' => null,
         ], 403);
     }
 }

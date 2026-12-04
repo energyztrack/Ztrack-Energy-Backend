@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_compress/video_compress.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/network/api_client.dart';
 import '../../core/routing/app_routes.dart';
@@ -11,13 +12,12 @@ import '../../core/utils/gps_prefetcher.dart';
 import '../../core/utils/image_compressor.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
 import '../../core/widgets/lazy_r2_image.dart';
+import '../../core/widgets/wiring_video_card.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
-import 'installer_inventory_screen.dart';
 import 'installer_serial_scan_screen.dart';
 import 'qa_sample_catalog.dart';
 
 export 'installer_barcode_screen.dart';
-export 'installer_inventory_screen.dart';
 export 'installer_serial_scan_screen.dart';
 
 typedef ProofUploadHandler = Future<Map<String, dynamic>> Function(
@@ -32,6 +32,36 @@ typedef ProofUploadHandler = Future<Map<String, dynamic>> Function(
 typedef GpsCoordinatesOverride = Future<({double latitude, double longitude})> Function();
 
 typedef InstallerHomeScreen = InstallerScreen;
+
+bool get _isFlutterWidgetTest =>
+    WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding');
+
+Future<File> _compressWiringVideoSafe(File rawFile, {bool skip = false}) async {
+  if (skip || _isFlutterWidgetTest) {
+    return rawFile;
+  }
+  try {
+    final info = await VideoCompress.compressVideo(
+      rawFile.path,
+      quality: VideoQuality.MediumQuality,
+      deleteOrigin: false,
+      includeAudio: true,
+    );
+    if (info?.file != null && await info!.file!.exists()) {
+      return info.file!;
+    }
+  } catch (_) {}
+  return rawFile;
+}
+
+Future<void> _cleanupWiringVideoCache({bool skip = false}) async {
+  if (skip || _isFlutterWidgetTest) {
+    return;
+  }
+  try {
+    await VideoCompress.deleteAllCache();
+  } catch (_) {}
+}
 
 class InstallerScreen extends StatefulWidget {
   final Future<List<dynamic>> Function()? fetchOverride;
@@ -59,6 +89,36 @@ class _InstallerScreenState extends State<InstallerScreen> {
   int _page = 1;
   int _lastPage = 1;
   int? _forwardingProjectId;
+
+  Future<void> _markUnavailable(Map<String, dynamic> project) async {
+    final projectId = (project['id'] as num).toInt();
+    final reason = await showDialog<String?>(
+      context: context,
+      builder: (_) => _MarkUnavailableDialog(
+        projectCode: project['project_code']?.toString() ?? '',
+      ),
+    );
+    if (reason == null) return;
+
+    try {
+      await _api.post('/installer/projects/$projectId/unavailable', data: {
+        if (reason.isNotEmpty) 'reason': reason,
+      });
+      if (!mounted) return;
+      setState(() {
+        _projects.removeWhere((e) => (e['id'] as num?)?.toInt() == projectId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Returned to Manager for installer reassignment.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true)), backgroundColor: Colors.red[700]),
+        );
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -92,7 +152,9 @@ class _InstallerScreenState extends State<InstallerScreen> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiClient.extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true))),
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -121,7 +183,9 @@ class _InstallerScreenState extends State<InstallerScreen> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiClient.extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true))),
+        );
       }
     } finally {
       if (mounted) setState(() => _loadingMore = false);
@@ -163,7 +227,9 @@ class _InstallerScreenState extends State<InstallerScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ApiClient.extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true))),
+        );
       }
     } finally {
       if (mounted) setState(() => _forwardingProjectId = null);
@@ -274,6 +340,8 @@ class _InstallerScreenState extends State<InstallerScreen> {
                             (totalRequired > 0 ? ((uploadedCount / totalRequired) * 100).round() : 0);
                         final allUploaded = p['all_proofs_uploaded'] == true ||
                             (totalRequired > 0 && uploadedCount >= totalRequired);
+                        final hasWiringVideo = p['has_wiring_video'] == true ||
+                            (p['wiring_video_r2_url']?.toString().trim().isNotEmpty ?? false);
                         final isForwarding = _forwardingProjectId == p['id'];
 
                         return Card(
@@ -365,55 +433,40 @@ class _InstallerScreenState extends State<InstallerScreen> {
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: LinearProgressIndicator(
-                                        value: totalRequired > 0 ? (uploadedCount / totalRequired).clamp(0.0, 1.0) : 0.0,
-                                        minHeight: 7,
-                                        backgroundColor: Colors.grey[200],
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          allUploaded ? const Color(0xFF059669) : const Color(0xFFF59E0B),
+                                    const SizedBox(height: 6),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: LinearProgressIndicator(
+                                          value: totalRequired > 0 ? (uploadedCount / totalRequired).clamp(0.0, 1.0) : 0.0,
+                                          minHeight: 7,
+                                          backgroundColor: Colors.grey[200],
+                                          valueColor: AlwaysStoppedAnimation<Color>(
+                                            allUploaded ? const Color(0xFF059669) : const Color(0xFFF59E0B),
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                      const SizedBox(height: 6),
+                                      Chip(
+                                        visualDensity: VisualDensity.compact,
+                                        backgroundColor: hasWiringVideo ? Colors.green[50] : Colors.amber[50],
+                                        avatar: Icon(
+                                          hasWiringVideo ? Icons.videocam : Icons.videocam_off,
+                                          size: 16,
+                                          color: hasWiringVideo ? const Color(0xFF059669) : const Color(0xFFB45309),
+                                        ),
+                                        label: Text(
+                                          hasWiringVideo ? 'Wiring Video (60s) Ready' : 'Wiring Video (60s) Required',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: hasWiringVideo ? const Color(0xFF065F46) : const Color(0xFF92400E),
+                                          ),
+                                        ),
+                                      ),
                                     const SizedBox(height: 12),
                                     Column(
                                       crossAxisAlignment: CrossAxisAlignment.stretch,
                                       children: [
-                                        OutlinedButton.icon(
-                                          onPressed: () async {
-                                            final projectId = p['id'] as int;
-                                            final projectCode = p['project_code']?.toString();
-                                            await AppRoutes.pushNamed<void>(
-                                              context,
-                                              AppRoutes.installerInventory,
-                                              arguments: InstallerProjectRouteArgs(
-                                                projectId: projectId,
-                                                projectCode: projectCode,
-                                              ),
-                                              fallbackBuilder: (_) => InstallerInventoryScreen(
-                                                projectId: projectId,
-                                                projectCode: projectCode,
-                                              ),
-                                            );
-                                            if (widget.fetchOverride == null && mounted) {
-                                              _loadProjects(showLoader: false);
-                                            }
-                                          },
-                                          style: OutlinedButton.styleFrom(
-                                            foregroundColor: const Color(0xFF0F172A),
-                                            side: const BorderSide(color: Color(0xFF0F172A)),
-                                            backgroundColor: const Color(0xFFF8FAFC),
-                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                          ),
-                                          icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                                          label: const Text(
-                                            'सामान की मात्रा / Inventory Quantities',
-                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
                                         OutlinedButton.icon(
                                           onPressed: () async {
                                             final projectId = p['id'] as int;
@@ -446,9 +499,26 @@ class _InstallerScreenState extends State<InstallerScreen> {
                                             style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                                           ),
                                         ),
+                                        if ((p['current_stage']?.toString() ?? 'installers_onsite') == 'installers_onsite') ...[
+                                          const SizedBox(height: 8),
+                                          OutlinedButton.icon(
+                                            onPressed: () => _markUnavailable(p),
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: const Color(0xFF991B1B),
+                                              side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                              backgroundColor: const Color(0xFFFEF2F2),
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                            ),
+                                            icon: const Icon(Icons.person_off_outlined, size: 17),
+                                            label: const Text(
+                                              'Unavailable / असमर्थ',
+                                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
-                                    if (allUploaded) ...[
+                                    if (allUploaded && hasWiringVideo) ...[
                                     const SizedBox(height: 12),
                                     SizedBox(
                                       width: double.infinity,
@@ -488,6 +558,56 @@ class _InstallerScreenState extends State<InstallerScreen> {
   }
 }
 
+class _MarkUnavailableDialog extends StatefulWidget {
+  final String projectCode;
+  const _MarkUnavailableDialog({required this.projectCode});
+
+  @override
+  State<_MarkUnavailableDialog> createState() => _MarkUnavailableDialogState();
+}
+
+class _MarkUnavailableDialogState extends State<_MarkUnavailableDialog> {
+  final TextEditingController _reasonController = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Mark Unavailable — ${widget.projectCode}'),
+      content: TextField(
+        controller: _reasonController,
+        maxLines: 2,
+        decoration: const InputDecoration(
+          labelText: 'Reason (optional)',
+          hintText: 'e.g., Team occupied on another site',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop(null);
+          },
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: Colors.red[700], foregroundColor: Colors.white),
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop(_reasonController.text.trim());
+          },
+          child: const Text('Confirm Unavailable'),
+        ),
+      ],
+    );
+  }
+}
+
 class InstallerWorkOrderScreen extends StatefulWidget {
   final int projectId;
   const InstallerWorkOrderScreen({super.key, required this.projectId});
@@ -514,7 +634,16 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
   int _totalRequiredProofsCount = 21;
   bool _loading = true;
   bool _forwarding = false;
+  bool _uploadingWiringVideo = false;
+  String? _wiringVideoUrl;
+  String? _wiringVideoDownloadUrl;
+  double? _wiringVideoLat;
+  double? _wiringVideoLng;
+  String? _wiringVideoMapUrl;
+  String? _wiringVideoCapturedAt;
   final Set<int> _checkedChecklistItems = <int>{};
+
+  bool get _hasWiringVideo => _wiringVideoUrl != null && _wiringVideoUrl!.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -555,10 +684,10 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
       try {
         final ok = await launchUrl(Uri.parse(resolved), mode: LaunchMode.externalApplication);
         if (!ok) {
-          _showMsg('Could not open document: $resolved', isError: true);
+          _showMsg('Unable to open this document on your device.', isError: true);
         }
       } catch (e) {
-        _showMsg('Could not open document: $e', isError: true);
+        _showMsg('Unable to open this document on your device.', isError: true);
       }
       return;
     }
@@ -585,9 +714,19 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
             checklist.where((e) => (e as Map)['uploaded'] == true).length;
         _totalRequiredProofsCount = (data['total_required_proofs_count'] as num?)?.toInt() ??
             (checklist.isNotEmpty ? checklist.length : 21);
+        _wiringVideoUrl = (data['wiring_video_r2_url'] ?? _project?['wiring_video_r2_url'])?.toString();
+        _wiringVideoDownloadUrl = (data['wiring_video_download_url'] ?? _project?['wiring_video_download_url'])?.toString();
+        _wiringVideoLat = (data['wiring_video_lat'] ?? _project?['wiring_video_lat']) != null
+            ? num.tryParse((data['wiring_video_lat'] ?? _project?['wiring_video_lat']).toString())?.toDouble()
+            : null;
+        _wiringVideoLng = (data['wiring_video_lng'] ?? _project?['wiring_video_lng']) != null
+            ? num.tryParse((data['wiring_video_lng'] ?? _project?['wiring_video_lng']).toString())?.toDouble()
+            : null;
+        _wiringVideoMapUrl = (data['wiring_video_location_map_url'] ?? _project?['wiring_video_location_map_url'])?.toString();
+        _wiringVideoCapturedAt = (data['wiring_video_captured_at'] ?? _project?['wiring_video_captured_at'])?.toString();
       });
     } catch (e) {
-      _showMsg(ApiClient.extractErrorMessage(e));
+      _showMsg(ApiClient.extractErrorMessage(e, bilingual: true));
     } finally {
       if (mounted && _loading) setState(() => _loading = false);
     }
@@ -631,7 +770,7 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
       _showMsg('Equipment serial deleted and inventory restocked.');
       await _loadWorkOrder(showLoader: false);
     } catch (e) {
-      _showMsg(ApiClient.extractErrorMessage(e));
+      _showMsg(ApiClient.extractErrorMessage(e, bilingual: true));
     }
   }
 
@@ -643,8 +782,72 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
     });
   }
 
+  Future<void> _captureAndUploadWiringVideo() async {
+    if (_uploadingWiringVideo) return;
+    final picker = ImagePicker();
+    final XFile? picked = await picker.pickVideo(
+      source: ImageSource.camera,
+      maxDuration: const Duration(seconds: 60),
+    );
+    if (picked == null) return;
+
+    final captureTime = DateTime.now();
+    setState(() => _uploadingWiringVideo = true);
+
+    try {
+      final rawFile = File(picked.path);
+      final coords = await _acquireCoordsWithFallback(_gps);
+
+      final uploadFile = await _compressWiringVideoSafe(rawFile);
+
+      final fileSize = await uploadFile.length();
+      if (fileSize > 35 * 1024 * 1024) {
+        _showMsg('Compressed video exceeds 35 MB limit. Please record a shorter clip under 60s.', isError: true);
+        return;
+      }
+
+      final res = await _api.postMultipart(
+        '/installer/projects/${widget.projectId}/wiring-video',
+        fields: {
+          'latitude': coords.latitude.toString(),
+          'longitude': coords.longitude.toString(),
+          'captured_at': GpsPrefetcher.formatIsoWithOffset(captureTime),
+          'captured_at_formatted': GpsPrefetcher.formatDeviceTimestamp(captureTime),
+        },
+        files: {'video': uploadFile},
+        sendTimeout: const Duration(seconds: 180),
+        receiveTimeout: const Duration(seconds: 180),
+      );
+      final data = _api.unwrapData(res);
+      if (!mounted) return;
+      setState(() {
+        _wiringVideoUrl = data['wiring_video_r2_url']?.toString();
+        _wiringVideoDownloadUrl = data['wiring_video_download_url']?.toString();
+        _wiringVideoLat = num.tryParse(data['wiring_video_lat']?.toString() ?? '')?.toDouble() ?? coords.latitude;
+        _wiringVideoLng = num.tryParse(data['wiring_video_lng']?.toString() ?? '')?.toDouble() ?? coords.longitude;
+        _wiringVideoMapUrl = data['wiring_video_location_map_url']?.toString();
+        _wiringVideoCapturedAt = data['wiring_video_captured_at']?.toString() ??
+            GpsPrefetcher.formatIsoWithOffset(captureTime);
+      });
+      _showMsg('Wiring Connection Video uploaded to Cloudflare R2!');
+      await _loadWorkOrder(showLoader: false);
+    } catch (e) {
+      _showMsg(ApiClient.extractErrorMessage(e, bilingual: true), isError: true);
+    } finally {
+      await _cleanupWiringVideoCache();
+      if (mounted) setState(() => _uploadingWiringVideo = false);
+    }
+  }
+
   Future<void> _forwardToDocumentation() async {
     if (_forwarding) return;
+    if (!_hasWiringVideo) {
+      _showMsg(
+        'Mandatory 60-second Wiring Connection Video must be recorded and uploaded before forwarding.',
+        isError: true,
+      );
+      return;
+    }
     if (_checkedChecklistItems.length < kInstallerFinalChecklist.length) {
       _showMsg(
         'Please complete all 13 final verification checks (${_checkedChecklistItems.length}/13 ticked).',
@@ -665,27 +868,10 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
       _showMsg('Project ${_project?['project_code'] ?? ''} submitted & forwarded to Documentation Team!');
       Navigator.pop(context, true);
     } catch (e) {
-      _showMsg(ApiClient.extractErrorMessage(e), isError: true);
+      _showMsg(ApiClient.extractErrorMessage(e, bilingual: true), isError: true);
     } finally {
       if (mounted) setState(() => _forwarding = false);
     }
-  }
-
-  Future<void> _openInventoryScreen() async {
-    final projectCode = _project?['project_code']?.toString();
-    await AppRoutes.pushNamed<void>(
-      context,
-      AppRoutes.installerInventory,
-      arguments: InstallerProjectRouteArgs(
-        projectId: widget.projectId,
-        projectCode: projectCode,
-      ),
-      fallbackBuilder: (_) => InstallerInventoryScreen(
-        projectId: widget.projectId,
-        projectCode: projectCode,
-      ),
-    );
-    await _loadWorkOrder(showLoader: false);
   }
 
   Future<void> _openBarcodeScreen() async {
@@ -755,7 +941,14 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
                   checkedChecklistItems: _checkedChecklistItems,
                   onToggleChecklistItem: _toggleChecklistItem,
                   onForwardToDocumentation: _forwardToDocumentation,
-                  onOpenInventory: _openInventoryScreen,
+                  wiringVideoUrl: _wiringVideoUrl,
+                  wiringVideoDownloadUrl: _wiringVideoDownloadUrl,
+                  wiringVideoLat: _wiringVideoLat,
+                  wiringVideoLng: _wiringVideoLng,
+                  wiringVideoLocationMapUrl: _wiringVideoMapUrl,
+                  wiringVideoCapturedAt: _wiringVideoCapturedAt,
+                  uploadingWiringVideo: _uploadingWiringVideo,
+                  onCaptureWiringVideo: _captureAndUploadWiringVideo,
                   onOpenBarcode: _openBarcodeScreen,
                   canEditSerials: _editPerms['equipment_serials'] == true,
                   onEditSerial: _editSerial,
@@ -769,6 +962,7 @@ class _InstallerWorkOrderScreenState extends State<InstallerWorkOrderScreen> wit
                   totalUploadedCount: _uploadedProofsCount,
                   totalRequiredCount: _totalRequiredProofsCount,
                   forwarding: _forwarding,
+                  hasWiringVideo: _hasWiringVideo,
                   checkedChecklistItems: _checkedChecklistItems,
                   onToggleChecklistItem: _toggleChecklistItem,
                   onForwardToDocumentation: _forwardToDocumentation,
@@ -872,7 +1066,7 @@ class _DirectProofController {
           files: {'photo': compressedFile},
         );
         if (res.statusCode != 200 && res.statusCode != 201) {
-          throw Exception('Unexpected status code ${res.statusCode}');
+          throw Exception('Unable to upload proof photo. Please try again.');
         }
         data = api.unwrapData(res);
       }
@@ -910,7 +1104,7 @@ class _DirectProofController {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text(ApiClient.extractErrorMessage(e)),
+              content: Text(ApiClient.extractErrorMessage(e, bilingual: true)),
               backgroundColor: Colors.red[700],
               duration: const Duration(seconds: 6),
             ),
@@ -1371,6 +1565,7 @@ class _InstallerFinalChecklistGate extends StatelessWidget {
   final Set<int> checkedItems;
   final ValueChanged<int> onToggleItem;
   final bool allPhotosComplete;
+  final bool hasWiringVideo;
   final bool forwarding;
   final VoidCallback? onForwardToDocumentation;
   final bool isHindi;
@@ -1379,6 +1574,7 @@ class _InstallerFinalChecklistGate extends StatelessWidget {
     required this.checkedItems,
     required this.onToggleItem,
     required this.allPhotosComplete,
+    this.hasWiringVideo = true,
     required this.forwarding,
     required this.onForwardToDocumentation,
     required this.isHindi,
@@ -1389,7 +1585,7 @@ class _InstallerFinalChecklistGate extends StatelessWidget {
     final total = kInstallerFinalChecklist.length;
     final checkedCount = checkedItems.length.clamp(0, total);
     final allChecked = checkedCount == total;
-    final canSubmit = allPhotosComplete && allChecked && !forwarding && onForwardToDocumentation != null;
+    final canSubmit = allPhotosComplete && hasWiringVideo && allChecked && !forwarding && onForwardToDocumentation != null;
 
     return Card(
       margin: const EdgeInsets.only(top: 12, bottom: 16),
@@ -1513,7 +1709,19 @@ class _InstallerFinalChecklistGate extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!allChecked) ...[
+                if (!hasWiringVideo) ...[
+                  Text(
+                    isHindi
+                        ? 'दस्तावेज़ टीम को भेजने के लिए ऊपर दिया गया 60 सेकंड का वायरिंग कनेक्शन वीडियो अपलोड करना अनिवार्य है।'
+                        : 'Record & upload the mandatory 60s Wiring Connection Video above to unlock Submit & Forward.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ] else if (!allChecked) ...[
                   Text(
                     isHindi
                         ? 'आगे सबमिट करने के लिए ऊपर दिए गए सभी 13 बिंदु (${total - checkedCount} शेष) टिक करें।'
@@ -1570,13 +1778,28 @@ class InstallerWorkProofScreen extends StatefulWidget {
   final ValueChanged<int>? onToggleChecklistItem;
   final VoidCallback? onForwardToDocumentation;
   final VoidCallback? onScanEquipment;
-  final VoidCallback? onOpenInventory;
   final VoidCallback? onOpenBarcode;
   final bool canEditSerials;
   final Future<void> Function(Map<String, dynamic> serial)? onEditSerial;
   final Future<void> Function(Map<String, dynamic> serial)? onDeleteSerial;
   final ValueChanged<String?>? onOpenUrl;
   final Future<void> Function()? onRefreshRequested;
+  final String? wiringVideoUrl;
+  final String? wiringVideoDownloadUrl;
+  final double? wiringVideoLat;
+  final double? wiringVideoLng;
+  final String? wiringVideoLocationMapUrl;
+  final String? wiringVideoCapturedAt;
+  final bool uploadingWiringVideo;
+  final Future<void> Function()? onCaptureWiringVideo;
+  final Future<File?> Function()? pickVideoOverride;
+  final Future<Map<String, dynamic>> Function(
+    int projectId,
+    File videoFile,
+    double latitude,
+    double longitude,
+    DateTime capturedAt,
+  )? uploadWiringVideoOverride;
   final Future<File?> Function(Map<String, dynamic> proofItem)? pickFileOverride;
   final GpsCoordinatesOverride? gpsOverride;
   final ProofUploadHandler? uploadOverride;
@@ -1595,13 +1818,22 @@ class InstallerWorkProofScreen extends StatefulWidget {
     this.onToggleChecklistItem,
     this.onForwardToDocumentation,
     this.onScanEquipment,
-    this.onOpenInventory,
     this.onOpenBarcode,
     this.canEditSerials = false,
     this.onEditSerial,
     this.onDeleteSerial,
     this.onOpenUrl,
     this.onRefreshRequested,
+    this.wiringVideoUrl,
+    this.wiringVideoDownloadUrl,
+    this.wiringVideoLat,
+    this.wiringVideoLng,
+    this.wiringVideoLocationMapUrl,
+    this.wiringVideoCapturedAt,
+    this.uploadingWiringVideo = false,
+    this.onCaptureWiringVideo,
+    this.pickVideoOverride,
+    this.uploadWiringVideoOverride,
     this.pickFileOverride,
     this.gpsOverride,
     this.uploadOverride,
@@ -1617,6 +1849,13 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
   final Set<int> _localCheckedItems = <int>{};
   final GlobalKey _checklistKey = GlobalKey();
   int _localUploadedDelta = 0;
+  String? _localWiringVideoUrl;
+  String? _localWiringVideoDownloadUrl;
+  double? _localWiringVideoLat;
+  double? _localWiringVideoLng;
+  String? _localWiringVideoMapUrl;
+  String? _localWiringVideoCapturedAt;
+  bool _uploadingLocalVideo = false;
 
   @override
   void initState() {
@@ -1648,6 +1887,85 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
         _localCheckedItems.remove(index);
       }
     });
+  }
+
+  Future<void> _handleCaptureWiringVideo() async {
+    if (widget.onCaptureWiringVideo != null && widget.pickVideoOverride == null && widget.uploadWiringVideoOverride == null) {
+      await widget.onCaptureWiringVideo!();
+      return;
+    }
+
+    if (_uploadingLocalVideo) return;
+    File? rawFile;
+    if (widget.pickVideoOverride != null) {
+      rawFile = await widget.pickVideoOverride!();
+    } else {
+      final XFile? picked = await ImagePicker().pickVideo(
+        source: ImageSource.camera,
+        maxDuration: const Duration(seconds: 60),
+      );
+      if (picked == null) return;
+      rawFile = File(picked.path);
+    }
+    if (rawFile == null) return;
+
+    final captureTime = DateTime.now();
+    setState(() => _uploadingLocalVideo = true);
+    try {
+      final coords = await _acquireCoordsWithFallback(_controller.gps, override: widget.gpsOverride);
+      final uploadFile = await _compressWiringVideoSafe(
+        rawFile,
+        skip: widget.uploadWiringVideoOverride != null,
+      );
+
+      final Map<String, dynamic> data;
+      if (widget.uploadWiringVideoOverride != null) {
+        data = await widget.uploadWiringVideoOverride!(
+          widget.projectId,
+          uploadFile,
+          coords.latitude,
+          coords.longitude,
+          captureTime,
+        );
+      } else {
+        final res = await _controller.api.postMultipart(
+          '/installer/projects/${widget.projectId}/wiring-video',
+          fields: {
+            'latitude': coords.latitude.toString(),
+            'longitude': coords.longitude.toString(),
+            'captured_at': GpsPrefetcher.formatIsoWithOffset(captureTime),
+            'captured_at_formatted': GpsPrefetcher.formatDeviceTimestamp(captureTime),
+          },
+          files: {'video': uploadFile},
+          sendTimeout: const Duration(seconds: 180),
+          receiveTimeout: const Duration(seconds: 180),
+        );
+        data = _controller.api.unwrapData(res);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _localWiringVideoUrl = data['wiring_video_r2_url']?.toString();
+        _localWiringVideoDownloadUrl = data['wiring_video_download_url']?.toString();
+        _localWiringVideoLat = num.tryParse(data['wiring_video_lat']?.toString() ?? '')?.toDouble() ?? coords.latitude;
+        _localWiringVideoLng = num.tryParse(data['wiring_video_lng']?.toString() ?? '')?.toDouble() ?? coords.longitude;
+        _localWiringVideoMapUrl = data['wiring_video_location_map_url']?.toString();
+        _localWiringVideoCapturedAt = data['wiring_video_captured_at']?.toString() ??
+            GpsPrefetcher.formatIsoWithOffset(captureTime);
+      });
+      await widget.onRefreshRequested?.call();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true)), backgroundColor: Colors.red[700]),
+        );
+      }
+    } finally {
+      await _cleanupWiringVideoCache(
+        skip: widget.uploadWiringVideoOverride != null,
+      );
+      if (mounted) setState(() => _uploadingLocalVideo = false);
+    }
   }
 
   Future<void> _captureAndUpload(Map<String, dynamic> item) {
@@ -1685,6 +2003,8 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
         : localUploaded;
     final uploadedCount = totalRequired > 0 ? rawUploaded.clamp(0, totalRequired) : rawUploaded;
     final allPhotosComplete = totalRequired > 0 && uploadedCount >= totalRequired;
+    final effectiveVideoUrl = _localWiringVideoUrl ?? widget.wiringVideoUrl;
+    final hasWiringVideo = effectiveVideoUrl != null && effectiveVideoUrl.trim().isNotEmpty;
 
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -1776,7 +2096,7 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        if (widget.onOpenInventory != null || widget.onOpenBarcode != null || widget.onScanEquipment != null) ...[
+        if (widget.onOpenBarcode != null || widget.onScanEquipment != null) ...[
           Card(
             color: Colors.amber[50],
             child: Padding(
@@ -1786,30 +2106,17 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.inventory_2_outlined, color: Color(0xFF0F172A)),
+                      const Icon(Icons.qr_code_scanner, color: Color(0xFF0F172A)),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Inventory & Equipment Serials (Scanned: ${widget.serials.length})',
+                          'Equipment Serials (Scanned: ${widget.serials.length})',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  if (widget.onOpenInventory != null) ...[
-                    OutlinedButton.icon(
-                      onPressed: widget.onOpenInventory,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0F172A),
-                        side: const BorderSide(color: Color(0xFF0F172A)),
-                        backgroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                      label: const Text('सामान की मात्रा / Inventory Quantities'),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
                   ElevatedButton.icon(
                     onPressed: widget.onOpenBarcode ?? widget.onScanEquipment,
                     icon: const Icon(Icons.qr_code_scanner, size: 18),
@@ -1885,6 +2192,17 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
         ],
         Text(s.stagesTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
+        WiringVideoProofCard(
+          videoUrl: effectiveVideoUrl,
+          downloadUrl: _localWiringVideoDownloadUrl ?? widget.wiringVideoDownloadUrl,
+          latitude: _localWiringVideoLat ?? widget.wiringVideoLat,
+          longitude: _localWiringVideoLng ?? widget.wiringVideoLng,
+          locationMapUrl: _localWiringVideoMapUrl ?? widget.wiringVideoLocationMapUrl,
+          capturedAt: _localWiringVideoCapturedAt ?? widget.wiringVideoCapturedAt,
+          uploading: widget.uploadingWiringVideo || _uploadingLocalVideo,
+          isHindi: isHi,
+          onCaptureOrRetake: _handleCaptureWiringVideo,
+        ),
         ..._items.map((st) {
           final code = st['proof_code'].toString();
           return _DirectProofItemCard(
@@ -1903,6 +2221,7 @@ class _InstallerWorkProofScreenState extends State<InstallerWorkProofScreen> {
               checkedItems: _effectiveCheckedItems,
               onToggleItem: _toggleChecklistItem,
               allPhotosComplete: allPhotosComplete,
+              hasWiringVideo: hasWiringVideo,
               forwarding: widget.forwarding,
               onForwardToDocumentation: widget.onForwardToDocumentation,
               isHindi: isHi,
@@ -1919,6 +2238,7 @@ class InstallerSecurityChequeScreen extends StatefulWidget {
   final int? totalUploadedCount;
   final int? totalRequiredCount;
   final bool forwarding;
+  final bool hasWiringVideo;
   final Set<int>? checkedChecklistItems;
   final ValueChanged<int>? onToggleChecklistItem;
   final VoidCallback? onForwardToDocumentation;
@@ -1935,6 +2255,7 @@ class InstallerSecurityChequeScreen extends StatefulWidget {
     this.totalUploadedCount,
     this.totalRequiredCount,
     this.forwarding = false,
+    this.hasWiringVideo = true,
     this.checkedChecklistItems,
     this.onToggleChecklistItem,
     this.onForwardToDocumentation,
@@ -2072,6 +2393,7 @@ class _InstallerSecurityChequeScreenState extends State<InstallerSecurityChequeS
             checkedItems: _effectiveCheckedItems,
             onToggleItem: _toggleChecklistItem,
             allPhotosComplete: allPhotosComplete,
+            hasWiringVideo: widget.hasWiringVideo,
             forwarding: widget.forwarding,
             onForwardToDocumentation: widget.onForwardToDocumentation,
             isHindi: isHi,

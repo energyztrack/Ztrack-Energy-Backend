@@ -6,9 +6,11 @@ import '../../core/state/auth_provider.dart';
 import '../collection/collection_screen.dart';
 import '../documentator/documentator_screen.dart';
 import '../installer/installer_screen.dart';
+import '../manager/manager_screen.dart';
 import '../sales_executive/sales_exec_screen.dart';
 import '../subsidy/subsidy_screen.dart';
 import '../tele_sales/tele_sales_screen.dart';
+import '../tele_sales/website_data_screen.dart';
 import 'admin_models.dart';
 
 class AdminDrawer extends StatelessWidget {
@@ -42,19 +44,18 @@ class AdminDrawer extends StatelessWidget {
               child: Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    padding: const EdgeInsets.all(2),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B),
-                      borderRadius: BorderRadius.circular(12),
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      'Z',
-                      style: TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontWeight: FontWeight.w900,
-                        fontSize: 20,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/branding/ztrack_logo.png',
+                        width: 42,
+                        height: 42,
+                        fit: BoxFit.contain,
                       ),
                     ),
                   ),
@@ -106,6 +107,7 @@ class AdminDrawer extends StatelessWidget {
                   _buildModuleItem(context, AdminSection.employees),
                   _buildModuleItem(context, AdminSection.inventory),
                   _buildModuleItem(context, AdminSection.leads),
+                  _buildModuleItem(context, AdminSection.websiteData),
                   _buildModuleItem(context, AdminSection.projects),
                   _buildModuleItem(context, AdminSection.quotations),
                   _buildModuleItem(context, AdminSection.kycVault),
@@ -113,6 +115,13 @@ class AdminDrawer extends StatelessWidget {
 
                   const SizedBox(height: 12),
                   const _SectionHeader('TELE-SALES'),
+                  _buildWorkspaceTile(
+                    context,
+                    title: 'Data from Website',
+                    icon: Icons.public_rounded,
+                    routeName: AppRoutes.teleSalesWebsiteData,
+                    builder: () => const WebsiteDataScreen(),
+                  ),
                   _buildWorkspaceTile(
                     context,
                     title: 'Lead Queue & Visits',
@@ -147,6 +156,16 @@ class AdminDrawer extends StatelessWidget {
                     routeName: AppRoutes.salesExecutiveHome,
                     routeArguments: 1,
                     builder: () => const SalesExecScreen(initialTabIndex: 1),
+                  ),
+
+                  const SizedBox(height: 8),
+                  const _SectionHeader('OPERATIONS MANAGER'),
+                  _buildWorkspaceTile(
+                    context,
+                    title: 'Operations Manager Queue',
+                    icon: Icons.manage_accounts_rounded,
+                    routeName: AppRoutes.managerQueue,
+                    builder: () => const ManagerQueueScreen(),
                   ),
 
                   const SizedBox(height: 8),

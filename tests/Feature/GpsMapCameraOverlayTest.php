@@ -115,17 +115,52 @@ class GpsMapCameraOverlayTest extends TestCase
         $subsidyUser = User::where('sub_role', 'subsidy_team')->firstOrFail();
         $admin = User::where('role', 'admin')->firstOrFail();
 
+        $teleSupervisor = User::create([
+            'name' => 'GPS Tele Supervisor',
+            'email' => 'tele.sup.gps@ztrack.test',
+            'phone' => '9876500911',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'GPS Exec Supervisor',
+            'email' => 'exec.sup.gps@ztrack.test',
+            'phone' => '9876500912',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'GPS Card Consumer',
             'phone' => '9876509988',
             'address' => 'Plot 18, Sector 62, Noida',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
 
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
+
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', null);
+
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 
@@ -195,6 +230,14 @@ class GpsMapCameraOverlayTest extends TestCase
             'location_map_url' => 'https://maps.google.com/?q=28.628100,77.365100',
         ]);
 
+        // Manager assigns Installer before Installer uploads serial & proof photos
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $installer->id,
+        ])->assertOk();
+
         // 5. Installer Equipment Serial + Proof upload store location_map_url
         Sanctum::actingAs($installer);
         $panelSku = InventoryItem::where('category', 'solar_panel')->firstOrFail();
@@ -231,6 +274,7 @@ class GpsMapCameraOverlayTest extends TestCase
         ]);
 
         // 6. Documentator, Admin & Subsidy endpoints all expose location_map_url
+        Project::findOrFail($projectId)->update(['documentator_id' => $documentator->id]);
         Sanctum::actingAs($documentator);
         $this->getJson("/api/documentator/projects/{$projectId}")
             ->assertOk()
@@ -313,17 +357,51 @@ class GpsMapCameraOverlayTest extends TestCase
         $installer = User::where('sub_role', 'installer')->firstOrFail();
         $teleSales = User::where('sub_role', 'tele_sales')->firstOrFail();
 
+        $teleSupervisor = User::create([
+            'name' => 'TS Sup Timestamp',
+            'email' => 'tele.sup.ts@ztrack.test',
+            'phone' => '9876500921',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'Exec Sup Timestamp',
+            'email' => 'exec.sup.ts@ztrack.test',
+            'phone' => '9876500922',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Time Stamp Consumer',
             'phone' => '9876501122',
             'address' => 'Wrong Saved Address, Old City',
             'pincode' => '110001',
             'capacity_kw' => 3.00,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
 
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
+
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk();
+
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 

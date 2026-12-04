@@ -142,7 +142,7 @@ class _InstallerSerialScanScreenState extends State<InstallerSerialScanScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ApiClient.extractErrorMessage(e)), backgroundColor: Colors.red[700]),
+          SnackBar(content: Text(ApiClient.extractErrorMessage(e, bilingual: true)), backgroundColor: Colors.red[700]),
         );
       }
     } finally {
@@ -248,7 +248,7 @@ class _InstallerSerialScanScreenState extends State<InstallerSerialScanScreen> {
         );
     } catch (e) {
       if (mounted) {
-        final msg = ApiClient.extractErrorMessage(e);
+        final msg = ApiClient.extractErrorMessage(e, bilingual: true);
         setState(() => _errorMsg = msg);
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()

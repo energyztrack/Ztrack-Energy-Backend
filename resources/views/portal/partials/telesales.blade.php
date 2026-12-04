@@ -1,3 +1,136 @@
+<!-- Tele-Sales: Data from Website (Shared Pool with Atomic Claim Lock) -->
+<section x-show="tab === 'telesales_website_data'" x-cloak class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h2 class="text-xl font-bold text-slate-900">Data from Website</h2>
+            <p class="text-xs text-slate-500">Live public inquiry pool. Click <strong>Select / Claim Lead</strong> to atomically lock a consumer before calling so two agents never call the same lead.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" @click="tsTab='current'; switchTab('telesales_leads')" class="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+                Go to Current / My Leads (<span x-text="tsCounts.current"></span>)
+            </button>
+            <button type="button" @click="loadTsWebsiteData(pagination.tsWebsiteData.current_page || 1)" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold hover:bg-slate-50">
+                Refresh
+            </button>
+        </div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button type="button" @click="tsWebsiteFilters.occupancy='all'; loadTsWebsiteData(1)"
+                    :class="tsWebsiteFilters.occupancy==='all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'"
+                    class="px-3 py-1.5 rounded-xl font-bold">
+                All (<span x-text="tsWebsiteCounts.total"></span>)
+            </button>
+            <button type="button" @click="tsWebsiteFilters.occupancy='unclaimed'; loadTsWebsiteData(1)"
+                    :class="tsWebsiteFilters.occupancy==='unclaimed' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'"
+                    class="px-3 py-1.5 rounded-xl font-bold">
+                Unclaimed / Available (<span x-text="tsWebsiteCounts.unclaimed"></span>)
+            </button>
+            <button type="button" @click="tsWebsiteFilters.occupancy='occupied'; loadTsWebsiteData(1)"
+                    :class="tsWebsiteFilters.occupancy==='occupied' ? 'bg-amber-500 text-slate-950' : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'"
+                    class="px-3 py-1.5 rounded-xl font-bold">
+                Occupied (<span x-text="tsWebsiteCounts.occupied"></span>)
+            </button>
+            <button type="button" @click="tsWebsiteFilters.occupancy='mine'; loadTsWebsiteData(1)"
+                    :class="tsWebsiteFilters.occupancy==='mine' ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'"
+                    class="px-3 py-1.5 rounded-xl font-bold">
+                Claimed by Me (<span x-text="tsWebsiteCounts.my_claimed"></span>)
+            </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <input type="text" x-model="tsWebsiteFilters.search" @input.debounce.400ms="loadTsWebsiteData(1)" placeholder="Search name, phone, remark..." class="border rounded-xl px-3 py-1.5 text-xs bg-white min-w-[200px]">
+            <input type="text" x-model="tsWebsiteFilters.pincode" @input.debounce.400ms="loadTsWebsiteData(1)" placeholder="Pincode" maxlength="6" class="border rounded-xl px-3 py-1.5 text-xs bg-white w-28">
+        </div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b">
+                <tr>
+                    <th class="p-3">Serial #</th>
+                    <th class="p-3">Consumer</th>
+                    <th class="p-3">Phone</th>
+                    <th class="p-3">Address &amp; Pincode</th>
+                    <th class="p-3">Capacity &amp; Plan</th>
+                    <th class="p-3">Remark</th>
+                    <th class="p-3">Submitted Date</th>
+                    <th class="p-3">Occupancy Status</th>
+                    <th class="p-3 text-right">Action</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-if="tsWebsiteLeads.length === 0">
+                    <tr>
+                        <td colspan="9" class="p-8 text-center text-sm text-slate-500">No website inquiries match this filter.</td>
+                    </tr>
+                </template>
+                <template x-for="l in tsWebsiteLeads" :key="l.id">
+                    <tr :class="l.is_occupied ? 'bg-slate-50/70' : 'hover:bg-amber-50/30'">
+                        <td class="p-3 font-mono text-xs font-bold text-slate-700" x-text="'#' + l.serial_no"></td>
+                        <td class="p-3">
+                            <div class="font-bold text-slate-900" x-text="l.consumer_name"></div>
+                            <div class="font-mono text-[11px] text-amber-700" x-text="l.reference_no"></div>
+                        </td>
+                        <td class="p-3 text-xs font-mono">
+                            <a :href="'tel:' + l.phone" class="text-blue-700 font-semibold hover:underline" x-text="l.phone"></a>
+                        </td>
+                        <td class="p-3 text-xs max-w-[240px]">
+                            <div class="text-slate-700" x-text="l.address"></div>
+                            <div class="font-mono text-[11px] text-slate-500 mt-0.5" x-text="'PIN: ' + l.pincode"></div>
+                        </td>
+                        <td class="p-3 text-xs">
+                            <div class="font-bold text-slate-900" x-text="l.capacity_kw + ' kW'"></div>
+                            <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                  :class="l.payment_mode === 'post_connection' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                                  x-text="l.payment_mode === 'post_connection' ? 'Pay After Conn.' : 'Pre-Payment'"></span>
+                        </td>
+                        <td class="p-3 text-xs text-slate-700 max-w-[220px]" x-text="l.remark || '-'"></td>
+                        <td class="p-3 text-xs font-mono text-slate-600" x-text="formatDateTime(l.submitted_at || l.created_at)"></td>
+                        <td class="p-3 text-xs">
+                            <template x-if="!l.is_occupied">
+                                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                    Available
+                                </span>
+                            </template>
+                            <template x-if="l.is_occupied">
+                                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold"
+                                      :class="l.is_claimed_by_me ? 'bg-indigo-100 text-indigo-800' : 'bg-amber-100 text-amber-900'"
+                                      x-text="'Occupied by: ' + (l.occupied_by_name || l.tele_sales?.name || 'Employee')"></span>
+                            </template>
+                        </td>
+                        <td class="p-3 text-right whitespace-nowrap">
+                            <template x-if="!l.is_occupied">
+                                <button type="button"
+                                        @click="claimTsWebsiteLead(l)"
+                                        :disabled="claimingWebsiteLeadId === l.id"
+                                        class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold shadow-sm disabled:opacity-50">
+                                    <span x-text="claimingWebsiteLeadId === l.id ? 'Claiming...' : 'Select / Claim Lead'"></span>
+                                </button>
+                            </template>
+                            <template x-if="l.is_occupied && l.is_claimed_by_me">
+                                <div class="inline-flex items-center gap-1.5">
+                                    <button type="button"
+                                            @click="openTsLeadDetail(l.id)"
+                                            class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+                                        Open Lead
+                                    </button>
+                                </div>
+                            </template>
+                            <template x-if="l.is_occupied && !l.is_claimed_by_me">
+                                <button type="button" disabled class="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-500 text-xs font-semibold cursor-not-allowed">
+                                    Locked
+                                </button>
+                            </template>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'tsWebsiteData', 'loader' => 'loadTsWebsiteData'])
+</section>
+
 <!-- Tele-Sales Lead Queue -->
 <section x-show="tab === 'telesales_leads'" x-cloak class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -7,8 +140,13 @@
                 <button @click="switchTsTab('current')"
                         :class="tsTab==='current' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'"
                         class="px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5">
-                    <span>Current / New</span>
+                    <span>Current / My Leads</span>
                     <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="tsTab==='current' ? 'bg-amber-500 text-slate-950' : 'bg-slate-100 text-slate-700'" x-text="tsCounts.current"></span>
+                </button>
+                <button @click="switchTab('telesales_website_data')"
+                        class="px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-900 hover:bg-sky-100">
+                    <span>Data from Website</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-sky-600 text-white" x-text="tsWebsiteCounts.unclaimed"></span>
                 </button>
                 <button @click="switchTsTab('follow_up')"
                         :class="tsTab==='follow_up' ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'"
@@ -56,11 +194,20 @@
                         <span class="font-mono text-xs font-bold text-amber-700" x-text="l.reference_no"></span>
                         <h3 class="font-bold text-slate-900" x-text="l.consumer_name"></h3>
                         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                              :class="l.source === 'website_form' ? 'bg-sky-100 text-sky-800' : 'bg-purple-100 text-purple-800'"
+                              x-text="l.source === 'website_form' ? 'Website Inquiry' : 'Direct Call'"></span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
                               :class="l.payment_mode === 'post_connection' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
                               x-text="l.capacity_kw + ' kW (' + (l.payment_mode==='post_connection' ? 'Pay After Conn.' : 'Pre-Payment') + ')'"></span>
                         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700" x-text="l.current_stage"></span>
+                        <span x-show="isSupervisor" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                              :class="l.tele_sales_id ? 'bg-indigo-100 text-indigo-800' : 'bg-orange-100 text-orange-800'"
+                              x-text="l.tele_sales?.name ? ('Member: ' + l.tele_sales.name) : 'Unassigned (Supervisor)'"></span>
                     </div>
-                    <p class="text-xs text-slate-600" x-text="l.phone + ' | Pincode: ' + l.pincode + ' | Conn: ' + (l.connection_type || 'domestic') + ' | ' + l.address"></p>
+                    <p class="text-xs text-slate-600" x-text="l.phone + ' | Pincode: ' + l.pincode + ' | Conn: ' + (l.connection_type || 'residential') + ' | ' + l.address"></p>
+                    <p x-show="l.remark" class="text-xs text-amber-800 bg-amber-50/70 border border-amber-200/80 rounded-lg px-2.5 py-1 inline-block">
+                        <strong>Website Remark:</strong> <span x-text="l.remark"></span>
+                    </p>
                     <p x-show="l.next_follow_up_at || l.follow_up_remarks" class="text-xs text-blue-700 font-medium">
                         <span x-show="l.next_follow_up_at" x-text="'Next Follow-Up: ' + formatDate(l.next_follow_up_at)"></span>
                         <span x-show="l.follow_up_remarks" x-text="(l.next_follow_up_at ? ' • ' : '') + l.follow_up_remarks"></span>
@@ -73,16 +220,25 @@
                     </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
+                    <div x-show="isSupervisor" class="flex items-center gap-1.5">
+                        <select x-model="supervisorAssignSelections['ts_' + l.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+                            <option value="">Assign Member...</option>
+                            <template x-for="m in supervisorMembers" :key="m.id">
+                                <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                            </template>
+                        </select>
+                        <button type="button" @click="supervisorAssignLead(l.id, null, 'ts_' + l.id)" :disabled="supervisorAssigningKey === ('ts_' + l.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">Assign</button>
+                    </div>
                     <a :href="'/telesales/leads/' + l.id" @click.prevent="openTsLeadDetail(l.id)" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold hover:bg-slate-200">View Lead</a>
                     <button @click="openQuoteModal(l)" class="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Generate Quote</button>
                     <button x-show="!['closed', 'lost'].includes(l.current_stage)" @click="openTsFollowUpModal(l)" class="px-3 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold hover:bg-blue-100">Log Follow-Up</button>
                     <template x-if="canAssignVisit(l)">
-                        <button @click="openAssignModal(l)" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Assign Visit</button>
+                        <button @click="forwardLeadToSales(l)" :disabled="forwardingLeadId === l.id" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50" x-text="forwardingLeadId === l.id ? 'Forwarding...' : 'Forward to Sales Executive Team'"></button>
                     </template>
                     <template x-if="!canAssignVisit(l)">
                         <span class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5">
                             <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                            <span x-text="l.sales_executive?.name ? ('Assigned: ' + l.sales_executive.name + (l.scheduled_visit_date ? ' (' + formatDate(l.scheduled_visit_date) + ')' : '')) : ('Active Stage: ' + l.current_stage)"></span>
+                            <span x-text="l.sales_executive?.name ? ('Assigned: ' + l.sales_executive.name + (l.scheduled_visit_date ? ' (' + formatDate(l.scheduled_visit_date) + ')' : '')) : (l.current_stage === 'visit_assigned' ? 'Forwarded to Sales Exec Team (Pending Assignment)' : ('Active Stage: ' + l.current_stage))"></span>
                         </span>
                     </template>
                 </div>
@@ -97,7 +253,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <h2 class="text-xl font-bold text-slate-900">Follow-Ups &amp; Reverted Queue</h2>
-            <p class="text-xs text-slate-500">Sorted by next follow-up date (earliest first). Assign Visit is re-enabled on all follow-up leads.</p>
+            <p class="text-xs text-slate-500">Sorted by next follow-up date (earliest first). Forward to Sales Executive Team is re-enabled on all follow-up leads.</p>
         </div>
         <div class="flex flex-wrap gap-2">
             <input type="text" x-model="tsFilters.search" @input.debounce.400ms="loadTsFollowUps(1)" placeholder="Search name/phone..." class="border rounded-xl px-3 py-1.5 text-xs bg-white">
@@ -117,6 +273,9 @@
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="font-mono text-xs font-bold text-amber-700" x-text="l.reference_no"></span>
                         <h3 class="font-bold text-slate-900" x-text="l.consumer_name"></h3>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                              :class="l.source === 'website_form' ? 'bg-sky-100 text-sky-800' : 'bg-purple-100 text-purple-800'"
+                              x-text="l.source === 'website_form' ? 'Website Inquiry' : 'Direct Call'"></span>
                         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800" x-text="l.current_stage"></span>
                         <span x-show="l.next_follow_up_at" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900" x-text="'Follow-Up: ' + formatDate(l.next_follow_up_at)"></span>
                     </div>
@@ -127,10 +286,19 @@
                     </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
+                    <div x-show="isSupervisor" class="flex items-center gap-1.5">
+                        <select x-model="supervisorAssignSelections['ts_' + l.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+                            <option value="">Assign Member...</option>
+                            <template x-for="m in supervisorMembers" :key="m.id">
+                                <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                            </template>
+                        </select>
+                        <button type="button" @click="supervisorAssignLead(l.id, null, 'ts_' + l.id)" :disabled="supervisorAssigningKey === ('ts_' + l.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold">Assign</button>
+                    </div>
                     <a :href="'/telesales/leads/' + l.id" @click.prevent="openTsLeadDetail(l.id)" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold hover:bg-slate-200">View Lead</a>
                     <button @click="openQuoteModal(l)" class="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Generate Quote</button>
                     <button @click="openTsFollowUpModal(l)" class="px-3 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold hover:bg-blue-100">Update Follow-Up</button>
-                    <button x-show="canAssignVisit(l)" @click="openAssignModal(l)" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">Assign Visit</button>
+                    <button x-show="canAssignVisit(l)" @click="forwardLeadToSales(l)" :disabled="forwardingLeadId === l.id" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50" x-text="forwardingLeadId === l.id ? 'Forwarding...' : 'Forward to Sales Executive Team'"></button>
                     <button @click="markLeadLost(l)" class="px-2.5 py-2 rounded-xl bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100">Mark Lost</button>
                 </div>
             </div>
@@ -188,10 +356,9 @@
             <div>
                 <label class="font-semibold block mb-1">Connection Type</label>
                 <select x-model="directLeadModal.connection_type" class="w-full border rounded-xl px-2 py-2" :class="directLeadModal.errors?.connection_type ? 'border-red-400 bg-red-50/40' : ''">
-                    <option value="domestic">Domestic</option>
+                    <option value="residential">Residential</option>
                     <option value="commercial">Commercial</option>
-                    <option value="single_phase">Single Phase</option>
-                    <option value="three_phase">Three Phase</option>
+                    <option value="rwa_society">RWA/Society</option>
                 </select>
                 <p x-show="directLeadModal.errors?.connection_type" x-text="directLeadModal.errors?.connection_type?.[0]" class="text-[11px] text-red-600 mt-1"></p>
             </div>
@@ -232,7 +399,12 @@
     <div class="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 my-auto max-h-[90vh] overflow-y-auto shadow-xl" x-show="tsDetailModal.lead">
         <div class="flex justify-between items-start border-b pb-3">
             <div>
-                <span class="font-mono text-xs font-bold text-amber-700" x-text="tsDetailModal.lead?.reference_no"></span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-xs font-bold text-amber-700" x-text="tsDetailModal.lead?.reference_no"></span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                          :class="tsDetailModal.lead?.source === 'website_form' ? 'bg-sky-100 text-sky-800' : 'bg-purple-100 text-purple-800'"
+                          x-text="tsDetailModal.lead?.source === 'website_form' ? 'Website Inquiry' : 'Direct Call'"></span>
+                </div>
                 <h3 class="font-bold text-lg text-slate-900" x-text="tsDetailModal.lead?.consumer_name"></h3>
                 <p class="text-xs text-slate-500" x-text="(tsDetailModal.lead?.phone || '') + ' | Pincode: ' + (tsDetailModal.lead?.pincode || '') + ' | Stage: ' + (tsDetailModal.lead?.current_stage || '')"></p>
             </div>
@@ -248,6 +420,7 @@
             <div><strong>System / Connection:</strong> <span x-text="(tsDetailModal.lead?.system_type || '') + ' / ' + (tsDetailModal.lead?.connection_type || '')"></span></div>
             <div><strong>Assigned Exec &amp; Visit Date:</strong> <span x-text="tsDetailModal.lead?.sales_executive?.name ? (tsDetailModal.lead.sales_executive.name + (tsDetailModal.lead?.scheduled_visit_date ? ' (' + formatDate(tsDetailModal.lead.scheduled_visit_date) + ')' : '')) : 'Not assigned yet'"></span></div>
             <div class="sm:col-span-2"><strong>Address:</strong> <span x-text="tsDetailModal.lead?.address"></span></div>
+            <div class="sm:col-span-2" x-show="tsDetailModal.lead?.remark"><strong>Website Remark:</strong> <span x-text="tsDetailModal.lead?.remark"></span></div>
         </div>
         @include('portal.partials.edit_form', ['kindExpr' => "'tsLead'"])
         <div class="space-y-2 text-xs" x-show="(tsDetailModal.lead?.quotations || []).length > 0">
@@ -268,12 +441,12 @@
             <button @click="tsDetailModal.open=false; openQuoteModal(tsDetailModal.lead)" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Generate Quote</button>
             <button x-show="tsDetailModal.lead && !['closed', 'lost'].includes(tsDetailModal.lead.current_stage)" @click="tsDetailModal.open=false; openTsFollowUpModal(tsDetailModal.lead)" class="px-4 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold">Log Follow-Up</button>
             <template x-if="canAssignVisit(tsDetailModal.lead)">
-                <button @click="tsDetailModal.open=false; openAssignModal(tsDetailModal.lead)" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Assign Visit</button>
+                <button @click="forwardLeadToSales(tsDetailModal.lead)" :disabled="forwardingLeadId === tsDetailModal.lead?.id" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold disabled:opacity-50" x-text="forwardingLeadId === tsDetailModal.lead?.id ? 'Forwarding...' : 'Forward to Sales Executive Team'"></button>
             </template>
             <template x-if="tsDetailModal.lead && !canAssignVisit(tsDetailModal.lead)">
                 <span class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5">
                     <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                    <span x-text="tsDetailModal.lead?.sales_executive?.name ? ('Visit Assigned: ' + tsDetailModal.lead.sales_executive.name + (tsDetailModal.lead?.scheduled_visit_date ? ' • ' + formatDate(tsDetailModal.lead.scheduled_visit_date) : '')) : ('Stage: ' + (tsDetailModal.lead?.current_stage || ''))"></span>
+                    <span x-text="tsDetailModal.lead?.sales_executive?.name ? ('Visit Assigned: ' + tsDetailModal.lead.sales_executive.name + (tsDetailModal.lead?.scheduled_visit_date ? ' • ' + formatDate(tsDetailModal.lead.scheduled_visit_date) : '')) : (tsDetailModal.lead?.current_stage === 'visit_assigned' ? 'Forwarded to Sales Exec Team (Pending Assignment)' : ('Stage: ' + (tsDetailModal.lead?.current_stage || '')))"></span>
                 </span>
             </template>
         </div>
@@ -301,33 +474,7 @@
             </div>
             <div><label class="text-xs font-semibold">Remarks *</label><textarea x-model="tsFollowUpModal.remarks" required rows="3" placeholder="Customer discussion notes..." class="w-full border rounded-xl px-3 py-2"></textarea></div>
         </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">Save Follow-Up &amp; Enable Re-Assignment</button>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm">Save Follow-Up &amp; Enable Re-Forwarding</button>
     </form>
-</div>
-
-<!-- Assign Visit Modal -->
-<div x-show="assignModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 my-auto shadow-xl">
-        <div class="flex justify-between items-center">
-            <h3 class="font-bold text-lg">Assign Visit (Pincode <span x-text="assignModal.lead?.pincode"></span>)</h3>
-            <button @click="assignModal.open=false" class="text-slate-400 font-bold">&times;</button>
-        </div>
-        <div class="space-y-3 text-sm">
-            <div>
-                <label class="text-xs font-semibold">Available Sales Executives</label>
-                <select x-model="assignModal.sales_executive_id" class="w-full border rounded-xl px-3 py-2 mt-1">
-                    <template x-for="se in assignModal.executives" :key="se.id">
-                        <option :value="se.id" x-text="`${se.name} (${se.remaining_slots}/${se.max_daily_visits} slots left)`"></option>
-                    </template>
-                </select>
-                <p x-show="(assignModal.executives || []).length === 0" class="text-xs text-red-600 mt-1">No active Sales Executive is assigned to pincode <span x-text="assignModal.lead?.pincode"></span>.</p>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-                <div><label class="text-xs font-semibold">Visit Date</label><input type="date" x-model="assignModal.scheduled_visit_date" class="w-full border rounded-xl px-3 py-2"></div>
-                <div><label class="text-xs font-semibold">Time Slot</label><input type="text" x-model="assignModal.visit_slot" class="w-full border rounded-xl px-3 py-2"></div>
-            </div>
-        </div>
-        <button @click="submitAssignVisit()" :disabled="!assignModal.sales_executive_id" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-sm disabled:opacity-50">Confirm Visit &amp; Send Push</button>
-    </div>
 </div>
 @endpush

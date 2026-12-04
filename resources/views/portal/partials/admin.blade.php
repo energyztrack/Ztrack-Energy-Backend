@@ -70,9 +70,10 @@
         <input type="text" x-model="empForm.name" placeholder="Full Name" required class="border rounded-xl px-3 py-2 text-sm">
         <input type="email" x-model="empForm.email" placeholder="Work Email" class="border rounded-xl px-3 py-2 text-sm">
         <input type="text" x-model="empForm.phone" placeholder="10-digit Phone" required class="border rounded-xl px-3 py-2 text-sm">
-        <select x-model="empForm.sub_role" class="border rounded-xl px-3 py-2 text-sm">
+        <select x-model="empForm.sub_role" @change="if (!canBeSupervisor(empForm.sub_role)) empForm.is_supervisor = false" class="border rounded-xl px-3 py-2 text-sm">
             <option value="tele_sales">Tele-Sales</option>
             <option value="sales_executive">Sales Executive</option>
+            <option value="manager">Manager</option>
             <option value="installer">Installer</option>
             <option value="documentator">Documentator</option>
             <option value="subsidy_team">Subsidy Team</option>
@@ -81,25 +82,46 @@
         <input type="text" x-model="empForm.pincodes_csv" placeholder="Pincodes CSV (201301,110001)" class="border rounded-xl px-3 py-2 text-sm">
         <input type="number" x-model="empForm.max_daily_visits" placeholder="Max Daily Visits" class="border rounded-xl px-3 py-2 text-sm">
         <input type="text" x-model="empForm.pin_code" maxlength="4" placeholder="4-digit Installer PIN (opt)" class="border rounded-xl px-3 py-2 text-sm">
-        <button type="submit" class="bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold hover:bg-slate-800">+ Add Employee</button>
+        <input type="password" x-model="empForm.password" placeholder="Login Password (min 8)" required class="border rounded-xl px-3 py-2 text-sm">
+        <label x-show="canBeSupervisor(empForm.sub_role)" x-cloak class="inline-flex items-center gap-2 border rounded-xl px-3 py-2 text-xs font-semibold bg-slate-50 cursor-pointer sm:col-span-2">
+            <input type="checkbox" x-model="empForm.is_supervisor" class="rounded border-slate-300 text-amber-600 focus:ring-amber-500">
+            <span>Is Department Supervisor (sees full team stage + assigns members)</span>
+        </label>
+        <div x-show="empForm.sub_role === 'manager'" x-cloak class="inline-flex items-center gap-2 border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold bg-amber-50 text-amber-900 sm:col-span-2">
+            <span>Acts as Supervisor for the Installers team</span>
+        </div>
+        <button type="submit" class="bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold hover:bg-slate-800 sm:col-span-2">+ Add Employee</button>
     </form>
 
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <table class="w-full text-sm text-left">
             <thead class="bg-slate-50 text-xs uppercase text-slate-500">
                 <tr>
-                    <th class="p-3">ID / Code</th><th class="p-3">Name</th><th class="p-3">Team Role</th><th class="p-3">Phone</th><th class="p-3">Pincodes</th><th class="p-3">Visits Assigned</th>
+                    <th class="p-3">ID / Code</th><th class="p-3">Name &amp; Login</th><th class="p-3">Team Role</th><th class="p-3">Phone</th><th class="p-3">Pincodes</th><th class="p-3">Visits Assigned</th><th class="p-3">Action</th>
                 </tr>
             </thead>
             <tbody class="divide-y">
                 <template x-for="emp in employees" :key="emp.id">
                     <tr>
                         <td class="p-3 font-mono text-xs" x-text="(emp.employee_profile?.employee_code || emp.custom_id)"></td>
-                        <td class="p-3 font-medium" x-text="emp.name"></td>
-                        <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs bg-slate-100 font-semibold" x-text="emp.sub_role || emp.role"></span></td>
+                        <td class="p-3">
+                            <div class="font-medium text-slate-900" x-text="emp.name"></div>
+                            <div class="text-[11px] text-slate-500" x-text="emp.email || 'Phone/PIN login'"></div>
+                        </td>
+                        <td class="p-3">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="px-2 py-0.5 rounded-full text-xs bg-slate-100 font-semibold" x-text="emp.sub_role || emp.role"></span>
+                                <span x-show="emp.is_supervisor && canBeSupervisor(emp.sub_role)" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">Supervisor</span>
+                                <span x-show="emp.sub_role === 'manager'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-200">Installers Supervisor</span>
+                                <span x-show="emp.is_active === false" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">Inactive</span>
+                            </div>
+                        </td>
                         <td class="p-3 text-xs" x-text="emp.phone"></td>
                         <td class="p-3 text-xs font-mono" x-text="(emp.assigned_pincodes||[]).join(', ')"></td>
                         <td class="p-3 text-xs font-bold" x-text="emp.total_visits_assigned ?? 0"></td>
+                        <td class="p-3">
+                            <button type="button" @click="openEditEmployee(emp)" class="px-2.5 py-1 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit</button>
+                        </td>
                     </tr>
                 </template>
             </tbody>
@@ -213,6 +235,7 @@
                 <option value="follow_up">Follow-Up</option>
                 <option value="tele_follow_up">Tele Follow-Up</option>
                 <option value="visit_assigned">Visit Assigned</option>
+                <option value="manager_review">Manager Review</option>
                 <option value="installers_onsite">Installers Onsite</option>
                 <option value="documentation">Documentation</option>
                 <option value="subsidy_processing">Subsidy Processing</option>
@@ -254,6 +277,153 @@
         </table>
     </div>
     @include('portal.partials.pagination', ['key' => 'adminLeads', 'loader' => 'loadAdminLeads'])
+</section>
+
+<!-- Admin Website Form Data Monitor & Excel Export -->
+<section x-show="tab === 'admin_website_data'" x-cloak class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h2 class="text-xl font-bold text-slate-900">Website Form Data Monitor</h2>
+            <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-800 font-bold">Total: <span x-text="adminWebsiteCounts.total"></span></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">Unclaimed: <span x-text="adminWebsiteCounts.unclaimed"></span></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">Occupied: <span x-text="adminWebsiteCounts.occupied"></span></span>
+                <span class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">Showing: <span x-text="adminWebsiteCounts.showing_total"></span></span>
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button"
+                    @click="downloadAdminWebsiteExcel('xlsx')"
+                    :disabled="adminWebsiteExporting"
+                    class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50 inline-flex items-center gap-1.5">
+                <span x-text="adminWebsiteExporting ? 'Preparing Excel...' : 'Download Excel (.xlsx)'"></span>
+            </button>
+            <button type="button"
+                    @click="downloadAdminWebsiteExcel('csv')"
+                    :disabled="adminWebsiteExporting"
+                    class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold disabled:opacity-50">
+                Download CSV
+            </button>
+        </div>
+    </div>
+
+    <!-- Filters & Serial Row Range Selector -->
+    <form @submit.prevent="loadAdminWebsiteData(1)" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-sm">
+        <div class="grid sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">Occupancy Status</label>
+                <select x-model="adminWebsiteFilters.occupancy" @change="loadAdminWebsiteData(1)" class="w-full border rounded-xl px-2.5 py-2 bg-white">
+                    <option value="all">All Website Leads</option>
+                    <option value="unclaimed">Unclaimed / Available</option>
+                    <option value="occupied">Occupied / Assigned</option>
+                </select>
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">Tele-Sales Employee</label>
+                <select x-model="adminWebsiteFilters.tele_sales_id" @change="loadAdminWebsiteData(1)" class="w-full border rounded-xl px-2.5 py-2 bg-white">
+                    <option value="">All Tele-Sales Agents</option>
+                    <template x-for="ag in adminWebsiteAgents" :key="ag.id">
+                        <option :value="String(ag.id)" x-text="ag.name + (ag.custom_id ? ' (' + ag.custom_id + ')' : '')"></option>
+                    </template>
+                </select>
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">From Date</label>
+                <input type="date" x-model="adminWebsiteFilters.date_from" @change="loadAdminWebsiteData(1)" class="w-full border rounded-xl px-2.5 py-2 bg-white">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">To Date</label>
+                <input type="date" x-model="adminWebsiteFilters.date_to" @change="loadAdminWebsiteData(1)" class="w-full border rounded-xl px-2.5 py-2 bg-white">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">Pincode</label>
+                <input type="text" x-model="adminWebsiteFilters.pincode" @input.debounce.400ms="loadAdminWebsiteData(1)" placeholder="e.g. 244302" maxlength="6" class="w-full border rounded-xl px-2.5 py-2 bg-white">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-600 mb-1">Search</label>
+                <input type="text" x-model="adminWebsiteFilters.search" @input.debounce.400ms="loadAdminWebsiteData(1)" placeholder="Name, phone, remark..." class="w-full border rounded-xl px-2.5 py-2 bg-white">
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+            <div class="flex flex-wrap items-end gap-2">
+                <div>
+                    <label class="block font-semibold text-slate-600 mb-1">Serial Row From (#)</label>
+                    <input type="number" min="1" x-model="adminWebsiteFilters.from" placeholder="1" class="w-24 border rounded-xl px-2.5 py-1.5 bg-white font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-600 mb-1">Serial Row To (#)</label>
+                    <input type="number" min="1" x-model="adminWebsiteFilters.to" placeholder="10" class="w-24 border rounded-xl px-2.5 py-1.5 bg-white font-mono">
+                </div>
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">Apply Filters &amp; Range</button>
+                <button type="button" @click="applyAdminWebsiteQuickRange(1, 10)" class="px-3 py-2 rounded-xl bg-amber-100 text-amber-900 font-bold hover:bg-amber-200">Rows 1 to 10</button>
+                <button type="button" @click="resetAdminWebsiteFilters()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200">Reset</button>
+            </div>
+            <div class="text-[11px] text-slate-500">
+                <span x-show="adminWebsiteFilters.from || adminWebsiteFilters.to" x-text="'Slicing rows #' + (adminWebsiteFilters.from || 1) + ' to #' + (adminWebsiteFilters.to || ((Number(adminWebsiteFilters.from || 1)) + 9)) + ' for table & Excel export'"></span>
+            </div>
+        </div>
+    </form>
+
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b">
+                <tr>
+                    <th class="p-3">Serial #</th>
+                    <th class="p-3">Consumer Name</th>
+                    <th class="p-3">Phone</th>
+                    <th class="p-3">Address</th>
+                    <th class="p-3">Pincode</th>
+                    <th class="p-3">Capacity kW</th>
+                    <th class="p-3">Remark</th>
+                    <th class="p-3">Submitted At</th>
+                    <th class="p-3">Occupied / Called By</th>
+                    <th class="p-3">Stage</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y">
+                <template x-if="adminWebsiteLeads.length === 0">
+                    <tr>
+                        <td colspan="10" class="p-8 text-center text-sm text-slate-500">No website form entries match these filters.</td>
+                    </tr>
+                </template>
+                <template x-for="l in adminWebsiteLeads" :key="l.id">
+                    <tr class="hover:bg-slate-50/70">
+                        <td class="p-3 font-mono text-xs font-bold text-slate-700" x-text="'#' + l.serial_no"></td>
+                        <td class="p-3">
+                            <div class="font-bold text-slate-900" x-text="l.consumer_name"></div>
+                            <div class="font-mono text-[11px] text-amber-700" x-text="l.reference_no"></div>
+                        </td>
+                        <td class="p-3 text-xs font-mono" x-text="l.phone"></td>
+                        <td class="p-3 text-xs text-slate-700 max-w-[240px]" x-text="l.address"></td>
+                        <td class="p-3 text-xs font-mono" x-text="l.pincode"></td>
+                        <td class="p-3 text-xs">
+                            <div class="font-bold" x-text="l.capacity_kw + ' kW'"></div>
+                            <div class="text-[10px] text-slate-500" x-text="l.payment_mode === 'post_connection' ? 'Post-Conn' : 'Pre-Pay'"></div>
+                        </td>
+                        <td class="p-3 text-xs text-slate-700 max-w-[220px]" x-text="l.remark || '-'"></td>
+                        <td class="p-3 text-xs font-mono text-slate-600" x-text="formatDateTime(l.submitted_at || l.created_at)"></td>
+                        <td class="p-3 text-xs">
+                            <template x-if="l.occupied_by_name || l.tele_sales?.name">
+                                <div>
+                                    <span class="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900"
+                                          x-text="'Occupied by: ' + (l.occupied_by_name || l.tele_sales?.name)"></span>
+                                    <div x-show="l.claimed_at" class="text-[10px] font-mono text-slate-500 mt-0.5" x-text="'Claimed: ' + formatDateTime(l.claimed_at)"></div>
+                                </div>
+                            </template>
+                            <template x-if="!l.occupied_by_name && !l.tele_sales?.name">
+                                <span class="inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Unassigned</span>
+                            </template>
+                        </td>
+                        <td class="p-3 text-xs">
+                            <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold" x-text="l.current_stage"></span>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+    </div>
+    @include('portal.partials.pagination', ['key' => 'adminWebsiteData', 'loader' => 'loadAdminWebsiteData'])
 </section>
 
 <!-- Admin Projects -->
@@ -307,6 +477,7 @@
                 <div class="text-[11px] text-slate-600 grid sm:grid-cols-2 gap-1 pt-1">
                     <div>Tele-Sales: <strong x-text="p.tele_sales?.name || 'Unassigned'"></strong></div>
                     <div>Sales Exec: <strong x-text="p.sales_executive?.name || 'Unassigned'"></strong></div>
+                    <div>Manager: <strong x-text="p.manager?.name || 'Unassigned'"></strong></div>
                     <div>Installer: <strong x-text="p.installer?.name || 'Unassigned'"></strong></div>
                     <div>Documentator: <strong x-text="p.documentator?.name || 'Unassigned'"></strong></div>
                     <div>Subsidy: <strong x-text="p.subsidy_team?.name || 'Unassigned'"></strong></div>
@@ -531,6 +702,15 @@
                 </select>
             </div>
             <div>
+                <label class="font-semibold block mb-1">Operations Manager</label>
+                <select x-model="assignProjectModal.manager_id" class="w-full border rounded-xl px-3 py-2">
+                    <option value="">-- Unassigned --</option>
+                    <template x-for="emp in employeesForRole('manager')" :key="emp.id">
+                        <option :value="String(emp.id)" :selected="String(emp.id) === assignProjectModal.manager_id" x-text="emp.name"></option>
+                    </template>
+                </select>
+            </div>
+            <div>
                 <label class="font-semibold block mb-1">Installer</label>
                 <select x-model="assignProjectModal.installer_id" class="w-full border rounded-xl px-3 py-2">
                     <option value="">-- Unassigned --</option>
@@ -568,6 +748,74 @@
             </div>
         </div>
         <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800">Save Team Assignments</button>
+    </form>
+</div>
+
+<!-- Admin Employee Edit Modal -->
+<div x-show="editEmpModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+    <form @submit.prevent="saveEditEmployee()" class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 my-auto shadow-xl text-xs">
+        <div class="flex justify-between items-center border-b pb-3">
+            <h3 class="font-bold text-base text-slate-900">Edit Employee &amp; Supervisor Role</h3>
+            <button type="button" @click="editEmpModal.open=false" class="text-slate-400 font-bold text-xl">&times;</button>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-3">
+            <div>
+                <label class="font-semibold block mb-1">Full Name *</label>
+                <input type="text" x-model="editEmpModal.name" required class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Phone *</label>
+                <input type="text" x-model="editEmpModal.phone" required class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Work Email</label>
+                <input type="email" x-model="editEmpModal.email" class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Department Role</label>
+                <select x-model="editEmpModal.sub_role" @change="if (!canBeSupervisor(editEmpModal.sub_role)) editEmpModal.is_supervisor = false" :disabled="editEmpModal.role !== 'employee'" class="w-full border rounded-xl px-3 py-2">
+                    <option value="tele_sales">Tele-Sales</option>
+                    <option value="sales_executive">Sales Executive</option>
+                    <option value="manager">Manager</option>
+                    <option value="installer">Installer</option>
+                    <option value="documentator">Documentator</option>
+                    <option value="subsidy_team">Subsidy Team</option>
+                    <option value="collection_team">Collection Team</option>
+                </select>
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Assigned Pincodes (CSV)</label>
+                <input type="text" x-model="editEmpModal.pincodes_csv" class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Max Daily Visits</label>
+                <input type="number" x-model="editEmpModal.max_daily_visits" class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">Reset Password (optional)</label>
+                <input type="password" x-model="editEmpModal.password" placeholder="Leave blank to keep" class="w-full border rounded-xl px-3 py-2">
+            </div>
+            <div>
+                <label class="font-semibold block mb-1">New 4-Digit PIN (optional)</label>
+                <input type="text" x-model="editEmpModal.pin_code" maxlength="4" placeholder="e.g. 1234" class="w-full border rounded-xl px-3 py-2">
+            </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 pt-1">
+            <label x-show="editEmpModal.role === 'employee' && canBeSupervisor(editEmpModal.sub_role)" x-cloak class="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input type="checkbox" x-model="editEmpModal.is_supervisor" class="rounded border-slate-300 text-amber-600">
+                <span>Is Department Supervisor</span>
+            </label>
+            <div x-show="editEmpModal.role === 'employee' && editEmpModal.sub_role === 'manager'" x-cloak class="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                Acts as Supervisor for the Installers team
+            </div>
+            <label class="inline-flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                <input type="checkbox" x-model="editEmpModal.is_active" class="rounded border-slate-300 text-emerald-600">
+                <span>Active Account</span>
+            </label>
+        </div>
+        <button type="submit" :disabled="editEmpModal.saving" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 disabled:opacity-50">
+            <span x-text="editEmpModal.saving ? 'Saving...' : 'Save Changes'"></span>
+        </button>
     </form>
 </div>
 
@@ -781,6 +1029,27 @@
                     @include('portal.partials.edit_form', ['kindExpr' => "'projSubsidy'"])
                 </div>
             </template>
+            <!-- 60-Second Wiring Connection Video Proof -->
+            <template x-if="projectDetailModal.media?.wiring_video_r2_url">
+                <div class="rounded-xl border border-amber-300 p-3 bg-amber-50/40 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-bold text-slate-900">Wiring Connection Video (60s Max)</div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <template x-if="projectDetailModal.media?.wiring_video_location_map_url">
+                                <a :href="projectDetailModal.media.wiring_video_location_map_url" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
+                            </template>
+                            <a :href="projectDetailModal.media.wiring_video_download_url || resolveMediaUrl(projectDetailModal.media.wiring_video_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
+                        </div>
+                    </div>
+                    <video controls playsinline preload="metadata" class="w-full max-h-64 rounded-xl bg-black border border-slate-300" :src="resolveMediaUrl(projectDetailModal.media.wiring_video_r2_url)"></video>
+                    <div class="text-[11px] text-slate-600" x-show="projectDetailModal.media?.wiring_video_captured_at">
+                        Captured At: <strong x-text="formatDate(projectDetailModal.media.wiring_video_captured_at)"></strong>
+                        <span x-show="projectDetailModal.media?.wiring_video_lat !== null && projectDetailModal.media?.wiring_video_lng !== null"
+                              x-text="' • GPS: ' + projectDetailModal.media.wiring_video_lat + ', ' + projectDetailModal.media.wiring_video_lng"></span>
+                    </div>
+                </div>
+            </template>
+
             <div>
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div class="font-bold text-slate-700">Installer Geo-Tagged Proofs (<span x-text="(projectDetailModal.media?.installer_proofs || []).length"></span>)</div>

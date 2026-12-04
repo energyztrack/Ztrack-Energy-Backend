@@ -257,10 +257,12 @@ class InventoryDeductionIntegrityTest extends TestCase
         $this->assertSame(0, $netChange);
     }
 
-    public function test_sales_exec_installer_selector_sorted_by_workload_and_required_on_forward(): void
+    public function test_manager_installer_selector_sorted_by_workload_and_sales_exec_forwards_to_manager(): void
     {
         $teleSales = User::where('sub_role', 'tele_sales')->firstOrFail();
         $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
 
         $installerA = $this->makeInstaller('Team Alpha', 'alpha@ztrack.test', '9111000001', 'INST-A', true);
         $installerB = $this->makeInstaller('Team Beta', 'beta@ztrack.test', '9111000002', 'INST-B', true);
@@ -278,18 +280,22 @@ class InventoryDeductionIntegrityTest extends TestCase
         $this->makeProject($installerC->id, 'documentation', 'undergoing', '2005');
         $this->makeProject($installerC->id, 'installers_onsite', 'completed', '2006');
 
+        // Sales Exec no longer has installer selector endpoint
         Sanctum::actingAs($salesExec);
-        $listRes = $this->getJson('/api/executive/installers/available')->assertOk();
+        $this->getJson('/api/executive/installers/available')->assertStatus(404);
+
+        Sanctum::actingAs($manager);
+        $listRes = $this->getJson('/api/manager/installers/available')->assertOk();
         $list = $listRes->json('data.installers');
 
         $ids = array_column($list, 'id');
         $this->assertNotContains($installerD->id, $ids);
 
-        // Non-decreasing active_installations_count
+        // Non-decreasing active_projects_count
         $prevCount = -1;
         foreach ($list as $row) {
-            $this->assertGreaterThanOrEqual($prevCount, $row['active_installations_count']);
-            $prevCount = $row['active_installations_count'];
+            $this->assertGreaterThanOrEqual($prevCount, $row['active_projects_count']);
+            $prevCount = $row['active_projects_count'];
         }
 
         $posB = array_search($installerB->id, $ids, true);
@@ -308,18 +314,53 @@ class InventoryDeductionIntegrityTest extends TestCase
         $this->assertSame(0, $byId[$installerB->id]['active_installations_count']);
         $this->assertSame(1, $byId[$installerC->id]['active_installations_count']);
 
-        // Forward flow: Inquiry -> Assign Visit -> Selfie -> Step 1 -> Step 2
+        // Forward flow: Inquiry -> Assign Visit -> Selfie -> Step 1 -> Step 2 (creates project in manager_review without installer_id)
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Selector Flow Consumer',
             'phone' => '9876501122',
             'address' => 'Sector 50, Noida',
             'pincode' => '201301',
             'capacity_kw' => 4.0,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
 
+        $teleSupervisor = User::create([
+            'name' => 'Inv Tele Supervisor',
+            'email' => 'tele.sup.inv@ztrack.test',
+            'phone' => '9876501191',
+            'password' => Hash::make('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'Inv Exec Supervisor',
+            'email' => 'exec.sup.inv@ztrack.test',
+            'phone' => '9876501192',
+            'password' => Hash::make('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
+
         Sanctum::actingAs($teleSales);
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', null);
+
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
         ])->assertOk();
 
@@ -330,7 +371,6 @@ class InventoryDeductionIntegrityTest extends TestCase
             'longitude' => 77.3300,
         ], ['Accept' => 'application/json'])->assertOk();
 
-        // Step 1 only succeeds without installer_id
         $this->post("/api/executive/visits/{$leadId}/submit-assessment", [
             'roof_type' => 'rcc_flat',
             'latitude' => 28.5800,
@@ -350,39 +390,50 @@ class InventoryDeductionIntegrityTest extends TestCase
             'longitude' => 77.3300,
         ];
 
-        // Missing installer_id -> 422
-        $this->post("/api/executive/visits/{$leadId}/submit-agreement", $agreementBase, ['Accept' => 'application/json'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('installer_id');
-
-        // Non-installer user -> 422
-        $this->post("/api/executive/visits/{$leadId}/submit-agreement", array_merge($agreementBase, [
-            'installer_id' => $salesExec->id,
-        ]), ['Accept' => 'application/json'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('installer_id');
-
-        // Valid installer B -> 201
-        $agreeRes = $this->post("/api/executive/visits/{$leadId}/submit-agreement", array_merge($agreementBase, [
-            'installer_id' => $installerB->id,
-        ]), ['Accept' => 'application/json'])
+        $agreeRes = $this->post("/api/executive/visits/{$leadId}/submit-agreement", $agreementBase, ['Accept' => 'application/json'])
             ->assertCreated()
+            ->assertJsonPath('data.project.installer_id', null)
+            ->assertJsonPath('data.project.current_stage', 'manager_review')
+            ->assertJsonPath('data.project.active_team', 'manager');
+
+        $projectId = (int) $agreeRes->json('data.project.id');
+
+        // Manager validates & dispatches installer
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('installer_id');
+
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $salesExec->id,
+        ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('installer_id');
+
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $installerB->id,
+        ])
+            ->assertOk()
             ->assertJsonPath('data.project.installer_id', $installerB->id)
+            ->assertJsonPath('data.project.manager_id', $manager->id)
             ->assertJsonPath('data.project.current_stage', 'installers_onsite')
             ->assertJsonPath('data.project.active_team', 'installer');
 
         $this->assertDatabaseHas('projects', [
-            'id' => $agreeRes->json('data.project.id'),
+            'id' => $projectId,
+            'manager_id' => $manager->id,
             'installer_id' => $installerB->id,
             'current_stage' => 'installers_onsite',
             'active_team' => 'installer',
         ]);
     }
 
-    public function test_batch_inventory_quantities_deducts_atomically_and_rolls_back_on_insufficient_stock(): void
+    public function test_manager_batch_inventory_quantities_deducts_atomically_and_rolls_back_on_insufficient_stock(): void
     {
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
         $installer = User::where('sub_role', 'installer')->firstOrFail();
-        $project = $this->makeProject($installer->id, 'installers_onsite', 'upcoming', '3001');
+        $project = $this->makeProject($installer->id, 'manager_review', 'upcoming', '3001');
 
         $panelItem = InventoryItem::where('category', 'solar_panel')->firstOrFail();
         $wireItem = InventoryItem::where('category', 'dc_wire')->firstOrFail();
@@ -395,10 +446,16 @@ class InventoryDeductionIntegrityTest extends TestCase
         Cache::put('ztrack:admin:overview:v1', ['stale' => true], 60);
         Cache::put('admin_overview_kpis', ['stale' => true], 60);
 
+        // Installer route is removed (404)
         Sanctum::actingAs($installer);
+        $this->postJson("/api/installer/projects/{$project->id}/inventory-quantities", [
+            'items' => [['inventory_item_id' => $panelItem->id, 'quantity_used' => 6]],
+        ])->assertStatus(404);
+
+        Sanctum::actingAs($manager);
 
         // Over-stock on second item must reject entire batch with 422 naming the out-of-stock item and deduct nothing
-        $this->postJson("/api/installer/projects/{$project->id}/inventory-quantities", [
+        $this->postJson("/api/manager/projects/{$project->id}/inventory-quantities", [
             'items' => [
                 ['inventory_item_id' => $panelItem->id, 'quantity_used' => 6],
                 ['inventory_item_id' => $acdbItem->id, 'quantity_used' => $acdbStart + 5],
@@ -412,7 +469,7 @@ class InventoryDeductionIntegrityTest extends TestCase
         $this->assertDatabaseMissing('inventory_transactions', ['project_id' => $project->id]);
 
         // Valid multi-item batch depletes all items atomically and clears admin KPI caches
-        $this->postJson("/api/installer/projects/{$project->id}/inventory-quantities", [
+        $this->postJson("/api/manager/projects/{$project->id}/inventory-quantities", [
             'items' => [
                 ['inventory_item_id' => $panelItem->id, 'quantity_used' => 6],
                 ['inventory_item_id' => $wireItem->id, 'quantity_used' => 50],
@@ -430,18 +487,25 @@ class InventoryDeductionIntegrityTest extends TestCase
 
         $this->assertDatabaseHas('inventory_transactions', [
             'project_id' => $project->id,
+            'user_id' => $manager->id,
             'inventory_item_id' => $panelItem->id,
-            'transaction_type' => 'installer_out',
+            'transaction_type' => 'manager_material_issue',
             'quantity_change' => -6,
         ]);
         $this->assertDatabaseHas('inventory_transactions', [
             'project_id' => $project->id,
+            'user_id' => $manager->id,
             'inventory_item_id' => $wireItem->id,
-            'transaction_type' => 'installer_out',
+            'transaction_type' => 'manager_material_issue',
             'quantity_change' => -50,
         ]);
 
-        // showProject returns the exact dynamic Solar Panel count for InstallerBarcodeScreen
+        // Manager assigns installer and Installer showProject reads the exact Solar Panel count issued by Manager
+        $this->postJson("/api/manager/projects/{$project->id}/assign-installer", [
+            'installer_id' => $installer->id,
+        ])->assertOk();
+
+        Sanctum::actingAs($installer);
         $this->getJson("/api/installer/projects/{$project->id}")
             ->assertOk()
             ->assertJsonPath('data.solar_panel_quantity_taken', 6);
@@ -449,6 +513,8 @@ class InventoryDeductionIntegrityTest extends TestCase
 
     public function test_split_three_item_barcode_scanner_saves_serials_without_double_deduction(): void
     {
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
         $installer = User::where('sub_role', 'installer')->firstOrFail();
         $project = $this->makeProject($installer->id, 'installers_onsite', 'undergoing', '3002');
         $otherProject = $this->makeProject($installer->id, 'installers_onsite', 'undergoing', '3003');
@@ -457,16 +523,17 @@ class InventoryDeductionIntegrityTest extends TestCase
         $inverterItem = InventoryItem::where('category', 'solar_inverter')->firstOrFail();
         $loggerItem = InventoryItem::where('category', 'data_logger')->firstOrFail();
 
-        Sanctum::actingAs($installer);
-
-        // Part 1: Log quantities taken
-        $this->postJson("/api/installer/projects/{$project->id}/inventory-quantities", [
+        // Part 1: Manager issues warehouse material quantities
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$project->id}/inventory-quantities", [
             'items' => [
                 ['inventory_item_id' => $panelItem->id, 'quantity_used' => 6],
                 ['inventory_item_id' => $inverterItem->id, 'quantity_used' => 1],
                 ['inventory_item_id' => $loggerItem->id, 'quantity_used' => 1],
             ],
         ])->assertCreated();
+
+        Sanctum::actingAs($installer);
 
         $panelBalAfterPart1 = (int) $panelItem->fresh()->available_quantity;
         $invBalAfterPart1 = (int) $inverterItem->fresh()->available_quantity;
@@ -522,6 +589,8 @@ class InventoryDeductionIntegrityTest extends TestCase
 
     public function test_dedicated_installer_serials_endpoint_and_documentator_admin_lookup_visibility(): void
     {
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
         $installer = User::where('sub_role', 'installer')->firstOrFail();
         $documentator = User::where('sub_role', 'documentator')->firstOrFail();
         $admin = User::where('role', 'admin')->firstOrFail();
@@ -534,16 +603,17 @@ class InventoryDeductionIntegrityTest extends TestCase
         $inverterItem = InventoryItem::where('category', 'solar_inverter')->firstOrFail();
         $loggerItem = InventoryItem::where('category', 'data_logger')->firstOrFail();
 
-        Sanctum::actingAs($installer);
-
-        // Button 1 flow: deduct quantities once via /inventory-quantities
-        $this->postJson("/api/installer/projects/{$project->id}/inventory-quantities", [
+        // Manager issues materials once via /api/manager/projects/{id}/inventory-quantities
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$project->id}/inventory-quantities", [
             'items' => [
                 ['inventory_item_id' => $panelItem->id, 'quantity_used' => 3],
                 ['inventory_item_id' => $inverterItem->id, 'quantity_used' => 1],
                 ['inventory_item_id' => $loggerItem->id, 'quantity_used' => 1],
             ],
         ])->assertCreated();
+
+        Sanctum::actingAs($installer);
 
         $panelStockAfterInv = (int) $panelItem->fresh()->available_quantity;
         $invStockAfterInv = (int) $inverterItem->fresh()->available_quantity;
@@ -597,7 +667,11 @@ class InventoryDeductionIntegrityTest extends TestCase
         $this->getJson('/api/admin/serials/DLG-3OPT-01')->assertStatus(403);
 
         // Documentator sees all 3 groups cleanly in DocumentatorProjectResource
-        $project->update(['current_stage' => 'documentation', 'active_team' => 'documentator']);
+        $project->update([
+            'current_stage' => 'documentation',
+            'active_team' => 'documentator',
+            'documentator_id' => $documentator->id,
+        ]);
         Sanctum::actingAs($documentator);
         $this->getJson("/api/documentator/projects/{$project->id}")
             ->assertOk()

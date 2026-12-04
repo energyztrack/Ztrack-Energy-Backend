@@ -30,49 +30,6 @@ class SalesExecutiveController extends Controller
     ) {}
 
     /**
-     * GET /api/executive/installers/available
-     * List active installer teams sorted by lowest active installation workload first.
-     */
-    public function availableInstallers(Request $request)
-    {
-        $installers = User::with('employeeProfile')
-            ->active()
-            ->bySubRole('installer')
-            ->withCount([
-                'installerProjects as upcoming_count' => fn ($q) => $q
-                    ->where('current_stage', 'installers_onsite')
-                    ->where('status', 'upcoming'),
-                'installerProjects as undergoing_count' => fn ($q) => $q
-                    ->where('current_stage', 'installers_onsite')
-                    ->where('status', 'undergoing'),
-            ])
-            ->get()
-            ->map(function (User $u) {
-                $upcoming = (int) ($u->upcoming_count ?? 0);
-                $undergoing = (int) ($u->undergoing_count ?? 0);
-
-                return [
-                    'id' => $u->id,
-                    'name' => $u->name,
-                    'employee_code' => $u->employeeProfile?->employee_code,
-                    'phone' => $u->phone,
-                    'active_installations_count' => $upcoming + $undergoing,
-                    'upcoming_count' => $upcoming,
-                    'undergoing_count' => $undergoing,
-                ];
-            })
-            ->sortBy([
-                ['active_installations_count', 'asc'],
-                ['name', 'asc'],
-            ])
-            ->values();
-
-        return $this->apiSuccess([
-            'installers' => $installers,
-        ], 'Available installation teams fetched (lowest workload first).');
-    }
-
-    /**
      * GET /api/executive/visits — Assigned site visits (tab=assigned) or follow-up history (tab=follow_up).
      */
     public function assignedVisits(Request $request)
@@ -84,7 +41,19 @@ class SalesExecutiveController extends Controller
         $baseQuery = Lead::query();
 
         if (!$user->isAdmin()) {
-            $baseQuery->where('sales_executive_id', $user->id);
+            if ($user->isSupervisor() && $user->sub_role === 'sales_executive') {
+                if ($request->filled('sales_executive_id')) {
+                    $baseQuery->where('sales_executive_id', $request->sales_executive_id);
+                } else {
+                    $baseQuery->where(function ($q) use ($user) {
+                        $q->where('sales_executive_id', $user->id)
+                            ->orWhere('current_stage', 'visit_assigned')
+                            ->orWhereIn('current_stage', Lead::FOLLOW_UP_STAGES);
+                    });
+                }
+            } else {
+                $baseQuery->where('sales_executive_id', $user->id);
+            }
         } elseif ($request->filled('sales_executive_id')) {
             $baseQuery->where('sales_executive_id', $request->sales_executive_id);
         }
@@ -112,6 +81,7 @@ class SalesExecutiveController extends Controller
         ];
 
         $relations = [
+            'salesExecutive:id,custom_id,name,phone',
             'quotations:id,lead_id,quote_number,generated_stage,capacity_kw,net_payable,pdf_r2_url,created_at',
             'latestSiteVisit:site_visits.id,site_visits.lead_id,site_visits.sales_executive_id,site_visits.executive_selfie_r2_url,site_visits.visit_lat,site_visits.visit_lng,site_visits.latitude,site_visits.longitude,site_visits.location_map_url,site_visits.stamped_at,site_visits.visited_at,site_visits.visit_outcome',
             'latestFollowUp:lead_follow_ups.id,lead_follow_ups.lead_id,lead_follow_ups.callback_date,lead_follow_ups.reason,lead_follow_ups.remarks,lead_follow_ups.status,lead_follow_ups.created_at',
@@ -179,6 +149,7 @@ class SalesExecutiveController extends Controller
     public function showVisit(Request $request, int $leadId)
     {
         $lead = Lead::with([
+            'salesExecutive:id,custom_id,name,phone',
             'quotations',
             'latestSiteVisit',
             'latestFollowUp',
@@ -435,7 +406,7 @@ class SalesExecutiveController extends Controller
             'mobile' => $digitsPhone,
             'address' => $lead->address,
             'ca_number' => $lead->siteAssessmentForm?->ca_number ?: $lead->ca_number,
-            'state' => $lead->state ?: 'UP',
+            'state' => $lead->state ?: 'Delhi',
             'quoteFor' => $lead->property_type ?: 'RESIDENTIAL',
             'systemType' => $lead->system_type ?: 'On-Grid',
             'capacity' => $capacity,
@@ -479,7 +450,7 @@ class SalesExecutiveController extends Controller
 
         $teleSales = $lead->tele_sales_id
             ? User::find($lead->tele_sales_id)
-            : User::active()->bySubRole('tele_sales')->first();
+            : null;
 
         $followUp = DB::transaction(function () use ($lead, $request, $validated, $teleSales, $callbackDate, $nextFollowUpAt) {
             $lockedLead = Lead::where('id', $lead->id)->lockForUpdate()->firstOrFail();
@@ -524,6 +495,18 @@ class SalesExecutiveController extends Controller
         if ($teleSales) {
             $this->fcm->notifyUser(
                 $teleSales,
+                'Lead Reverted for Follow-Up',
+                "{$lead->consumer_name} ({$lead->reference_no}) reverted by {$request->user()->name}. Callback: {$callbackDate}.",
+                [
+                    'lead_id' => $lead->id,
+                    'follow_up_id' => $followUp->id,
+                    'callback_date' => $callbackDate,
+                    'type' => 'follow_up',
+                ]
+            );
+        } else {
+            $this->fcm->notifySupervisors(
+                'tele_sales',
                 'Lead Reverted for Follow-Up',
                 "{$lead->consumer_name} ({$lead->reference_no}) reverted by {$request->user()->name}. Callback: {$callbackDate}.",
                 [
@@ -597,7 +580,7 @@ class SalesExecutiveController extends Controller
             'site_consumer_name' => 'nullable|string|max:255',
             'site_phone' => 'nullable|string|regex:/^[0-9]{10,15}$/',
             'site_address' => 'nullable|string|max:1000',
-            'site_connection_type' => 'nullable|in:single_phase,three_phase,domestic,commercial',
+            'site_connection_type' => 'nullable|in:residential,commercial,rwa_society',
 
             // Exact Ztrack Site Assessment Form Fields
             'date_of_dev_done' => 'nullable|date',
@@ -643,13 +626,13 @@ class SalesExecutiveController extends Controller
             'consumer_signature_image' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
             'consumer_signature_base64' => 'nullable|string',
             'total_value' => 'nullable|numeric|min:0',
-            'installer_id' => $this->installerIdRule(),
+            'manager_id' => $this->managerIdRule(),
             'approved_quote_id' => 'nullable|exists:quotations,id',
         ];
 
         $validated = $request->validate(
             $isCombinedLegacySubmission ? array_merge($assessmentRules, $kycRules) : $assessmentRules,
-            $isCombinedLegacySubmission ? $this->installerIdMessages() : []
+            $isCombinedLegacySubmission ? $this->managerIdMessages() : []
         );
 
         $customFields = $validated['custom_fields_json'] ?? [];
@@ -767,7 +750,7 @@ class SalesExecutiveController extends Controller
             $onsiteConsumerData,
             [
                 'total_value' => $validated['total_value'] ?? null,
-                'installer_id' => (int) $validated['installer_id'],
+                'manager_id' => !empty($validated['manager_id']) ? (int) $validated['manager_id'] : null,
                 'approved_quote_id' => $validated['approved_quote_id'] ?? null,
                 'custom_fields_json' => $customFields ?: null,
             ]
@@ -786,14 +769,14 @@ class SalesExecutiveController extends Controller
             'has_site_assessment' => true,
             'has_vendor_agreement' => true,
             'vendor_agreement_submitted' => true,
-        ], "Project {$result['project']->project_code} created (installers_onsite) and pushed to Installers.", 201);
+        ], "Project {$result['project']->project_code} created (manager_review) and submitted for Manager review.", 201);
     }
 
     /**
      * POST /api/executive/visits/{leadId}/submit-agreement
      * Step 2 (Sequential Gate): Requires Step 1 Site Assessment Form saved in DB,
      * uploads Vendor-Customer Agreement & KYC files to R2, generates Discrepancy PDF if needed,
-     * creates Project (installers_onsite) & notifies Installer.
+     * creates Project (manager_review) & notifies Manager.
      */
     public function submitAgreement(Request $request, int $leadId)
     {
@@ -846,11 +829,11 @@ class SalesExecutiveController extends Controller
             'site_consumer_name' => 'nullable|string|max:255',
             'site_phone' => 'nullable|string|regex:/^[0-9]{10,15}$/',
             'site_address' => 'nullable|string|max:1000',
-            'site_connection_type' => 'nullable|in:single_phase,three_phase,domestic,commercial',
+            'site_connection_type' => 'nullable|in:residential,commercial,rwa_society',
             'total_value' => 'nullable|numeric|min:0',
-            'installer_id' => $this->installerIdRule(),
+            'manager_id' => $this->managerIdRule(),
             'approved_quote_id' => 'nullable|exists:quotations,id',
-        ], $this->installerIdMessages());
+        ], $this->managerIdMessages());
 
         if (
             !$request->hasFile('consumer_signature_image')
@@ -890,7 +873,7 @@ class SalesExecutiveController extends Controller
             $onsiteConsumerData,
             [
                 'total_value' => $validated['total_value'] ?? null,
-                'installer_id' => (int) $validated['installer_id'],
+                'manager_id' => !empty($validated['manager_id']) ? (int) $validated['manager_id'] : null,
                 'approved_quote_id' => $validated['approved_quote_id'] ?? null,
             ]
         );
@@ -908,7 +891,7 @@ class SalesExecutiveController extends Controller
             'has_site_assessment' => true,
             'has_vendor_agreement' => true,
             'vendor_agreement_submitted' => true,
-        ], "Vendor-Customer Agreement submitted. Project {$result['project']->project_code} pushed to Installers.", 201);
+        ], "Vendor-Customer Agreement submitted. Project {$result['project']->project_code} forwarded for Manager review.", 201);
     }
 
     private function serializeVisitLead(Lead $lead, ?Request $request = null): array
@@ -1079,25 +1062,24 @@ class SalesExecutiveController extends Controller
         ];
     }
 
-    private function installerIdRule(): array
+    private function managerIdRule(): array
     {
         return [
-            'required',
+            'nullable',
             'integer',
             Rule::exists('users', 'id')->where(
                 fn ($q) => $q
                     ->where('role', 'employee')
-                    ->where('sub_role', 'installer')
+                    ->where('sub_role', 'manager')
                     ->where('is_active', true)
             ),
         ];
     }
 
-    private function installerIdMessages(): array
+    private function managerIdMessages(): array
     {
         return [
-            'installer_id.required' => 'Select an Installation Team before forwarding to Installers.',
-            'installer_id.exists' => 'Selected user is not an active Installer team.',
+            'manager_id.exists' => 'Selected user is not an active Manager.',
         ];
     }
 
@@ -1107,7 +1089,17 @@ class SalesExecutiveController extends Controller
             return;
         }
 
-        if ($lead->sales_executive_id && (int) $lead->sales_executive_id !== (int) $user->id) {
+        if ($user->isSupervisor() && $user->sub_role === 'sales_executive') {
+            if (
+                (int) $lead->sales_executive_id === (int) $user->id
+                || in_array($lead->current_stage, array_merge(['visit_assigned'], Lead::FOLLOW_UP_STAGES), true)
+            ) {
+                return;
+            }
+            abort(403, 'This site visit is not in your department stage or assigned to you.');
+        }
+
+        if (!$lead->sales_executive_id || (int) $lead->sales_executive_id !== (int) $user->id) {
             abort(403, 'This site visit is not assigned to you.');
         }
     }

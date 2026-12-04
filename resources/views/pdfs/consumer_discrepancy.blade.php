@@ -18,9 +18,21 @@
     </style>
 </head>
 <body>
+@php $brandLogoSrc = \App\Services\PdfDocumentService::brandLogoDataUri(); @endphp
     <div class="banner">
-        <h1>CONSUMER DETAIL DISCREPANCY REPORT (FOR DOCUMENTATION TEAM)</h1>
-        <p>Lead Reference: {{ $lead->reference_no }} @if($project) | Project Code: {{ $project->project_code }} @endif</p>
+        <table style="width: 100%; border-collapse: collapse; margin: 0;">
+            <tr>
+                @if($brandLogoSrc)
+                    <td style="width: 46px; border: none; padding: 0 10px 0 0; vertical-align: middle;">
+                        <img src="{{ $brandLogoSrc }}" alt="Ztrack Energy Logo" style="width: 38px; height: 38px; border-radius: 6px; background-color: #ffffff; padding: 2px;">
+                    </td>
+                @endif
+                <td style="border: none; padding: 0; vertical-align: middle;">
+                    <h1>CONSUMER DETAIL DISCREPANCY REPORT (FOR DOCUMENTATION TEAM)</h1>
+                    <p>Lead Reference: {{ $lead->reference_no }} @if($project) | Project Code: {{ $project->project_code }} @endif</p>
+                </td>
+            </tr>
+        </table>
     </div>
 
     <div class="meta">

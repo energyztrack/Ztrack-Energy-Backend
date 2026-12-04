@@ -43,7 +43,10 @@ class SubRoleMiddleware
         }
 
         return response()->json([
-            'message' => 'Unauthorized — Access restricted to team: ' . implode(', ', $allowed),
+            'status' => false,
+            'success' => false,
+            'message' => 'You do not have permission to perform this action.',
+            'data' => null,
         ], 403);
     }
 }

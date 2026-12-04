@@ -8,12 +8,14 @@ use App\Http\Controllers\Api\ForgotPasswordController;
 use App\Http\Controllers\Api\FormEditController;
 use App\Http\Controllers\Api\InstallerController;
 use App\Http\Controllers\Api\LeadController;
+use App\Http\Controllers\Api\ManagerController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\QuotationController;
 use App\Http\Controllers\Api\ResetPasswordController;
 use App\Http\Controllers\Api\SalesExecutiveController;
 use App\Http\Controllers\Api\SubsidyController;
 use App\Http\Controllers\Api\SuperAdminController;
+use App\Http\Controllers\Api\SupervisorController;
 use Illuminate\Support\Facades\Route;
 
 // ================= 1. PUBLIC & AUTHENTICATION ROUTES =================
@@ -122,6 +124,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Supporting Admin Browsers
         Route::get('/leads', [AdminController::class, 'leads']);
+        Route::get('/website-data', [AdminController::class, 'websiteData']);
+        Route::get('/website-data/export', [AdminController::class, 'exportWebsiteData']);
+        Route::get('/website-data/export-url', [AdminController::class, 'websiteDataExportUrl']);
         Route::get('/quotations', [AdminController::class, 'quotations']);
         Route::delete('/quotations/{id}', [QuotationController::class, 'destroy']);
         Route::get('/kyc-vault', [AdminController::class, 'kycVault']);
@@ -131,13 +136,16 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // ================= 3. TELE-SALES ROUTES =================
     Route::prefix('telesales')->middleware('sub_role:tele_sales')->group(function () {
+        Route::get('/website-data', [LeadController::class, 'websiteData']);
+        Route::post('/website-data/{id}/claim', [LeadController::class, 'claimWebsiteData']);
         Route::get('/leads', [LeadController::class, 'index']);
         Route::post('/leads', [LeadController::class, 'storeDirect']);
         Route::get('/leads/{id}', [LeadController::class, 'show']);
         Route::put('/leads/{id}', [LeadController::class, 'update']);
         Route::post('/leads/{id}/quotation', [LeadController::class, 'generateQuotation']);
         Route::get('/executives/available', [LeadController::class, 'availableExecutives']);
-        Route::post('/leads/{id}/assign-visit', [LeadController::class, 'assignVisit']);
+        Route::post('/leads/{id}/forward-to-sales', [LeadController::class, 'forwardToSales']);
+        Route::post('/leads/{id}/assign-visit', [LeadController::class, 'forwardToSales']);
         Route::post('/leads/{id}/follow-up', [LeadController::class, 'logFollowUp']);
         Route::get('/follow-ups', [LeadController::class, 'revertedFollowUps']);
         Route::put('/follow-ups/{followUp}', [LeadController::class, 'handleFollowUp']);
@@ -145,7 +153,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // ================= 4. SALES EXECUTIVE ROUTES =================
     Route::prefix('executive')->middleware('sub_role:sales_executive')->group(function () {
-        Route::get('/installers/available', [SalesExecutiveController::class, 'availableInstallers']);
         Route::get('/visits', [SalesExecutiveController::class, 'assignedVisits']);
         Route::get('/visits/{leadId}', [SalesExecutiveController::class, 'showVisit']);
         Route::post('/visits/{leadId}/validate-selfie', [SalesExecutiveController::class, 'validateSelfie']);
@@ -156,15 +163,35 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/visits/{leadId}/submit-agreement', [SalesExecutiveController::class, 'submitAgreement']);
     });
 
+    // ================= 4B. OPERATIONS MANAGER ROUTES =================
+    Route::prefix('manager')->middleware('sub_role:manager')->group(function () {
+        Route::get('/projects', [ManagerController::class, 'indexProjects']);
+        Route::get('/projects/{id}', [ManagerController::class, 'showProject']);
+        Route::post('/projects/{id}/inventory-quantities', [ManagerController::class, 'storeInventoryQuantities']);
+        Route::put('/projects/{id}/inventory-quantities/{transactionId}', [ManagerController::class, 'updateInventoryQuantity']);
+        Route::delete('/projects/{id}/inventory-quantities/{transactionId}', [ManagerController::class, 'destroyInventoryQuantity']);
+        Route::get('/installers/available', [ManagerController::class, 'availableInstallers']);
+        Route::post('/projects/{id}/assign-installer', [ManagerController::class, 'assignInstaller']);
+    });
+
     // ================= 5. INSTALLER ROUTES =================
     Route::prefix('installer')->middleware('sub_role:installer')->group(function () {
         Route::get('/projects', [InstallerController::class, 'assignedProjects']);
         Route::get('/projects/{id}', [InstallerController::class, 'showProject']);
-        Route::post('/projects/{id}/inventory-quantities', [InstallerController::class, 'submitInventoryQuantities']);
+        Route::post('/projects/{id}/unavailable', [InstallerController::class, 'markUnavailable']);
+        Route::post('/projects/{id}/mark-unavailable', [InstallerController::class, 'markUnavailable']);
         Route::post('/projects/{id}/serials', [InstallerController::class, 'storeSerials']);
         Route::post('/projects/{id}/equipment-serials', [InstallerController::class, 'storeEquipmentSerials']);
         Route::post('/projects/{id}/proofs/{proofCode}', [InstallerController::class, 'uploadProof']);
+        Route::post('/projects/{id}/wiring-video', [InstallerController::class, 'uploadWiringVideo']);
         Route::post('/projects/{id}/forward-to-documentation', [InstallerController::class, 'forwardToDocumentation']);
+    });
+
+    // ================= 5B. DEPARTMENT SUPERVISOR ROUTES =================
+    Route::prefix('supervisor')->group(function () {
+        Route::get('/members', [SupervisorController::class, 'availableMembers']);
+        Route::post('/projects/{id}/assign-member', [SupervisorController::class, 'assignMember']);
+        Route::post('/leads/{id}/assign-member', [SupervisorController::class, 'assignLeadMember']);
     });
 
     // ================= 6. DOCUMENTATOR, SUBSIDY & COLLECTION ROUTES =================

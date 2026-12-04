@@ -68,7 +68,7 @@ final class EditPermissions
         }
 
         return in_array((string) $lead->current_stage, self::TELESALES_LEAD_STAGES, true)
-            && (!$lead->tele_sales_id || (int) $lead->tele_sales_id === (int) $user->id);
+            && ($user->isSupervisor() || (int) $lead->tele_sales_id === (int) $user->id);
     }
 
     public static function canEditQuotation(User $user, Quotation $quotation): bool
@@ -94,13 +94,13 @@ final class EditPermissions
             return false;
         }
 
-        if (!in_array((string) $lead->current_stage, ['visit_assigned', 'installers_onsite'], true)) {
+        if (!in_array((string) $lead->current_stage, ['visit_assigned', 'manager_review', 'installers_onsite'], true)) {
             return false;
         }
 
         $project ??= $lead->relationLoaded('project') ? $lead->project : $lead->project()->first();
 
-        return $project === null || $project->current_stage === 'installers_onsite';
+        return $project === null || in_array((string) $project->current_stage, ['manager_review', 'installers_onsite'], true);
     }
 
     /**
@@ -115,14 +115,15 @@ final class EditPermissions
         if (
             self::sub($user, 'sales_executive')
             && (int) $project->sales_executive_id === (int) $user->id
-            && $project->current_stage === 'installers_onsite'
+            && in_array((string) $project->current_stage, ['manager_review', 'installers_onsite'], true)
         ) {
             return array_keys(self::KYC_SLOTS);
         }
 
         if (
             self::sub($user, 'documentator')
-            && (!$project->documentator_id || (int) $project->documentator_id === (int) $user->id)
+            && ((int) $project->documentator_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->documentator_id || $project->current_stage === 'documentation')))
             && $project->current_stage === 'documentation'
         ) {
             return array_keys(self::DOCUMENTATOR_SLOTS);
@@ -157,14 +158,16 @@ final class EditPermissions
 
         if (
             self::sub($user, 'subsidy_team')
-            && (!$project->subsidy_team_id || (int) $project->subsidy_team_id === (int) $user->id)
+            && ((int) $project->subsidy_team_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing')))
         ) {
             return self::SUBSIDY_FIELDS;
         }
 
         if (
             self::sub($user, 'collection_team')
-            && (!$project->collection_team_id || (int) $project->collection_team_id === (int) $user->id)
+            && ((int) $project->collection_team_id === (int) $user->id
+                || ($user->isSupervisor() && (!$project->collection_team_id || $project->current_stage === 'subsidy_collection')))
         ) {
             return self::COLLECTION_FIELDS;
         }

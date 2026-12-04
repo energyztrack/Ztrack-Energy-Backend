@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    html {
+        scroll-behavior: smooth;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+        background-color: #FAF9F6;
+        color: #0F172A;
+        font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    }
+}
+
+[x-cloak] {
+    display: none !important;
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Tactile Architectural Range Slider for the Bill-to-Solar Calculator */
+input[type="range"].solar-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 10px;
+    border-radius: 9999px;
+    background: #D1FAE5;
+    outline: none;
+    cursor: pointer;
+}
+
+input[type="range"].solar-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    background: #065F46;
+    border: 3px solid #FAF9F6;
+    box-shadow: 0 4px 12px rgba(6, 95, 70, 0.35);
+    cursor: pointer;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+input[type="range"].solar-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.08);
+    background: #047857;
+    box-shadow: 0 6px 16px rgba(6, 95, 70, 0.45);
+}
+
+input[type="range"].solar-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.35), 0 4px 12px rgba(6, 95, 70, 0.35);
+}
+
+input[type="range"].solar-slider::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    background: #065F46;
+    border: 3px solid #FAF9F6;
+    box-shadow: 0 4px 12px rgba(6, 95, 70, 0.35);
+    cursor: pointer;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+@keyframes ztrackFadeUp {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.ztrack-reveal {
+    animation: ztrackFadeUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ztrack-reveal-delay-1 {
+    animation-delay: 80ms;
+}
+
+.ztrack-reveal-delay-2 {
+    animation-delay: 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    .ztrack-reveal,
+    .ztrack-reveal-delay-1,
+    .ztrack-reveal-delay-2 {
+        animation: none;
+    }
+}

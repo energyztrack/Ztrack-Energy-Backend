@@ -78,6 +78,24 @@ class FcmNotificationService
         return $count;
     }
 
+    public function notifySupervisors(string $subRole, string $title, string $body, array $data = []): int
+    {
+        $query = User::active()->bySubRole($subRole);
+        if ($subRole !== 'manager') {
+            $query->where('is_supervisor', true);
+        }
+
+        $supervisors = $query->get(['id', 'fcm_token']);
+        $count = 0;
+
+        foreach ($supervisors as $supervisor) {
+            $this->notifyUser($supervisor, $title, $body, $data);
+            $count++;
+        }
+
+        return $count;
+    }
+
     public function notifyAdminsAndSuperAdmins(string $title, string $body, array $data = []): int
     {
         $admins = User::active()->whereIn('role', ['super_admin', 'admin'])->get(['id', 'fcm_token']);

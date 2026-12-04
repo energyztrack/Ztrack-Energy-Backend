@@ -17,10 +17,9 @@ class Lead extends Model
     public const SOURCES = ['website_form', 'tele_sales_call'];
 
     public const CONNECTION_TYPES = [
-        'single_phase',
-        'three_phase',
-        'domestic',
+        'residential',
         'commercial',
+        'rwa_society',
     ];
 
     public const STAGES = [
@@ -29,6 +28,7 @@ class Lead extends Model
         'tele_follow_up',
         'reverted_follow_up',
         'visit_assigned',
+        'manager_review',
         'installers_onsite',
         'documentation',
         'subsidy_processing',
@@ -53,6 +53,7 @@ class Lead extends Model
     public const TEAMS = [
         'tele_sales',
         'sales_executive',
+        'manager',
         'installer',
         'documentator',
         'subsidy_team',
@@ -83,11 +84,13 @@ class Lead extends Model
         'current_stage',
         'active_team',
         'tele_sales_id',
+        'claimed_at',
         'sales_executive_id',
         'scheduled_visit_date',
         'visit_slot',
         'next_follow_up_at',
         'follow_up_remarks',
+        'remark',
         'custom_fields_json',
     ];
 
@@ -96,6 +99,7 @@ class Lead extends Model
         'panel_capacity_wp' => 'integer',
         'latitude' => 'decimal:8',
         'longitude' => 'decimal:8',
+        'claimed_at' => 'datetime',
         'scheduled_visit_date' => 'date',
         'next_follow_up_at' => 'datetime',
         'custom_fields_json' => 'array',
@@ -224,12 +228,47 @@ class Lead extends Model
         return $this->hasOne(Project::class);
     }
 
-    public function scopeForTeleSales($query, int $userId)
+    public static function hasActiveTeleSalesSupervisor(): bool
     {
-        return $query->where(function ($q) use ($userId) {
-            $q->where('tele_sales_id', $userId)
-                ->orWhereNull('tele_sales_id');
-        });
+        return User::active()
+            ->bySubRole('tele_sales')
+            ->where('is_supervisor', true)
+            ->exists();
+    }
+
+    public function scopeForTeleSales($query, User|int $userOrId)
+    {
+        $user = $userOrId instanceof User ? $userOrId : User::find($userOrId);
+        $userId = $user?->id ?? (is_int($userOrId) ? $userOrId : 0);
+
+        if ($user?->isAdmin()) {
+            return $query;
+        }
+
+        if ($user && $user->isSupervisor() && $user->sub_role === 'tele_sales') {
+            return $query->where(function ($q) use ($userId) {
+                $q->where('tele_sales_id', $userId)
+                    ->orWhereNull('tele_sales_id')
+                    ->orWhere('active_team', 'tele_sales')
+                    ->orWhereIn('current_stage', [
+                        'lead',
+                        'new',
+                        'follow_up',
+                        'tele_follow_up',
+                        'reverted_follow_up',
+                        'visit_assigned',
+                    ]);
+            });
+        }
+
+        if (!static::hasActiveTeleSalesSupervisor()) {
+            return $query->where(function ($q) use ($userId) {
+                $q->where('tele_sales_id', $userId)
+                    ->orWhereNull('tele_sales_id');
+            });
+        }
+
+        return $query->where('tele_sales_id', $userId);
     }
 
     public function scopeForSalesExecutive($query, int $userId)
@@ -255,6 +294,7 @@ class Lead extends Model
     public function scopeConverted($query)
     {
         return $query->whereIn('current_stage', [
+            'manager_review',
             'installers_onsite',
             'documentation',
             'subsidy_processing',

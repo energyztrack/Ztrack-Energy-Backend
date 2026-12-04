@@ -271,9 +271,10 @@
 </head>
 <body>
 <?php
-$logoSvg = base64_encode('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="34" viewBox="0 0 120 34"><rect x="1" y="1" width="118" height="32" rx="4" fill="#0f294a" stroke="#f59e0b" stroke-width="1.5"/><circle cx="19" cy="17" r="9" fill="#f59e0b"/><path d="M19 10 L15 18 H19 L17 24 L24 15 H20 Z" fill="#0f294a"/><text x="34" y="16" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">ZTRACK</text><text x="34" y="26" font-family="DejaVu Sans, sans-serif" font-size="6.5" font-weight="bold" fill="#fbbf24">ENERGY PVT. LTD.</text></svg>');
 $isoSvg = base64_encode('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="24" viewBox="0 0 64 24"><rect x="1" y="1" width="62" height="22" rx="3" fill="#ecfdf5" stroke="#047857" stroke-width="1.2"/><text x="32" y="10.5" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="6.8" font-weight="bold" fill="#065f46">ISO 9001:2015</text><text x="32" y="18.5" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="5.6" font-weight="bold" fill="#047857">CERTIFIED CO.</text></svg>');
-$logoSrc = !empty($images['logo']) ? $images['logo'] : ('data:image/svg+xml;base64,' . $logoSvg);
+$logoSrc = !empty($images['logo'])
+    ? $images['logo']
+    : (\App\Services\PdfDocumentService::brandLogoDataUri() ?? asset('images/ztrack_logo.png'));
 $isoSrc = !empty($images['iso']) ? $images['iso'] : ('data:image/svg+xml;base64,' . $isoSvg);
 
 $bomRows = [
@@ -299,7 +300,7 @@ $bomRows = [
         <tr>
             <td style="width: 34%;" class="gst-text">GSTNO.09AACCZ6168K1ZN</td>
             <td style="width: 32%; text-align: center;">
-                <img src="{{ $logoSrc }}" alt="Ztrack Energy Logo" style="height: 28px; width: auto;">
+                <img src="{{ $logoSrc }}" alt="Ztrack Energy Logo" style="height: 36px; width: auto; border-radius: 6px;">
             </td>
             <td style="width: 34%;" class="vendor-wrap">
                 <div>VENDOR CODE -SMB25052726</div>

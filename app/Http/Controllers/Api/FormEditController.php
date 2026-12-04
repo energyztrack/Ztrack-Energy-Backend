@@ -61,7 +61,7 @@ class FormEditController extends Controller
             'site_consumer_name' => 'sometimes|nullable|string|max:255',
             'site_phone' => 'sometimes|nullable|string|regex:/^[0-9]{10,15}$/',
             'site_address' => 'sometimes|nullable|string|max:1000',
-            'site_connection_type' => 'sometimes|nullable|in:single_phase,three_phase,domestic,commercial',
+            'site_connection_type' => 'sometimes|nullable|in:residential,commercial,rwa_society',
 
             'date_of_dev_done' => 'sometimes|nullable|date',
             'client_name' => 'sometimes|nullable|string|max:255',

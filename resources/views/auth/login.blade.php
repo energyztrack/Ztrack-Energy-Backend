@@ -7,7 +7,7 @@
     <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 space-y-6">
         <div class="flex items-center justify-between">
             <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-black text-xl">Z</div>
+                <img src="{{ asset('images/ztrack_logo.png') }}" alt="Ztrack Energy Logo" class="w-[42px] h-[42px] rounded-[10px] object-contain shrink-0">
                 <div>
                     <h1 class="font-bold text-lg text-slate-900">Ztrack Operations</h1>
                     <p class="text-xs text-slate-500">Admin &amp; Team Web Portal</p>
@@ -43,19 +43,6 @@
                 Sign In to Portal &rarr;
             </button>
         </form>
-
-        <div class="border-t border-slate-100 pt-4">
-            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Seeded Team Accounts (Quick Fill)</p>
-            <div class="grid grid-cols-2 gap-2 text-xs">
-                <button type="button" @click="email='superadmin@ztrackenergy.com';password='SuperAdmin@12345'" class="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 hover:bg-amber-100 text-left font-medium">Super Admin</button>
-                <button type="button" @click="email='admin@ztrackenergy.com';password='Admin@12345'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Admin</button>
-                <button type="button" @click="email='telesales@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Tele-Sales</button>
-                <button type="button" @click="email='sales@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Sales Exec</button>
-                <button type="button" @click="email='docs@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Documentator</button>
-                <button type="button" @click="email='subsidy@ztrackenergy.com';password='Ztrack@123'" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-left font-medium">Subsidy Team</button>
-                <div class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-500 text-left font-medium text-[11px]">Collection &amp; Installer: Mobile App Only</div>
-            </div>
-        </div>
     </div>
 </div>
 @endsection

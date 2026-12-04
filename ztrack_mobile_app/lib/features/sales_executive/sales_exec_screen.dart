@@ -16,6 +16,7 @@ import '../../core/utils/gps_prefetcher.dart';
 import '../../core/utils/image_compressor.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
 import '../../core/widgets/lazy_r2_image.dart';
+import '../../core/widgets/supervisor_assign_control.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
 
 class SalesExecScreen extends StatefulWidget {
@@ -255,7 +256,7 @@ class _SalesExecScreenState extends State<SalesExecScreen> with SingleTickerProv
         files: {'selfie': compressedSelfie},
       );
       if (res.statusCode != 200 && res.statusCode != 201) {
-        throw Exception('Unexpected status code ${res.statusCode}');
+        throw Exception('Unable to upload selfie. Please try again.');
       }
       final data = _api.unwrapData(res);
       if (mounted) {
@@ -500,6 +501,12 @@ class _SalesExecScreenState extends State<SalesExecScreen> with SingleTickerProv
                 final hasAgreement = v['has_vendor_agreement'] == true;
                 final quotes = List<dynamic>.from(v['quotations'] ?? []);
                 final consumerLocLink = v['whatsapp_location_link']?.toString();
+                final isSupervisor = context.read<AuthProvider>().isSupervisor;
+                final assignedExecName = v['sales_executive']?['name']?.toString();
+                final visitDateRaw = v['scheduled_visit_date']?.toString();
+                final visitDateShort = (visitDateRaw != null && visitDateRaw.length >= 10)
+                    ? visitDateRaw.substring(0, 10)
+                    : '';
                 return Card(
                   margin: const EdgeInsets.only(bottom: 12),
                   child: Padding(
@@ -516,6 +523,25 @@ class _SalesExecScreenState extends State<SalesExecScreen> with SingleTickerProv
                         ),
                         const SizedBox(height: 4),
                         Text('${v['capacity_kw']} kW (${v['payment_mode']}) • ${v['address']}', style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+                        if (isSupervisor || assignedExecName == null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              backgroundColor: assignedExecName != null ? Colors.green[50] : Colors.amber[50],
+                              label: Text(
+                                assignedExecName != null
+                                    ? 'Exec: $assignedExecName${visitDateShort.isNotEmpty ? ' ($visitDateShort)' : ''}'
+                                    : 'Pending Assignment',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: assignedExecName != null ? Colors.green[900] : Colors.amber[900],
+                                ),
+                              ),
+                            ),
+                          ),
                         if (canViewLocationLink && consumerLocLink != null && consumerLocLink.trim().isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 6),
@@ -651,6 +677,23 @@ class _SalesExecScreenState extends State<SalesExecScreen> with SingleTickerProv
                               icon: const Icon(Icons.fact_check, size: 16),
                               label: Text(hasAgreement ? 'Completed' : (hasAssessment ? 'Step 2: Agreement' : '3. Site Assessment')),
                             ),
+                            if (isSupervisor)
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final ok = await showSupervisorAssignMemberSheet(
+                                    context,
+                                    recordId: v['id'] as int,
+                                    recordLabel: v['reference_no']?.toString() ?? 'Visit',
+                                    isLead: true,
+                                    currentAssigneeId: (v['sales_executive_id'] as num?)?.toInt(),
+                                    showVisitDate: true,
+                                    initialVisitDate: v['scheduled_visit_date']?.toString(),
+                                  );
+                                  if (ok && mounted) _fetchVisits(showLoader: false);
+                                },
+                                icon: const Icon(Icons.supervisor_account, size: 16),
+                                label: Text(v['sales_executive_id'] == null ? 'Assign Exec' : 'Reassign Exec'),
+                              ),
                           ],
                         ),
                       ],
@@ -818,6 +861,8 @@ Future<void> showOnSiteQuoteDialog(
   final rateCtrl = TextEditingController(text: '54000');
   final instChargeCtrl = TextEditingController(text: '0');
   final otherChargeCtrl = TextEditingController(text: '0');
+  final leadState = (lead['state'] ?? '').toString().trim().toLowerCase();
+  String selectedState = const {'up', 'u.p.', 'uttar pradesh'}.contains(leadState) ? 'UP' : 'Delhi';
   String centralSubsidy = 'Yes';
   String stateSubsidy = 'Yes';
   String tataKit = 'No';
@@ -986,6 +1031,16 @@ Future<void> showOnSiteQuoteDialog(
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
+                    initialValue: selectedState,
+                    decoration: const InputDecoration(labelText: 'State (Subsidy Scheme)'),
+                    items: const [
+                      DropdownMenuItem(value: 'Delhi', child: Text('Delhi (Rs. 1,56,000)')),
+                      DropdownMenuItem(value: 'UP', child: Text('Uttar Pradesh (Rs. 1,08,000)')),
+                    ],
+                    onChanged: submitting ? null : (v) => setS(() => selectedState = v ?? 'Delhi'),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
                     initialValue: tataKit,
                     decoration: const InputDecoration(labelText: 'Tata Kit'),
                     items: const [
@@ -1082,6 +1137,7 @@ Future<void> showOnSiteQuoteDialog(
                               'no_of_modules': modules,
                               'inverter_capacity': invCap,
                               'rate': rate,
+                              'state': selectedState,
                               'installation_charge': instCharge,
                               'other_charge': otherCharge,
                               'statesubsidy': stateSubsidy,
@@ -1187,7 +1243,14 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
   late final TextEditingController _remarksCtrl;
 
   String _roofType = 'rcc_flat';
-  String _connType = 'domestic';
+  String _connType = 'residential';
+
+  static String _normalizeConnType(dynamic raw) {
+    final v = (raw ?? 'residential').toString().trim().toLowerCase();
+    if (v == 'commercial') return 'commercial';
+    if (v == 'rwa_society' || v == 'rwa') return 'rwa_society';
+    return 'residential';
+  }
   bool _loadingState = true;
   bool _submitting = false;
   bool _hasSiteAssessment = false;
@@ -1197,6 +1260,9 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
   String? _createdProjectCode;
   String? _whatsappLocationLink;
   int? _projectId;
+  int? _salesExecutiveId;
+  String? _salesExecName;
+  String? _scheduledVisitDate;
   Map<String, dynamic> _siteAssessment = {};
   Map<String, dynamic> _editPerms = {};
   List<dynamic> _visitQuotations = [];
@@ -1208,9 +1274,6 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
   final Map<String, String> _uploadedMapUrls = <String, String>{};
   List<dynamic> _dynamicDefs = [];
   final Map<String, TextEditingController> _dynamicCtrls = {};
-  List<Map<String, dynamic>> _installers = [];
-  int? _selectedInstallerId;
-  bool _loadingInstallers = false;
 
   @override
   void initState() {
@@ -1218,13 +1281,16 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
     _gps.prefetch();
     final l = widget.lead;
     _whatsappLocationLink = l['whatsapp_location_link']?.toString();
+    _salesExecutiveId = (l['sales_executive_id'] as num?)?.toInt();
+    _salesExecName = l['sales_executive']?['name']?.toString();
+    _scheduledVisitDate = l['scheduled_visit_date']?.toString();
     _hasSiteAssessment = l['has_site_assessment'] == true;
     _hasVendorAgreement = l['has_vendor_agreement'] == true;
     _nameCtrl = TextEditingController(text: (l['consumer_name'] ?? '').toString());
     _phoneCtrl = TextEditingController(text: (l['phone'] ?? '').toString());
     _caNumberCtrl = TextEditingController(text: (l['ca_number'] ?? l['site_assessment']?['ca_number'] ?? '').toString());
     _addrCtrl = TextEditingController(text: (l['address'] ?? '').toString());
-    _stateCtrl = TextEditingController(text: (l['state'] ?? 'UP').toString());
+    _stateCtrl = TextEditingController(text: (l['state'] ?? 'Delhi').toString());
     _locCtrl = TextEditingController(text: (l['address'] ?? '').toString());
     _floorsCtrl = TextEditingController(text: '1');
     _capCtrl = TextEditingController(text: (l['capacity_kw'] ?? '3').toString());
@@ -1249,35 +1315,12 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
     _consultantCtrl = TextEditingController();
     _coordCtrl = TextEditingController();
     _remarksCtrl = TextEditingController();
-    _connType = (l['connection_type'] ?? 'domestic').toString();
+    _connType = _normalizeConnType(l['connection_type']);
     _visitQuotations = List<dynamic>.from(l['quotations'] ?? const []);
     if (widget.skipInitialFetch) {
       _loadingState = false;
     } else {
       _hydrateFromBackend();
-      _loadInstallers();
-    }
-  }
-
-  Future<void> _loadInstallers() async {
-    if (mounted) setState(() => _loadingInstallers = true);
-    try {
-      final res = await ApiClient.instance.get('/executive/installers/available');
-      final data = ApiClient.instance.unwrapData(res);
-      final list = List<dynamic>.from(data['installers'] ?? const [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
-      if (!mounted) return;
-      setState(() {
-        _installers = list;
-        if (_selectedInstallerId != null &&
-            !list.any((inst) => (inst['id'] as num?)?.toInt() == _selectedInstallerId)) {
-          _selectedInstallerId = null;
-        }
-      });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _loadingInstallers = false);
     }
   }
 
@@ -1313,8 +1356,12 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
             ? Map<String, dynamic>.from(visitData['edit_permissions'] as Map)
             : <String, dynamic>{};
         _projectId = (proj?['id'] as num?)?.toInt() ?? (_editPerms['project_id'] as num?)?.toInt();
+        _salesExecutiveId = (visit['sales_executive_id'] as num?)?.toInt();
+        _salesExecName = visit['sales_executive']?['name']?.toString();
+        _scheduledVisitDate = visit['scheduled_visit_date']?.toString();
         _siteAssessment = sa != null ? Map<String, dynamic>.from(sa) : <String, dynamic>{};
         _visitQuotations = List<dynamic>.from(visit['quotations'] ?? const []);
+        _connType = _normalizeConnType(sa?['onsite_consumer_json']?['site_connection_type'] ?? visit['connection_type'] ?? _connType);
         if (sa != null) {
           _roofType = (sa['roof_type'] ?? _roofType).toString();
           _capCtrl.text = (sa['project_capacity'] ?? _capCtrl.text).toString();
@@ -1423,7 +1470,7 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
         files: {'file': readyFile},
       );
       if (res.statusCode != 200 && res.statusCode != 201) {
-        throw Exception('Unexpected status code ${res.statusCode}');
+        throw Exception('Unable to upload file. Please try again.');
       }
       final data = ApiClient.instance.unwrapData(res);
       if (!mounted) return;
@@ -1560,7 +1607,6 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Step 1 Completed! Vendor-Customer Agreement & KYC Upload is now unlocked.')),
         );
-        _loadInstallers();
       }
     } catch (e) {
       if (mounted) {
@@ -1591,12 +1637,6 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
         !_step2Files.containsKey('consumer_signature_image') &&
         !_uploadedUrls.containsKey('consumer_signature_image')) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Consumer signature is mandatory')));
-      return;
-    }
-    if (_selectedInstallerId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an Installation Team')),
-      );
       return;
     }
 
@@ -1633,7 +1673,6 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
           'site_phone': _phoneCtrl.text.trim(),
           'site_address': _addrCtrl.text.trim(),
           'site_connection_type': _connType,
-          'installer_id': _selectedInstallerId.toString(),
         },
         files: filesToUpload,
       );
@@ -1645,7 +1684,7 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
           _createdProjectCode = data['project']?['project_code']?.toString();
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Project ${_createdProjectCode ?? ''} created and pushed to Installers!')),
+          SnackBar(content: Text('Project ${_createdProjectCode ?? ''} submitted for Manager review!')),
         );
         Navigator.pop(context);
       }
@@ -1704,6 +1743,53 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
                     ),
                   ),
                   const SizedBox(height: 6),
+                ],
+                if (context.watch<AuthProvider>().isSupervisor) ...[
+                  Card(
+                    color: Colors.amber[50],
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Supervisor Visit Assignment',
+                            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.amber[900]),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _salesExecName != null
+                                ? 'Assigned: $_salesExecName${(_scheduledVisitDate != null && _scheduledVisitDate!.length >= 10) ? ' (${_scheduledVisitDate!.substring(0, 10)})' : ''}'
+                                : 'Pending Assignment (Supervisor Queue)',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                final ok = await showSupervisorAssignMemberSheet(
+                                  context,
+                                  recordId: (widget.lead['id'] as num).toInt(),
+                                  recordLabel: widget.lead['reference_no']?.toString() ?? 'Visit',
+                                  isLead: true,
+                                  currentAssigneeId: _salesExecutiveId,
+                                  showVisitDate: true,
+                                  initialVisitDate: _scheduledVisitDate,
+                                );
+                                if (ok && mounted) {
+                                  await _hydrateFromBackend();
+                                }
+                              },
+                              icon: const Icon(Icons.supervisor_account, size: 16),
+                              label: Text(_salesExecutiveId == null ? 'Assign Exec & Visit Date' : 'Reassign Exec & Visit Date'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                 ],
                 SizedBox(
                   width: double.infinity,
@@ -1775,10 +1861,9 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
                   DropdownButtonFormField<String>(
                     initialValue: _connType,
                     items: const [
-                      DropdownMenuItem(value: 'domestic', child: Text('Domestic')),
+                      DropdownMenuItem(value: 'residential', child: Text('Residential')),
                       DropdownMenuItem(value: 'commercial', child: Text('Commercial')),
-                      DropdownMenuItem(value: 'single_phase', child: Text('Single Phase')),
-                      DropdownMenuItem(value: 'three_phase', child: Text('Three Phase')),
+                      DropdownMenuItem(value: 'rwa_society', child: Text('RWA/Society')),
                     ],
                     onChanged: (v) => setState(() => _connType = v!),
                     decoration: const InputDecoration(labelText: 'On-Site Connection Type'),
@@ -1989,15 +2074,13 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
                       child: Signature(controller: _sigController, backgroundColor: Colors.white),
                     ),
                     const SizedBox(height: 16),
-                    _buildInstallerSelector(),
-                    const SizedBox(height: 16),
                     SizedBox(
                       height: 50,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
                         onPressed: _submitting ? null : _submitStep2Agreement,
                         icon: const Icon(Icons.rocket_launch),
-                        label: Text(_submitting ? 'Uploading Agreement...' : 'Submit & Forward to Installers'),
+                        label: Text(_submitting ? 'Uploading Agreement...' : 'Submit & Forward to Manager'),
                       ),
                     ),
                   ] else ...[
@@ -2006,7 +2089,7 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
                       child: ListTile(
                         leading: const Icon(Icons.verified, color: Colors.green),
                         title: const Text('Step 2: Vendor-Customer Agreement — Completed', style: TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text('Project ${_createdProjectCode ?? ''} forwarded to Installers'),
+                        subtitle: Text('Project ${_createdProjectCode ?? ''} submitted for Manager review'),
                         trailing: _agreementPdfUrl != null
                             ? TextButton(onPressed: () => _openUrl(_agreementPdfUrl), child: const Text('Agreement'))
                             : null,
@@ -2243,113 +2326,6 @@ class _ExecutiveVisitDetailScreenState extends State<ExecutiveVisitDetailScreen>
               onPressed: uploading ? null : () => _captureAndUploadArtifact(localMap, key, allowPdf: allowPdf),
               child: Text(btnLabel),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInstallerSelector() {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.blue.shade200),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Select Installation Team *',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      Text(
-                        'Sorted by lowest active installation workload first',
-                        style: TextStyle(fontSize: 11, color: Colors.black54),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Refresh Installer Teams',
-                  onPressed: _loadingInstallers ? null : _loadInstallers,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            if (_loadingInstallers && _installers.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_installers.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'No active installer teams available.',
-                  style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600, fontSize: 12),
-                ),
-              )
-            else
-              RadioGroup<int>(
-                groupValue: _selectedInstallerId,
-                onChanged: (v) => setState(() => _selectedInstallerId = v),
-                child: Column(
-                  children: _installers.map((inst) {
-                    final id = (inst['id'] as num).toInt();
-                    final activeCount = (inst['active_installations_count'] as num?)?.toInt() ?? 0;
-                    final upcomingCount = (inst['upcoming_count'] as num?)?.toInt() ?? 0;
-                    final undergoingCount = (inst['undergoing_count'] as num?)?.toInt() ?? 0;
-                    final empCode = inst['employee_code']?.toString() ?? 'NO-CODE';
-                    final phone = inst['phone']?.toString() ?? '';
-                    final Color badgeBg = activeCount == 0
-                        ? const Color(0xFFD1FAE5)
-                        : (activeCount <= 2 ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2));
-                    final Color badgeFg = activeCount == 0
-                        ? const Color(0xFF065F46)
-                        : (activeCount <= 2 ? const Color(0xFF92400E) : const Color(0xFF991B1B));
-
-                    return RadioListTile<int>(
-                      value: id,
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: Text(
-                        (inst['name'] ?? 'Installer #$id').toString(),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            phone.isNotEmpty ? '$empCode • $phone' : empCode,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: badgeBg,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              '$activeCount Active Installations — $upcomingCount Upcoming, $undergoingCount Undergoing',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badgeFg),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
           ],
         ),
       ),

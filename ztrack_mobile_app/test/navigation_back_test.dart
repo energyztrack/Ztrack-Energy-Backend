@@ -11,6 +11,7 @@ import 'package:ztrack_solar_ops/features/admin/admin_models.dart';
 import 'package:ztrack_solar_ops/features/admin/admin_projects_view.dart';
 import 'package:ztrack_solar_ops/features/auth/login_screen.dart';
 import 'package:ztrack_solar_ops/features/collection/collection_screen.dart';
+import 'package:ztrack_solar_ops/features/manager/manager_screen.dart';
 import 'package:ztrack_solar_ops/features/tele_sales/tele_sales_screen.dart';
 import 'package:ztrack_solar_ops/main.dart';
 
@@ -288,5 +289,54 @@ void main() {
     expect(find.byType(TeleSalesScreen), findsNothing);
     expect(find.text('Open TeleSales'), findsOneWidget);
     expect(systemPopCount, 0);
+  });
+
+  testWidgets('Manager role routes to /manager/queue and ManagerQueueScreen uses root ZtrackScaffold back guard', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    expect(AppRoutes.homeForRole('manager'), AppRoutes.managerQueue);
+    final auth = _buildAuth('manager');
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: ManagerQueueScreen(
+            fetchOverride: (tab, page) async => {
+              'counts': {'pending': 1, 'dispatched': 0, 'all': 1},
+              'projects': {
+                'current_page': 1,
+                'last_page': 1,
+                'data': [
+                  {
+                    'id': 55,
+                    'project_code': 'SRP0055',
+                    'ca_number': 'CA-5501',
+                    'current_stage': 'manager_review',
+                    'materials_count': 0,
+                    'solar_panel_quantity_taken': 0,
+                    'has_discrepancy': false,
+                    'lead': {
+                      'consumer_name': 'Deepak Manager Test',
+                      'phone': '9811223344',
+                      'pincode': '201301',
+                      'capacity_kw': 5,
+                    },
+                  },
+                ],
+              },
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Operations Manager Queue'), findsOneWidget);
+    expect(find.textContaining('SRP0055'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Press back again to exit / बाहर निकलने के लिए फिर से बैक दबाएं'), findsOneWidget);
   });
 }

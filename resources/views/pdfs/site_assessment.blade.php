@@ -16,9 +16,21 @@
     </style>
 </head>
 <body>
+@php $brandLogoSrc = \App\Services\PdfDocumentService::brandLogoDataUri(); @endphp
     <div class="header">
-        <div class="title">ZTRACK ENERGY — SITE ASSESSMENT &amp; TECHNICAL SURVEY FORM</div>
-        <div class="sub">Lead Ref: {{ $lead->reference_no }} | CA Number: {{ $form->ca_number ?: ($lead->ca_number ?? '-') }} | Surveyed By: {{ $executive->name }} | Generated: {{ $generatedAt }}</div>
+        <table style="width: 100%; border-collapse: collapse; margin: 0;">
+            <tr>
+                @if($brandLogoSrc)
+                    <td style="width: 46px; border: none; padding: 0 8px 0 0; vertical-align: middle;">
+                        <img src="{{ $brandLogoSrc }}" alt="Ztrack Energy Logo" style="width: 38px; height: 38px; border-radius: 6px;">
+                    </td>
+                @endif
+                <td style="border: none; padding: 0; vertical-align: middle;">
+                    <div class="title">ZTRACK ENERGY — SITE ASSESSMENT &amp; TECHNICAL SURVEY FORM</div>
+                    <div class="sub">Lead Ref: {{ $lead->reference_no }} | CA Number: {{ $form->ca_number ?: ($lead->ca_number ?? '-') }} | Surveyed By: {{ $executive->name }} | Generated: {{ $generatedAt }}</div>
+                </td>
+            </tr>
+        </table>
     </div>
 
     <div class="section">1. Client &amp; System Specification</div>

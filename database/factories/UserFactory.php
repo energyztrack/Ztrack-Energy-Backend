@@ -21,6 +21,7 @@ class UserFactory extends Factory
             'remember_token' => Str::random(10),
             'role' => 'employee',
             'sub_role' => $this->faker->randomElement(User::SUB_ROLES),
+            'is_supervisor' => false,
             'preferred_language' => 'en',
             'is_active' => true,
         ];
@@ -58,11 +59,17 @@ class UserFactory extends Factory
         ]);
     }
 
-    public function employee(string $subRole = 'sales_executive')
+    public function employee(string $subRole = 'sales_executive', bool $supervisor = false)
     {
         return $this->state(fn () => [
             'role' => 'employee',
             'sub_role' => $subRole,
+            'is_supervisor' => $supervisor,
         ]);
+    }
+
+    public function supervisor(string $subRole = 'installer')
+    {
+        return $this->employee($subRole, true);
     }
 }

@@ -39,7 +39,8 @@ class DocumentatorController extends Controller
             'id', 'project_code', 'lead_id', 'documentator_id', 'installer_id',
             'current_stage', 'active_team', 'status', 'installation_completed_at',
             'installer_checklist_verified_at', 'installer_checklist_verified_by',
-            'installer_checklist_items_json', 'created_at', 'updated_at',
+            'installer_checklist_items_json', 'wiring_video_r2_url', 'wiring_video_lat',
+            'wiring_video_lng', 'wiring_video_captured_at', 'created_at', 'updated_at',
         ])->with([
             'lead:id,reference_no,consumer_name,phone,ca_number,email,address,pincode,state,capacity_kw,panel_capacity_wp,connection_type,payment_mode',
             'lead.latestSiteVisit:site_visits.id,site_visits.lead_id,site_visits.executive_selfie_r2_url,site_visits.location_map_url,site_visits.stamped_at,site_visits.visited_at',
@@ -49,14 +50,20 @@ class DocumentatorController extends Controller
             'equipmentSerials:id,project_id,equipment_type,serial_number,panel_capacity_wp,make_and_type,quantity_used,equipment_photo_r2_url,latitude,longitude,location_map_url,stamped_at,scanned_at',
             'installerProofs:id,project_id,proof_code,photo_r2_url,latitude,longitude,location_map_url,stamped_at,captured_at',
             'installer:id,custom_id,name',
+            'documentator:id,custom_id,name',
             'installerChecklistVerifier:id,custom_id,name',
         ])->latest();
 
         if (!$user->isAdmin()) {
-            $query->where(function ($q) use ($user) {
-                $q->where('documentator_id', $user->id)
-                    ->orWhereNull('documentator_id');
-            });
+            if ($user->isSupervisor() && $user->sub_role === 'documentator') {
+                $query->where(function ($q) use ($user) {
+                    $q->where('documentator_id', $user->id)
+                        ->orWhereNull('documentator_id')
+                        ->orWhere('current_stage', 'documentation');
+                });
+            } else {
+                $query->where('documentator_id', $user->id);
+            }
         }
 
         if ($request->filled('current_stage')) {
@@ -94,6 +101,7 @@ class DocumentatorController extends Controller
             'equipmentSerials',
             'installerProofs',
             'installer:id,custom_id,name',
+            'documentator:id,custom_id,name',
             'installerChecklistVerifier:id,custom_id,name',
         ])->findOrFail($id);
 
@@ -154,7 +162,7 @@ class DocumentatorController extends Controller
                 }
                 $kyc->update($kycUpdate);
 
-                if (!$locked->documentator_id && $request->user()->sub_role === 'documentator') {
+                if (!$locked->documentator_id && $request->user()->sub_role === 'documentator' && !$request->user()->isSupervisor()) {
                     $locked->update(['documentator_id' => $request->user()->id]);
                 }
 
@@ -189,6 +197,7 @@ class DocumentatorController extends Controller
             'equipmentSerials',
             'installerProofs',
             'installer:id,custom_id,name',
+            'documentator:id,custom_id,name',
         ])->findOrFail($project->id);
 
         return $this->apiSuccess([
@@ -210,7 +219,6 @@ class DocumentatorController extends Controller
         $this->authorizeDocumentator($request->user(), $project);
 
         $validated = $request->validate([
-            'subsidy_team_id' => 'nullable|exists:users,id',
             'remarks' => 'nullable|string|max:1000',
         ]);
 
@@ -250,7 +258,7 @@ class DocumentatorController extends Controller
                 $request->user(),
                 $compiledUrl,
                 $kyc?->notary_document_pdf_r2_url,
-                isset($validated['subsidy_team_id']) ? (int) $validated['subsidy_team_id'] : null
+                null
             );
 
             return [
@@ -291,7 +299,6 @@ class DocumentatorController extends Controller
             'documentator_compiled_pdf' => 'nullable|file|mimes:pdf|max:20480',
             'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
             'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
-            'subsidy_team_id' => 'nullable|exists:users,id',
             'remarks' => 'nullable|string|max:1000',
         ]);
 
@@ -317,7 +324,7 @@ class DocumentatorController extends Controller
             $request->user(),
             $compiledStored['url'],
             $notaryUrl,
-            isset($validated['subsidy_team_id']) ? (int) $validated['subsidy_team_id'] : null
+            null
         );
 
         Cache::forget('ztrack:admin:overview:v1');
@@ -335,8 +342,15 @@ class DocumentatorController extends Controller
             return;
         }
 
-        if ($project->documentator_id && (int) $project->documentator_id !== (int) $user->id) {
-            abort(403, 'This project is assigned to another Documentator.');
+        if ($user->isSupervisor() && $user->sub_role === 'documentator') {
+            if ((int) $project->documentator_id === (int) $user->id || !$project->documentator_id || $project->current_stage === 'documentation') {
+                return;
+            }
+            abort(403, 'This project is not in your department stage or assigned to you.');
+        }
+
+        if (!$project->documentator_id || (int) $project->documentator_id !== (int) $user->id) {
+            abort(403, 'This project is not assigned to you.');
         }
     }
 }

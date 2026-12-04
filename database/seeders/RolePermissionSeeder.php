@@ -39,6 +39,11 @@ class RolePermissionSeeder extends Seeder
             'visits.upload_kyc',
             'visits.convert_to_project',
 
+            // Operations Manager (Project Review, Inventory Issue & Installer Assignment)
+            'manager.projects.view',
+            'manager.inventory.issue',
+            'manager.installer.assign',
+
             // Installer (NO audio/voice_note permissions)
             'installations.view_assigned',
             'installations.log_equipment_serials',
@@ -94,6 +99,11 @@ class RolePermissionSeeder extends Seeder
                 'visits.submit_assessment',
                 'visits.upload_kyc',
                 'visits.convert_to_project',
+            ],
+            'manager' => [
+                'manager.projects.view',
+                'manager.inventory.issue',
+                'manager.installer.assign',
             ],
             'installer' => [
                 'installations.view_assigned',

@@ -99,11 +99,21 @@ class _AdminSubsidyOverviewViewState extends State<AdminSubsidyOverviewView> {
     if (!kPortalStageOptions.any((o) => o['key'] == cPortal)) cPortal = 'not_started';
     if (!kPortalStageOptions.any((o) => o['key'] == sPortal)) sPortal = 'not_started';
 
+    final leadMap = project['lead'] is Map ? project['lead'] as Map : const {};
+    final leadState = (leadMap['state'] ?? '').toString().trim().toLowerCase();
+    final isUp = const {'up', 'u.p.', 'uttar pradesh'}.contains(leadState);
+    final capKw = double.tryParse((leadMap['capacity_kw'] ?? '').toString()) ?? 3.0;
+    final defaultCentralExp = capKw <= 2
+        ? (capKw * 30000).round()
+        : (capKw < 3 ? (60000 + ((capKw - 2) * 18000)).round() : 78000);
+    final defaultStateExp = isUp
+        ? (capKw * 15000).round().clamp(0, 30000)
+        : (capKw * 26000).round().clamp(0, 78000);
     final cAppCtrl = TextEditingController(text: sub['central_app_no']?.toString() ?? '');
-    final cExpCtrl = TextEditingController(text: (sub['central_expected_amount'] ?? 78000).toString());
+    final cExpCtrl = TextEditingController(text: (sub['central_expected_amount'] ?? defaultCentralExp).toString());
     final cRecCtrl = TextEditingController(text: (sub['central_received_amount'] ?? 0).toString());
     final sAppCtrl = TextEditingController(text: sub['state_app_no']?.toString() ?? '');
-    final sExpCtrl = TextEditingController(text: (sub['state_expected_amount'] ?? 30000).toString());
+    final sExpCtrl = TextEditingController(text: (sub['state_expected_amount'] ?? defaultStateExp).toString());
     final sRecCtrl = TextEditingController(text: (sub['state_received_amount'] ?? 0).toString());
     final remCtrl = TextEditingController(text: sub['collection_remarks']?.toString() ?? '');
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\ConsumerDetailDiscrepancy;
+use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
 use App\Models\ProjectInstallerProof;
 use App\Models\ProjectKycDocument;
@@ -14,6 +15,7 @@ use App\Services\R2MediaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class PortalController extends Controller
 {
@@ -23,7 +25,31 @@ class PortalController extends Controller
 
     public function publicInquiry()
     {
-        return view('public.inquiry');
+        return view('public.home');
+    }
+
+    public function publicServices()
+    {
+        return view('public.services');
+    }
+
+    public function publicProjects()
+    {
+        return view('public.projects');
+    }
+
+    public function publicAbout()
+    {
+        return view('public.about');
+    }
+
+    public function publicContact(Request $request)
+    {
+        return view('public.contact', [
+            'prefillKw' => $request->query('kw'),
+            'prefillSystem' => $request->query('system'),
+            'prefillConnection' => $request->query('connection'),
+        ]);
     }
 
     public function showLogin()
@@ -41,6 +67,8 @@ class PortalController extends Controller
 
     public function login(Request $request)
     {
+        $request->merge(['email' => strtolower(trim((string) $request->input('email', '')))]);
+
         $credentials = $request->validate([
             'email' => 'required|email',
             'password' => 'required|string',
@@ -76,7 +104,10 @@ class PortalController extends Controller
     public function logout(Request $request)
     {
         $user = Auth::user();
-        if ($user) {
+        $sessionToken = $request->hasSession() ? $request->session()->get('ztrack_api_token') : null;
+        if (is_string($sessionToken) && $sessionToken !== '') {
+            PersonalAccessToken::findToken($sessionToken)?->delete();
+        } elseif ($user) {
             $user->tokens()->where('name', 'web_portal_session')->delete();
         }
 
@@ -104,7 +135,16 @@ class PortalController extends Controller
             ]);
         }
 
-        if (!$request->session()->has('ztrack_api_token')) {
+        $cachedToken = $request->session()->get('ztrack_api_token');
+        $validToken = false;
+        if (is_string($cachedToken) && $cachedToken !== '') {
+            $pat = PersonalAccessToken::findToken($cachedToken);
+            $expiration = config('sanctum.expiration');
+            $notExpired = !$expiration || ($pat && $pat->created_at && $pat->created_at->gt(now()->subMinutes((int) $expiration)));
+            $validToken = $pat && (int) $pat->tokenable_id === (int) $user->id && $notExpired;
+        }
+
+        if (!$validToken) {
             $token = $user->createToken('web_portal_session')->plainTextToken;
             $request->session()->put('ztrack_api_token', $token);
         }
@@ -113,6 +153,7 @@ class PortalController extends Controller
             'super_admin', 'admin' => 'admin_kpis',
             'tele_sales' => 'telesales_leads',
             'sales_executive' => 'sales_visits',
+            'manager' => 'manager_projects',
             'documentator' => 'doc_incoming',
             'subsidy_team' => 'subsidy_queue',
             default => 'installer_notice',
@@ -149,6 +190,7 @@ class PortalController extends Controller
             'kyc_site_image' => ProjectKycDocument::findOrFail($id)->installation_site_image_r2_url,
             'kyc_signature' => ProjectKycDocument::findOrFail($id)->consumer_signature_image_r2_url,
             'proof' => ProjectInstallerProof::findOrFail($id)->photo_r2_url,
+            'wiring_video' => Project::findOrFail($id)->wiring_video_r2_url,
             'equipment_serial' => ProjectEquipmentSerial::findOrFail($id)->equipment_photo_r2_url,
             'visit_selfie' => SiteVisit::findOrFail($id)->executive_selfie_r2_url,
             default => abort(404, 'Unknown media type.'),
@@ -192,9 +234,12 @@ class PortalController extends Controller
             abort(404, 'Fallback media file not found.');
         }
 
-        return Storage::disk('r2_local_fallback')->response($cleanPath, basename($cleanPath), [
+        $fullPath = Storage::disk('r2_local_fallback')->path($cleanPath);
+
+        return response()->file($fullPath, [
             'Access-Control-Allow-Origin' => '*',
-            'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length',
+            'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length, Content-Range, Accept-Ranges',
+            'Accept-Ranges' => 'bytes',
         ]);
     }
 
@@ -207,6 +252,7 @@ class PortalController extends Controller
         return match ($user->sub_role) {
             'tele_sales' => route('telesales.dashboard'),
             'sales_executive' => route('executive.dashboard'),
+            'manager' => route('manager.projects'),
             default => route('portal.dashboard'),
         };
     }

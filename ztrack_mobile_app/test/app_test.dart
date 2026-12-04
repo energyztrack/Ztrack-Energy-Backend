@@ -4,17 +4,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ztrack_solar_ops/core/config/app_config.dart';
 import 'package:ztrack_solar_ops/core/l10n/app_strings.dart';
 import 'package:ztrack_solar_ops/core/network/api_client.dart';
 import 'package:ztrack_solar_ops/core/state/auth_provider.dart';
 import 'package:ztrack_solar_ops/core/utils/gps_prefetcher.dart';
+import 'package:ztrack_solar_ops/core/widgets/form_edit_dialogs.dart';
+import 'package:ztrack_solar_ops/core/widgets/supervisor_assign_control.dart';
+import 'package:ztrack_solar_ops/core/widgets/wiring_video_card.dart';
 import 'package:ztrack_solar_ops/features/admin/admin_projects_view.dart';
+import 'package:ztrack_solar_ops/features/admin/admin_website_data_view.dart';
 import 'package:ztrack_solar_ops/features/auth/login_screen.dart';
 import 'package:ztrack_solar_ops/features/documentator/documentator_screen.dart';
 import 'package:ztrack_solar_ops/features/installer/installer_screen.dart';
 import 'package:ztrack_solar_ops/features/installer/qa_sample_catalog.dart';
+import 'package:ztrack_solar_ops/features/manager/manager_screen.dart';
 import 'package:ztrack_solar_ops/features/sales_executive/sales_exec_screen.dart';
 import 'package:ztrack_solar_ops/features/tele_sales/tele_sales_screen.dart';
+import 'package:ztrack_solar_ops/features/tele_sales/website_data_screen.dart';
 
 void main() {
   test('AppStrings provides both English and Hindi labels', () {
@@ -53,7 +60,7 @@ void main() {
       'https://media.ztrackenergy.com/quotations/ZTQ-2026-0001.pdf',
     );
     expect(
-      ApiClient.resolveMediaUrl('http://192.168.1.38:8085/media-fallback/quotations/ZTQ-2026-0001.pdf'),
+      ApiClient.resolveMediaUrl('http://192.168.1.38:8085/media-fallback/quotations/ZTQ-2026-0001.pdf', baseUrl: 'http://192.168.1.38:8085/api'),
       'http://192.168.1.38:8085/media-fallback/quotations/ZTQ-2026-0001.pdf',
     );
     expect(
@@ -262,6 +269,7 @@ void main() {
     );
 
     expect(find.text('Assign Visit'), findsNothing);
+    expect(find.text('Forward to Sales Executive Team'), findsNothing);
     expect(find.text('Visit Assigned: Rahul Verma • 2026-12-02'), findsOneWidget);
   });
 
@@ -386,7 +394,9 @@ void main() {
     expect(find.text('Submit & Forward to Documentation Team'), findsNothing);
     expect(find.textContaining('FINAL PHOTO VERIFICATION BEFORE SUBMIT'), findsNothing);
 
-    // At 21/21 photos, 13-point checklist renders and Submit & Forward stays disabled until all 13 are ticked
+    // At 21/21 photos WITHOUT wiring video, 13-point checklist renders but Submit & Forward stays disabled
+    // until BOTH 13 checkboxes AND Wiring Connection Video are complete.
+    bool videoUploaded = false;
     await tester.pumpWidget(
       ChangeNotifierProvider<AuthProvider>.value(
         value: auth,
@@ -398,6 +408,18 @@ void main() {
               totalUploadedCount: 21,
               totalRequiredCount: 21,
               onForwardToDocumentation: () => forwarded = true,
+              pickVideoOverride: () async => File('fake_wiring_video.mp4'),
+              gpsOverride: () async => (latitude: 28.6139, longitude: 77.2090),
+              uploadWiringVideoOverride: (projectId, file, lat, lng, capturedAt) async {
+                videoUploaded = true;
+                return {
+                  'wiring_video_r2_url': 'https://r2.example.com/projects/$projectId/videos/wiring.mp4',
+                  'wiring_video_download_url': 'https://r2.example.com/downloads/wiring/$projectId',
+                  'wiring_video_lat': lat,
+                  'wiring_video_lng': lng,
+                  'wiring_video_captured_at': capturedAt.toIso8601String(),
+                };
+              },
               proofChecklist: const [
                 {
                   'proof_code': 'clamp_tightness',
@@ -411,6 +433,9 @@ void main() {
         ),
       ),
     );
+
+    expect(find.text('Wiring Connection Video (Max 60s) / वायरिंग कनेक्शन वीडियो'), findsOneWidget);
+    expect(find.text('Record Video (Max 60s)'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.textContaining('FINAL PHOTO VERIFICATION BEFORE SUBMIT'),
@@ -450,7 +475,7 @@ void main() {
     );
     expect(submitBtn.onPressed, isNull);
 
-    // Tick 13th checkbox -> button enables and triggers forward
+    // Tick 13th checkbox while wiring video is STILL missing -> button MUST remain disabled!
     final cb13 = find.byType(Checkbox).at(12);
     await tester.ensureVisible(cb13);
     await tester.pump();
@@ -459,6 +484,31 @@ void main() {
 
     expect(find.text('13 / 13'), findsOneWidget);
     await tester.ensureVisible(find.text('Submit & Forward to Documentation Team'));
+    await tester.pump();
+    submitBtn = tester.widget<ElevatedButton>(
+      find.widgetWithText(ElevatedButton, 'Submit & Forward to Documentation Team'),
+    );
+    expect(submitBtn.onPressed, isNull);
+    expect(forwarded, isFalse);
+
+    // Now record & upload Wiring Connection Video -> Retake Video appears & Submit button unlocks!
+    await tester.scrollUntilVisible(
+      find.text('Record Video (Max 60s)'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Record Video (Max 60s)'));
+    await tester.pumpAndSettle();
+
+    expect(videoUploaded, isTrue);
+    expect(find.text('Retake Video'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Submit & Forward to Documentation Team'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pump();
     await tester.tap(find.text('Submit & Forward to Documentation Team'));
     await tester.pumpAndSettle();
@@ -480,6 +530,8 @@ void main() {
                 'total_required_proofs_count': 21,
                 'proof_progress_percent': 100,
                 'all_proofs_uploaded': true,
+                'has_wiring_video': true,
+                'wiring_video_r2_url': 'https://r2.example.com/projects/7/videos/wiring.mp4',
                 'lead': {
                   'consumer_name': 'Suresh Chandra',
                   'capacity_kw': 3.0,
@@ -648,6 +700,7 @@ void main() {
                 {
                   'id': 11,
                   'reference_no': 'ZTL0011',
+                  'source': 'website_form',
                   'consumer_name': 'Ravi Kumar',
                   'phone': '9811112222',
                   'pincode': '201301',
@@ -682,6 +735,7 @@ void main() {
     expect(find.text('Current (1)'), findsOneWidget);
     expect(find.text('Follow-Ups (0)'), findsOneWidget);
     expect(find.text('ZTL0011 • Ravi Kumar'), findsOneWidget);
+    expect(find.text('Website Inquiry'), findsOneWidget);
 
     await tester.tap(find.text('Follow-Up'));
     await tester.pumpAndSettle();
@@ -864,7 +918,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('InstallerHomeScreen shows split Inventory Quantities and Scan Barcodes buttons, and split screens function cleanly', (tester) async {
+  testWidgets('InstallerHomeScreen omits Inventory Quantities, shows Scan Serial No. & Unavailable, and ManagerDetailScreen issues materials & assigns installer', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final auth = AuthProvider();
 
@@ -896,26 +950,71 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('सामान की मात्रा / Inventory Quantities'), findsOneWidget);
+    expect(find.text('सामान की मात्रा / Inventory Quantities'), findsNothing);
     expect(find.text('सीरियल नंबर स्कैन / Scan Serial No.'), findsOneWidget);
+    expect(find.text('Unavailable / असमर्थ'), findsOneWidget);
 
     List<Map<String, dynamic>>? submittedItems;
+    int? assignedInstallerId;
     await tester.pumpWidget(
       ChangeNotifierProvider<AuthProvider>.value(
         value: auth,
         child: MaterialApp(
           theme: AppTheme.light,
-          home: InstallerInventoryScreen(
+          home: ManagerDetailScreen(
             projectId: 21,
-            projectCode: 'SRP0021',
             skipInitialFetch: true,
-            initialInventorySkus: const [
-              {'id': 1, 'sku': 'PNL-550', 'item_name': 'Solar Panel 550Wp', 'category': 'solar_panel', 'unit': 'nos', 'available_quantity': 120},
-              {'id': 2, 'sku': 'WIR-DC', 'item_name': 'DC Wire', 'category': 'dc_wire', 'unit': 'meters', 'available_quantity': 500},
+            initialData: const {
+              'project': {'id': 21, 'project_code': 'SRP0021', 'current_stage': 'manager_review'},
+              'consumer_details': {
+                'consumer_name': 'Kiran Solar',
+                'phone': '9876543210',
+                'ca_number': 'CA-90021',
+                'address': 'Noida Sec 62',
+                'pincode': '201301',
+                'capacity_kw': 3.0,
+              },
+              'discrepancy': {'has_mismatch': false},
+              'solar_panel_quantity_taken': 0,
+              'inventory_issue_entries': [],
+              'available_inventory_skus': [
+                {'id': 1, 'sku': 'PNL-550', 'item_name': 'Solar Panel 550Wp', 'category': 'solar_panel', 'unit': 'nos', 'available_quantity': 120},
+                {'id': 2, 'sku': 'WIR-DC', 'item_name': 'DC Wire', 'category': 'dc_wire', 'unit': 'meters', 'available_quantity': 500},
+              ],
+            },
+            initialInstallers: const [
+              {
+                'id': 9,
+                'name': 'Ramesh Yadav (Installer)',
+                'employee_code': 'ZEMP-0004',
+                'active_projects_count': 0,
+                'upcoming_count': 0,
+                'undergoing_count': 0,
+                'active_projects': [],
+              },
+              {
+                'id': 10,
+                'name': 'Suresh Installer',
+                'employee_code': 'ZEMP-0010',
+                'active_projects_count': 2,
+                'upcoming_count': 1,
+                'undergoing_count': 1,
+                'active_projects': [
+                  {'id': 5, 'project_code': 'SRP0005', 'consumer_name': 'Asha', 'status': 'undergoing'},
+                ],
+              },
             ],
-            submitOverride: (items) async {
+            submitInventoryOverride: (items) async {
               submittedItems = items;
-              return {'logged_items': items};
+              return {
+                'solar_panel_quantity_taken': 6,
+                'inventory_issue_entries': [
+                  {'transaction_id': 77, 'inventory_item_id': 1, 'sku': 'PNL-550', 'item_name': 'Solar Panel 550Wp', 'unit': 'nos', 'quantity_used': 6},
+                ],
+              };
+            },
+            assignInstallerOverride: (instId, _) async {
+              assignedInstallerId = instId;
             },
           ),
         ),
@@ -924,11 +1023,16 @@ void main() {
     await tester.pumpAndSettle();
 
     // Select item 1 and enter qty 6
-    await tester.tap(find.byKey(const ValueKey('inventory_dropdown_0')));
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('manager_inventory_dropdown_0')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('manager_inventory_dropdown_0')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Solar Panel 550Wp (Avail: 120)').last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('inventory_qty_0')), '6');
+    await tester.enterText(find.byKey(const ValueKey('manager_inventory_qty_0')), '6');
     await tester.pump();
 
     // Add second row via + Add Item and select DC Wire qty 50
@@ -939,39 +1043,67 @@ void main() {
     );
     await tester.tap(find.text('+ Add Item'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('remove_inventory_row_1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('manager_remove_inventory_row_1')), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('inventory_dropdown_1')),
+      find.byKey(const ValueKey('manager_inventory_dropdown_1')),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.byKey(const ValueKey('inventory_dropdown_1')));
+    await tester.tap(find.byKey(const ValueKey('manager_inventory_dropdown_1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('DC Wire (Avail: 500m)').last);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('inventory_qty_1')),
+      find.byKey(const ValueKey('manager_inventory_qty_1')),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.enterText(find.byKey(const ValueKey('inventory_qty_1')), '50');
+    await tester.enterText(find.byKey(const ValueKey('manager_inventory_qty_1')), '50');
     await tester.pump();
 
     await tester.scrollUntilVisible(
-      find.text('Submit & Update Inventory'),
+      find.text('Issue & Deduct Materials'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.ensureVisible(find.text('Submit & Update Inventory'));
+    await tester.ensureVisible(find.text('Issue & Deduct Materials'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Submit & Update Inventory'));
+    await tester.tap(find.text('Issue & Deduct Materials'));
     await tester.pumpAndSettle();
 
     expect(submittedItems, isNotNull);
     expect(submittedItems!.length, 2);
     expect(submittedItems![0], {'inventory_item_id': 1, 'quantity_used': 6});
     expect(submittedItems![1], {'inventory_item_id': 2, 'quantity_used': 50});
+
+    // Tap lowest-workload installer and inspect workload info tooltip box
+    await tester.scrollUntilVisible(
+      find.text('Ramesh Yadav (Installer)'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byIcon(Icons.info_outline).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Ramesh Yadav (Installer) — Live Workload'), findsOneWidget);
+
+    await tester.tap(find.text('Ramesh Yadav (Installer)'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Assign Installer & Dispatch'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Assign Installer & Dispatch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Assign Installer & Dispatch'));
+    await tester.pumpAndSettle();
+    expect(assignedInstallerId, 9);
+
+    // Clear queued SnackBars from ManagerDetailScreen before testing InstallerBarcodeScreen
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
 
     // Verify 3-item InstallerBarcodeScreen reads 6 solar panels dynamically and renders only the 3 types
     List<Map<String, dynamic>>? submittedSerials;
@@ -1037,8 +1169,12 @@ void main() {
     await tester.pump();
 
     await tester.pump(const Duration(seconds: 5));
-    await tester.scrollUntilVisible(find.text('Submit Serials'), 150, scrollable: find.byType(Scrollable).first);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -150));
+    await tester.scrollUntilVisible(
+      find.widgetWithText(ElevatedButton, 'Submit Serials'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Submit Serials'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Serials'));
     await tester.pumpAndSettle();
@@ -1218,5 +1354,560 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Data Logger (1)'), findsOneWidget);
+  });
+
+  testWidgets('Installer Mark Unavailable dialog closes cleanly on Cancel & Submit while TextField is focused, and Manager views show Returned by Installer reason', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthProvider();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: InstallerHomeScreen(
+            fetchOverride: () async => [
+              {
+                'id': 21,
+                'project_code': 'SRP0021',
+                'current_stage': 'installers_onsite',
+                'uploaded_proofs_count': 4,
+                'total_required_proofs_count': 21,
+                'proof_progress_percent': 19,
+                'all_proofs_uploaded': false,
+                'lead': {
+                  'consumer_name': 'Kiran Solar',
+                  'capacity_kw': 3.0,
+                  'pincode': '201301',
+                },
+              },
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open Mark Unavailable dialog, focus TextField, type reason, tap Cancel
+    await tester.tap(find.text('Unavailable / असमर्थ'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark Unavailable — SRP0021'), findsOneWidget);
+
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'Team occupied on another site');
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Mark Unavailable — SRP0021'), findsNothing);
+
+    // Re-open Mark Unavailable dialog, focus TextField, type reason, tap Confirm Unavailable
+    await tester.tap(find.text('Unavailable / असमर्थ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'Team busy on breakdown call');
+    await tester.pump();
+    await tester.tap(find.text('Confirm Unavailable'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Mark Unavailable — SRP0021'), findsNothing);
+
+    // Verify ManagerQueueScreen displays Returned by Installer — Reason on the project card
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: ManagerQueueScreen(
+            fetchOverride: (_, __) async => {
+              'counts': {'pending': 1, 'dispatched': 0, 'all': 1},
+              'projects': {
+                'current_page': 1,
+                'last_page': 1,
+                'data': [
+                  {
+                    'id': 21,
+                    'project_code': 'SRP0021',
+                    'current_stage': 'manager_review',
+                    'materials_count': 0,
+                    'solar_panel_quantity_taken': 0,
+                    'has_discrepancy': false,
+                    'returned_by_installer': true,
+                    'installer_unavailable_reason': 'Team busy on breakdown call',
+                    'lead': {
+                      'consumer_name': 'Kiran Solar',
+                      'phone': '9876543210',
+                      'ca_number': 'CA-90021',
+                      'pincode': '201301',
+                      'capacity_kw': 3.0,
+                    },
+                  },
+                ],
+              },
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Returned by Installer — Reason: Team busy on breakdown call'), findsOneWidget);
+
+    // Verify ManagerDetailScreen displays Returned by Installer — Reason banner
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ManagerDetailScreen(
+            projectId: 21,
+            skipInitialFetch: true,
+            initialData: const {
+              'project': {'id': 21, 'project_code': 'SRP0021', 'current_stage': 'manager_review'},
+              'returned_by_installer': true,
+              'installer_unavailable_reason': 'Team busy on breakdown call',
+              'returned_by_installer_name': 'Ramesh Yadav',
+              'consumer_details': {
+                'consumer_name': 'Kiran Solar',
+                'phone': '9876543210',
+                'ca_number': 'CA-90021',
+                'address': 'Noida Sec 62',
+                'pincode': '201301',
+                'capacity_kw': 3.0,
+              },
+              'discrepancy': {'has_mismatch': false},
+              'solar_panel_quantity_taken': 0,
+              'inventory_issue_entries': [],
+              'available_inventory_skus': [],
+            },
+            initialInstallers: const [],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Returned by Installer — Reason: Team busy on breakdown call'), findsOneWidget);
+  });
+
+  testWidgets('WiringVideoProofCard exposes video controls and SupervisorAssignMemberSheet shows active counts', (tester) async {
+    int? assignedMemberId;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                const WiringVideoProofCard(
+                  videoUrl: 'https://r2.example.com/projects/5/videos/wiring.mp4',
+                  downloadUrl: 'https://r2.example.com/downloads/media/wiring_video/5',
+                  latitude: 28.57123,
+                  longitude: 77.32123,
+                  locationMapUrl: 'https://maps.google.com/?q=28.57123,77.32123',
+                  capturedAt: '2026-12-04T10:30:00Z',
+                ),
+                ElevatedButton(
+                  onPressed: () => showSupervisorAssignMemberSheet(
+                    ctx,
+                    recordId: 5,
+                    recordLabel: 'ZTP0005',
+                    fetchMembersOverride: () async => [
+                      {'id': 11, 'custom_id': 'ZEMP-11', 'name': 'Ravi Kumar', 'active_projects_count': 3, 'is_supervisor': false},
+                      {'id': 12, 'custom_id': 'ZEMP-12', 'name': 'Mohan Lead', 'active_projects_count': 1, 'is_supervisor': true},
+                    ],
+                    assignOverride: (memberId, remarks) async {
+                      assignedMemberId = memberId;
+                    },
+                  ),
+                  child: const Text('Open Supervisor Assign'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Play / Download Video'), findsOneWidget);
+    expect(find.text('GPS Location'), findsOneWidget);
+
+    await tester.tap(find.text('Open Supervisor Assign'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Assign / Reassign Member'), findsOneWidget);
+    expect(find.text('3 active'), findsOneWidget);
+    expect(find.text('1 active'), findsOneWidget);
+
+    await tester.tap(find.text('Mohan Lead (Supervisor)'));
+    await tester.pump();
+    await tester.tap(find.text('Confirm Assignment'));
+    await tester.pumpAndSettle();
+
+    expect(assignedMemberId, 12);
+  });
+
+  testWidgets('AppConfig normalizes server URLs and LoginScreen hides quick-login & server UI', (tester) async {
+    expect(AppConfig.normalizeBaseUrl('192.168.1.34'), 'http://192.168.1.34:8085/api');
+    expect(AppConfig.normalizeBaseUrl('127.0.0.1:8085/api/'), 'http://127.0.0.1:8085/api');
+    expect(AppConfig.normalizeBaseUrl('https://api.ztrackenergy.com'), 'https://api.ztrackenergy.com/api');
+
+    addTearDown(() => ApiClient.instance.setBaseUrl(AppConfig.apiBaseUrl));
+    ApiClient.instance.setBaseUrl('http://127.0.0.1:8085/api');
+    expect(ApiClient.instance.displayAuthority, '127.0.0.1:8085');
+    expect(
+      ApiClient.resolveMediaUrl('http://192.168.1.99:8085/storage/proofs/p.jpg'),
+      'http://127.0.0.1:8085/storage/proofs/p.jpg',
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthProvider();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const LoginScreen(),
+        ),
+      ),
+    );
+
+    expect(find.text('Work Email'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('SEEDED TEAM ACCOUNTS (QUICK FILL)'), findsNothing);
+    expect(find.text('Admin'), findsNothing);
+    expect(find.text('Installer'), findsNothing);
+    expect(find.byKey(const Key('server_settings_trigger')), findsNothing);
+    expect(find.textContaining('Server:'), findsNothing);
+    expect(find.text('Change'), findsNothing);
+    expect(find.text('Server Settings'), findsNothing);
+    expect(find.text('Auto-Detect Server'), findsNothing);
+  });
+
+  testWidgets('Supervisor-First Queue Routing: Tele-Sales forwards without executive dropdown and Supervisor assigns with visit date', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthProvider();
+    int? forwardedLeadId;
+    int? assignedExecId;
+    String? assignedVisitDate;
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: TeleSalesScreen(
+            fetchOverride: () async => {
+              'current': [
+                {
+                  'id': 21,
+                  'reference_no': 'ZTL0021',
+                  'consumer_name': 'Kiran Rao',
+                  'phone': '9811110021',
+                  'pincode': '201301',
+                  'capacity_kw': 5.0,
+                  'payment_mode': 'post_connection',
+                  'current_stage': 'lead',
+                },
+              ],
+              'follow_up': <dynamic>[],
+              'visit_assigned': <dynamic>[],
+            },
+            forwardToSalesOverride: (leadId) async {
+              forwardedLeadId = leadId;
+              return {
+                'lead': {
+                  'id': leadId,
+                  'reference_no': 'ZTL0021',
+                  'consumer_name': 'Kiran Rao',
+                  'phone': '9811110021',
+                  'pincode': '201301',
+                  'capacity_kw': 5.0,
+                  'payment_mode': 'post_connection',
+                  'current_stage': 'visit_assigned',
+                  'sales_executive_id': null,
+                  'sales_executive': null,
+                },
+              };
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Forward to Sales Executive Team'), findsOneWidget);
+    expect(find.text('Assign Visit'), findsNothing);
+    await tester.tap(find.text('Forward to Sales Executive Team'));
+    await tester.pumpAndSettle();
+
+    expect(forwardedLeadId, 21);
+    expect(find.text('Assigned (1)'), findsOneWidget);
+    expect(find.text('Confirm Visit Assignment'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showSupervisorAssignMemberSheet(
+                ctx,
+                recordId: 21,
+                recordLabel: 'ZTL0021',
+                isLead: true,
+                showVisitDate: true,
+                initialVisitDate: '2026-12-10',
+                fetchMembersOverride: () async => [
+                  {'id': 31, 'custom_id': 'ZEMP-31', 'name': 'Vikram Exec', 'active_projects_count': 2, 'is_supervisor': false},
+                ],
+                assignWithDateOverride: (memberId, remarks, visitDate) async {
+                  assignedExecId = memberId;
+                  assignedVisitDate = visitDate;
+                },
+              ),
+              child: const Text('Assign Exec Sheet'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Assign Exec Sheet'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Scheduled Visit Date'), findsOneWidget);
+    expect(find.text('2026-12-10'), findsOneWidget);
+    expect(find.text('2 active'), findsOneWidget);
+
+    await tester.tap(find.text('Vikram Exec'));
+    await tester.pump();
+    await tester.tap(find.text('Confirm Assignment'));
+    await tester.pumpAndSettle();
+
+    expect(assignedExecId, 31);
+    expect(assignedVisitDate, '2026-12-10');
+  });
+
+  testWidgets('WebsiteDataScreen atomic claim lock & AdminWebsiteDataView 1-to-10 range and Excel export', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthProvider();
+
+    bool claimed = false;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: WebsiteDataScreen(
+            fetchOverride: (_) async => {
+              'counts': {'total': 2, 'unclaimed': 1, 'occupied': 1, 'my_claimed': 0},
+              'leads': {
+                'current_page': 1,
+                'last_page': 1,
+                'data': [
+                  {
+                    'id': 501,
+                    'serial_no': 1,
+                    'reference_no': 'ZTL0501',
+                    'consumer_name': 'Neha Website Lead',
+                    'phone': '9812300501',
+                    'address': 'Moradabad Road',
+                    'pincode': '244001',
+                    'capacity_kw': 3.0,
+                    'payment_mode': 'post_connection',
+                    'remark': 'Call after 5 PM',
+                    'submitted_at': '2026-12-04T10:30:00Z',
+                    'is_occupied': false,
+                    'tele_sales_id': null,
+                  },
+                  {
+                    'id': 502,
+                    'serial_no': 2,
+                    'reference_no': 'ZTL0502',
+                    'consumer_name': 'Occupied Lead',
+                    'phone': '9812300502',
+                    'address': 'Sambhal',
+                    'pincode': '244302',
+                    'capacity_kw': 5.0,
+                    'payment_mode': 'pre_payment',
+                    'is_occupied': true,
+                    'occupied_by_name': 'Ritu Agent',
+                    'tele_sales_id': 9,
+                  },
+                ],
+              },
+            },
+            claimOverride: (leadId) async {
+              claimed = leadId == 501;
+              return {
+                'lead': {
+                  'id': 501,
+                  'serial_no': 1,
+                  'reference_no': 'ZTL0501',
+                  'consumer_name': 'Neha Website Lead',
+                  'phone': '9812300501',
+                  'address': 'Moradabad Road',
+                  'pincode': '244001',
+                  'capacity_kw': 3.0,
+                  'payment_mode': 'post_connection',
+                  'remark': 'Call after 5 PM',
+                  'is_occupied': true,
+                  'is_claimed_by_me': true,
+                  'occupied_by_name': 'Anjali Tele-Sales',
+                  'tele_sales_id': 5,
+                },
+              };
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Data from Website'), findsOneWidget);
+    expect(find.text('#1'), findsOneWidget);
+    expect(find.text('Remark: Call after 5 PM'), findsOneWidget);
+    expect(find.text('Occupied by: Ritu Agent'), findsOneWidget);
+    expect(find.text('Select / Claim Lead'), findsOneWidget);
+
+    await tester.tap(find.text('Select / Claim Lead'));
+    await tester.pumpAndSettle();
+
+    expect(claimed, isTrue);
+    expect(find.text('Occupied by: Anjali Tele-Sales'), findsOneWidget);
+    expect(find.text('Claimed by You'), findsOneWidget);
+
+    Map<String, dynamic>? exportedQuery;
+    String? exportedFormat;
+    Map<String, dynamic>? lastAdminFetchQuery;
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: AdminWebsiteDataView(
+              fetchOverride: (query) async {
+                lastAdminFetchQuery = query;
+                return {
+                  'counts': {'total': 12, 'unclaimed': 8, 'occupied': 4, 'showing_total': 10},
+                  'tele_sales_agents': [
+                    {'id': 5, 'custom_id': 'ZEMP-05', 'name': 'Anjali Tele-Sales'},
+                  ],
+                  'website_leads': {
+                    'current_page': 1,
+                    'last_page': 1,
+                    'total': 10,
+                    'data': [
+                      {
+                        'id': 501,
+                        'serial_no': 1,
+                        'reference_no': 'ZTL0501',
+                        'consumer_name': 'Neha Website Lead',
+                        'phone': '9812300501',
+                        'address': 'Moradabad Road',
+                        'pincode': '244001',
+                        'capacity_kw': 3.0,
+                        'payment_mode': 'post_connection',
+                        'current_stage': 'lead',
+                        'remark': 'Call after 5 PM',
+                        'occupied_by_name': 'Anjali Tele-Sales',
+                        'tele_sales_id': 5,
+                      },
+                    ],
+                  },
+                };
+              },
+              exportOverride: (query, format) async {
+                exportedQuery = query;
+                exportedFormat = format;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download Excel (.xlsx)'), findsOneWidget);
+    expect(find.text('Occupied / Called By: Anjali Tele-Sales'), findsOneWidget);
+
+    await tester.tap(find.text('Filters & Serial Range (1 to 10)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1–10'));
+    await tester.pumpAndSettle();
+
+    expect(lastAdminFetchQuery?['from'], '1');
+    expect(lastAdminFetchQuery?['to'], '10');
+
+    await tester.tap(find.text('Download Excel (.xlsx)'));
+    await tester.pumpAndSettle();
+
+    expect(exportedFormat, 'xlsx');
+    expect(exportedQuery?['from'], '1');
+    expect(exportedQuery?['to'], '10');
+  });
+
+  testWidgets('Standardized connection_type options expose only Residential, Commercial, and RWA/Society', (tester) async {
+    final leadConnField = leadEditFields({'connection_type': 'rwa_society'})
+        .firstWhere((f) => f.key == 'connection_type');
+    expect(
+      leadConnField.options.map((o) => '${o.value}:${o.label}').toList(),
+      const ['residential:Residential', 'commercial:Commercial', 'rwa_society:RWA/Society'],
+    );
+
+    final saConnField = siteAssessmentEditFields({}, lead: {'connection_type': 'commercial'})
+        .firstWhere((f) => f.key == 'site_connection_type');
+    expect(
+      saConnField.options.map((o) => '${o.value}:${o.label}').toList(),
+      const ['residential:Residential', 'commercial:Commercial', 'rwa_society:RWA/Society'],
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final auth = AuthProvider();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: auth,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: ExecutiveVisitDetailScreen(
+            skipInitialFetch: true,
+            lead: {
+              'id': 9001,
+              'reference_no': 'ZTL9001',
+              'consumer_name': 'RWA Test Society',
+              'phone': '9876543210',
+              'address': 'Sector 50, Noida',
+              'state': 'UP',
+              'capacity_kw': 10.0,
+              'panel_capacity_wp': 550,
+              'connection_type': 'domestic', // legacy value gracefully falls back
+              'has_site_assessment': false,
+              'has_vendor_agreement': false,
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final connDropdown = find.byWidgetPredicate(
+      (w) => w is DropdownButtonFormField<String> && w.decoration.labelText == 'On-Site Connection Type',
+    );
+    await tester.scrollUntilVisible(connDropdown, 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(connDropdown);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Residential'), findsWidgets);
+    expect(find.text('Commercial'), findsWidgets);
+    expect(find.text('RWA/Society'), findsWidgets);
+    expect(find.text('Domestic'), findsNothing);
+    expect(find.text('Single Phase'), findsNothing);
+    expect(find.text('Three Phase'), findsNothing);
   });
 }

@@ -24,6 +24,9 @@
                         <span class="font-mono text-xs font-bold text-amber-700" x-text="p.project_code"></span>
                         <h3 class="font-bold text-slate-900" x-text="p.consumer_details ? p.consumer_details.consumer_name : p.project_code"></h3>
                         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700" x-text="p.current_stage"></span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"
+                              :class="p.documentator_id ? 'bg-indigo-100 text-indigo-800' : 'bg-orange-100 text-orange-800'"
+                              x-text="p.documentator?.name ? ('Assigned: ' + p.documentator.name) : 'Pending Assignment'"></span>
                         <span x-show="p.discrepancy?.has_mismatch" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">Consumer Mismatch PDF</span>
                         <span x-show="p.documentator_files?.documentator_compiled_pdf_r2_url" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">Compiled PDF Uploaded</span>
                     </div>
@@ -38,7 +41,16 @@
                         Earthing: <strong x-text="(p.earthing_pit_connection_photos||[]).length"></strong>
                     </p>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <div x-show="isSupervisor" @click.stop class="flex items-center gap-1.5">
+                        <select x-model="supervisorAssignSelections['doc_' + p.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+                            <option value="">Assign Member...</option>
+                            <template x-for="m in supervisorMembers" :key="m.id">
+                                <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                            </template>
+                        </select>
+                        <button type="button" @click="supervisorAssignProject(p.id, null, 'doc_' + p.id)" :disabled="supervisorAssigningKey === ('doc_' + p.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Assign</button>
+                    </div>
                     <a :href="'/documentator/projects/' + p.id"
                        @click.prevent.stop="openDocProjectDetail(p.id)"
                        class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">
@@ -61,7 +73,18 @@
                 <h2 class="text-xl font-bold text-slate-900" x-text="(docDetailPage.project?.consumer_details?.consumer_name || 'Project') + ' — Compliance Packet'"></h2>
             </div>
         </div>
-        <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-900 text-amber-300" x-text="docDetailPage.project?.current_stage || ''"></span>
+        <div class="flex flex-wrap items-center gap-2">
+            <div x-show="isSupervisor && docDetailPage.project" class="flex items-center gap-1.5">
+                <select x-model="supervisorAssignSelections['doc_detail_' + docDetailPage.project?.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+                    <option value="">Assign Member...</option>
+                    <template x-for="m in supervisorMembers" :key="m.id">
+                        <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                    </template>
+                </select>
+                <button type="button" @click="supervisorAssignProject(docDetailPage.project.id, null, 'doc_detail_' + docDetailPage.project.id)" :disabled="supervisorAssigningKey === ('doc_detail_' + docDetailPage.project?.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Assign</button>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-900 text-amber-300" x-text="docDetailPage.project?.current_stage || ''"></span>
+        </div>
     </div>
 
     <div x-show="docDetailPage.loading" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
@@ -176,6 +199,24 @@
                         <div x-show="(docDetailPage.project.earthing_pit_connection_photos || []).length === 0" class="col-span-2 text-slate-400">No earthing photos found.</div>
                     </div>
                 </div>
+                <template x-if="docDetailPage.project.wiring_video_r2_url">
+                    <div class="bg-white rounded-2xl border border-amber-300 p-5 space-y-3 sm:col-span-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="font-bold text-sm text-slate-900">Wiring Connection Video (60s Max)</h3>
+                                <p class="text-[11px] text-slate-500" x-show="docDetailPage.project.wiring_video_captured_at">
+                                    Captured: <strong x-text="formatDate(docDetailPage.project.wiring_video_captured_at)"></strong>
+                                    <span x-show="docDetailPage.project.wiring_video_lat !== null && docDetailPage.project.wiring_video_lng !== null"
+                                          x-text="' • GPS: ' + docDetailPage.project.wiring_video_lat + ', ' + docDetailPage.project.wiring_video_lng"></span>
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <a :href="docDetailPage.project.wiring_video_download_url || resolveMediaUrl(docDetailPage.project.wiring_video_r2_url)" target="_blank" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
+                            </div>
+                        </div>
+                        <video controls playsinline preload="metadata" class="w-full max-h-72 rounded-xl bg-black border border-slate-200" :src="resolveMediaUrl(docDetailPage.project.wiring_video_r2_url)"></video>
+                    </div>
+                </template>
             </div>
 
             <!-- Scanned Equipment Serials (Solar Panels, Inverter, Data Logger) -->
@@ -376,10 +417,22 @@
                             <button type="button" @click="copyText(p.ca_number || p.lead?.ca_number, 'CA Number copied')" class="text-amber-700 underline text-[10px]">Copy</button>
                         </div>
                     </div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div x-show="isSupervisor" class="flex items-center gap-1.5">
+                            <select x-model="supervisorAssignSelections['sub_' + p.id]" class="border rounded-lg px-2 py-1 text-xs bg-white">
+                                <option value="">Assign Member...</option>
+                                <template x-for="m in supervisorMembers" :key="m.id">
+                                    <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                                </template>
+                            </select>
+                            <button type="button" @click="supervisorAssignProject(p.id, null, 'sub_' + p.id)" :disabled="supervisorAssigningKey === ('sub_' + p.id)" class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-600">Assign</button>
+                        </div>
                         <span class="px-2.5 py-1 rounded-full text-xs font-semibold"
                               :class="p.current_stage === 'subsidy_collection' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'"
                               x-text="p.current_stage"></span>
+                        <span class="px-2.5 py-1 rounded-full text-xs font-bold"
+                              :class="p.subsidy_team_id ? 'bg-indigo-100 text-indigo-800' : 'bg-orange-100 text-orange-800'"
+                              x-text="p.subsidy_team?.name ? ('Assigned: ' + p.subsidy_team.name) : 'Pending Assignment'"></span>
                         <button x-show="(p.edit_permissions?.subsidy_fields || []).length > 0"
                                 @click="startEdit('subRow:' + p.id, '/api/projects/' + p.id + '/subsidy-details', subsidyEditFields(p.edit_permissions.subsidy_fields), p.subsidy_and_collection || {}, () => loadSubProjects(pagination.subProjects.current_page), 'PUT', 'Edit Subsidy Details (' + p.project_code + ')')"
                                 class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">
@@ -428,9 +481,9 @@
                             <input type="number" step="0.01" x-model="subEdits[p.id].central_disbursed_amount" placeholder="Reimbursed Rs." class="border rounded-lg px-2 py-1.5 bg-white">
                         </div>
                         <div class="flex flex-wrap gap-1.5">
-                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'pending', central_expected_amount: Number(subEdits[p.id].central_expected_amount || 78000)})" class="px-2 py-1 rounded bg-white border font-semibold">Pending</button>
-                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'in_progress', central_expected_amount: Number(subEdits[p.id].central_expected_amount || 78000)})" class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">In Progress</button>
-                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'subsidy_reimbursed', central_expected_amount: Number(subEdits[p.id].central_expected_amount || 78000), central_disbursed_amount: Number(subEdits[p.id].central_disbursed_amount || subEdits[p.id].central_expected_amount || 78000)})" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Subsidy Reimbursed</button>
+                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'pending', central_expected_amount: Number(subEdits[p.id].central_expected_amount || defaultCentralSubsidyFor(p))})" class="px-2 py-1 rounded bg-white border font-semibold">Pending</button>
+                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'in_progress', central_expected_amount: Number(subEdits[p.id].central_expected_amount || defaultCentralSubsidyFor(p))})" class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">In Progress</button>
+                            <button @click="updateSubsidyStatus(p.id, {central_subsidy_status: 'subsidy_reimbursed', central_expected_amount: Number(subEdits[p.id].central_expected_amount || defaultCentralSubsidyFor(p)), central_disbursed_amount: Number(subEdits[p.id].central_disbursed_amount || subEdits[p.id].central_expected_amount || defaultCentralSubsidyFor(p))})" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Subsidy Reimbursed</button>
                         </div>
                     </div>
 
@@ -455,9 +508,9 @@
                             <input type="number" step="0.01" x-model="subEdits[p.id].state_disbursed_amount" placeholder="Reimbursed Rs." class="border rounded-lg px-2 py-1.5 bg-white">
                         </div>
                         <div class="flex flex-wrap gap-1.5">
-                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'pending', state_expected_amount: Number(subEdits[p.id].state_expected_amount || 30000)})" class="px-2 py-1 rounded bg-white border font-semibold">Pending</button>
-                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'in_progress', state_expected_amount: Number(subEdits[p.id].state_expected_amount || 30000)})" class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">In Progress</button>
-                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'subsidy_reimbursed', state_expected_amount: Number(subEdits[p.id].state_expected_amount || 30000), state_disbursed_amount: Number(subEdits[p.id].state_disbursed_amount || subEdits[p.id].state_expected_amount || 30000)})" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Subsidy Reimbursed</button>
+                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'pending', state_expected_amount: Number(subEdits[p.id].state_expected_amount || defaultStateSubsidyFor(p))})" class="px-2 py-1 rounded bg-white border font-semibold">Pending</button>
+                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'in_progress', state_expected_amount: Number(subEdits[p.id].state_expected_amount || defaultStateSubsidyFor(p))})" class="px-2 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">In Progress</button>
+                            <button @click="updateSubsidyStatus(p.id, {state_subsidy_status: 'subsidy_reimbursed', state_expected_amount: Number(subEdits[p.id].state_expected_amount || defaultStateSubsidyFor(p)), state_disbursed_amount: Number(subEdits[p.id].state_disbursed_amount || subEdits[p.id].state_expected_amount || defaultStateSubsidyFor(p))})" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Subsidy Reimbursed</button>
                         </div>
                     </div>
 

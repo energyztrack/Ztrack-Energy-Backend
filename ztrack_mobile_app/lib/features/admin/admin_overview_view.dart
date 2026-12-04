@@ -6,9 +6,11 @@ import '../../core/state/auth_provider.dart';
 import '../collection/collection_screen.dart';
 import '../documentator/documentator_screen.dart';
 import '../installer/installer_screen.dart';
+import '../manager/manager_screen.dart';
 import '../sales_executive/sales_exec_screen.dart';
 import '../subsidy/subsidy_screen.dart';
 import '../tele_sales/tele_sales_screen.dart';
+import '../tele_sales/website_data_screen.dart';
 import 'admin_models.dart';
 
 class AdminOverviewView extends StatefulWidget {
@@ -114,6 +116,7 @@ class _AdminOverviewViewState extends State<AdminOverviewView> {
       AdminSection.employees,
       AdminSection.inventory,
       AdminSection.leads,
+      AdminSection.websiteData,
       AdminSection.projects,
       AdminSection.quotations,
       AdminSection.kycVault,
@@ -362,10 +365,12 @@ class _AdminOverviewViewState extends State<AdminOverviewView> {
           const SizedBox(height: 18),
           const Text('Departmental Workspaces (God-Mode)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
+          _workspaceCard(context, 'Tele-Sales — Data from Website', 'Shared landing page inquiries & atomic claim lock', Icons.public, AppRoutes.teleSalesWebsiteData, null, () => const WebsiteDataScreen()),
           _workspaceCard(context, 'Tele-Sales — Lead Queue & Visits', 'New leads, quotes & pincode visit routing', Icons.headset_mic, AppRoutes.teleSalesHome, 0, () => const TeleSalesScreen(initialTabIndex: 0)),
           _workspaceCard(context, 'Tele-Sales — Follow-Ups Queue', 'Pending callbacks & lost lead controls', Icons.phone_callback, AppRoutes.teleSalesHome, 1, () => const TeleSalesScreen(initialTabIndex: 1)),
           _workspaceCard(context, 'Sales Executive — Assigned Site Visits', 'GPS selfies, assessments, KYC & agreements', Icons.engineering, AppRoutes.salesExecutiveHome, 0, () => const SalesExecScreen(initialTabIndex: 0)),
           _workspaceCard(context, 'Sales Executive — Follow-Ups History', 'Reverted site visit history', Icons.history, AppRoutes.salesExecutiveHome, 1, () => const SalesExecScreen(initialTabIndex: 1)),
+          _workspaceCard(context, 'Operations Manager — Queue', 'Review packets, issue inventory & assign Installers', Icons.manage_accounts, AppRoutes.managerQueue, null, () => const ManagerQueueScreen()),
           _workspaceCard(context, 'Installer App (21 Proofs & Serials)', 'Bilingual 21-point proofs & equipment scans', Icons.build_circle, AppRoutes.installerHome, null, () => const InstallerScreen()),
           _workspaceCard(context, 'Documentation — Documentator Desk', 'Compiled compliance PDFs & discrepancies', Icons.description, AppRoutes.documentatorHome, null, () => const DocumentatorScreen()),
           _workspaceCard(context, 'Subsidy — Dual Subsidy Tracker', 'Central PM Surya Ghar & State tracker', Icons.account_balance, AppRoutes.subsidyHome, null, () => const SubsidyScreen()),

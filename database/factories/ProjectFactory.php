@@ -20,7 +20,7 @@ class ProjectFactory extends Factory
             'pincode' => $this->faker->randomElement(['201301', '110001', '226001']),
             'state' => 'UP',
             'capacity_kw' => $capacity,
-            'connection_type' => 'domestic',
+            'connection_type' => 'residential',
             'system_type' => 'On-Grid',
             'property_type' => 'RESIDENTIAL',
             'current_stage' => 'installers_onsite',

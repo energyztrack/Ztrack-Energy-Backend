@@ -37,6 +37,14 @@ class LeadPolicy
             return false;
         }
 
-        return $lead->tele_sales_id === null || (int) $lead->tele_sales_id === (int) $user->id;
+        if ($user->isSupervisor()) {
+            return true;
+        }
+
+        if ((int) $lead->tele_sales_id === (int) $user->id) {
+            return true;
+        }
+
+        return $lead->tele_sales_id === null && !Lead::hasActiveTeleSalesSupervisor();
     }
 }

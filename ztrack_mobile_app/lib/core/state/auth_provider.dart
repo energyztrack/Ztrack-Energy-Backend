@@ -1,10 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../config/app_config.dart';
 import '../network/api_client.dart';
+import '../network/api_error_helper.dart';
+import '../routing/app_routes.dart';
 
 class AuthProvider extends ChangeNotifier {
+  AuthProvider() {
+    _api.onUnauthorized = _handleUnauthorizedSession;
+  }
+
   final ApiClient _api = ApiClient.instance;
 
   Map<String, dynamic>? _user;
@@ -12,6 +17,7 @@ class AuthProvider extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   Future<void>? _logoutFuture;
+  bool _handlingUnauthorized = false;
 
   Map<String, dynamic>? get user => _user;
   bool get loggingOut => _logoutFuture != null;
@@ -28,6 +34,8 @@ class AuthProvider extends ChangeNotifier {
 
   bool get isAuthenticated => _user != null;
   String get effectiveRole => (_user?['effective_role'] ?? 'employee').toString();
+  String get subRole => (_user?['sub_role'] ?? '').toString();
+  bool get isSupervisor => _user?['is_supervisor'] == true;
   bool get canViewConsumerLocationLink {
     if (_user == null) {
       return true;
@@ -50,6 +58,11 @@ class AuthProvider extends ChangeNotifier {
       final data = _api.unwrapData(res);
       _user = Map<String, dynamic>.from(data['user']);
       _language = (_user?['preferred_language'] ?? _language).toString();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
+        await _api.clearToken();
+      }
+      _user = null;
     } catch (_) {
       await _api.clearToken();
       _user = null;
@@ -62,10 +75,18 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> loginWithPin(String phone, String pinCode) async {
-    return _performLogin('/installer/pin-login', {'phone': phone.trim(), 'pin_code': pinCode.trim()});
+    return _performLogin(
+      '/installer/pin-login',
+      {'phone': phone.trim(), 'pin_code': pinCode.trim()},
+      bilingualErrors: true,
+    );
   }
 
-  Future<bool> _performLogin(String endpoint, Map<String, dynamic> payload) async {
+  Future<bool> _performLogin(
+    String endpoint,
+    Map<String, dynamic> payload, {
+    bool bilingualErrors = false,
+  }) async {
     _loading = true;
     _error = null;
     notifyListeners();
@@ -75,10 +96,10 @@ class AuthProvider extends ChangeNotifier {
       final data = _api.unwrapData(res);
       final token = data['token']?.toString();
       if (token == null || token.isEmpty) {
-        throw Exception('Login response missing token (HTTP ${res.statusCode})');
+        throw Exception('Unable to complete sign-in. Please try again.');
       }
       if (data['user'] is! Map) {
-        throw Exception('Login response missing user (HTTP ${res.statusCode})');
+        throw Exception('Unable to load your profile. Please try again.');
       }
       await _api.saveToken(token);
       _user = Map<String, dynamic>.from(data['user'] as Map);
@@ -87,21 +108,35 @@ class AuthProvider extends ChangeNotifier {
       await prefs.setString('ztrack_lang', _language);
       return true;
     } catch (e) {
-      if (e is DioException) {
-        if (e.response != null) {
-          _error = 'HTTP ${e.response!.statusCode}: ${ApiClient.extractErrorMessage(e)}';
-        } else {
-          _error = 'Cannot reach server at ${AppConfig.apiBaseUrl} (${e.type.name}): ${e.message ?? ''}';
-        }
-      } else {
-        _error = ApiClient.extractErrorMessage(e);
-      }
-      debugPrint('[Auth] $endpoint failed: $_error');
+      debugPrint('[Auth] $endpoint failed: $e');
+      _error = ApiErrorHelper.format(
+        e,
+        bilingual: bilingualErrors || _language == 'hi',
+      );
       return false;
     } finally {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  void _handleUnauthorizedSession() {
+    if (_handlingUnauthorized || _logoutFuture != null || _user == null) {
+      return;
+    }
+    _handlingUnauthorized = true;
+    final wasInstaller = effectiveRole == 'installer';
+    _user = null;
+    _error = (wasInstaller || _language == 'hi')
+        ? '${ApiErrorHelper.unauthorizedEn}\n${ApiErrorHelper.unauthorizedHi}'
+        : ApiErrorHelper.unauthorizedEn;
+    notifyListeners();
+
+    final nav = AppRoutes.navigatorKey.currentState;
+    if (nav != null) {
+      nav.pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
+    }
+    _handlingUnauthorized = false;
   }
 
   Future<void> toggleLanguage() async {

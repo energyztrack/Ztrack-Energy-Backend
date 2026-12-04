@@ -182,14 +182,26 @@ class R2MediaService
         $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'pdf');
         $filename = $exactPath ? ltrim($exactPath, '/') : (trim($directory, '/') . '/' . Str::uuid()->toString() . '.' . $ext);
         $disk = $this->disk();
-        $contents = file_get_contents($file->getRealPath());
+        $realPath = $file->getRealPath();
+        $sizeBytes = ($realPath && is_file($realPath)) ? (int) filesize($realPath) : (int) ($file->getSize() ?: 0);
 
-        Storage::disk($disk)->put($filename, $contents);
+        $stream = $realPath ? @fopen($realPath, 'rb') : false;
+        if (is_resource($stream)) {
+            try {
+                Storage::disk($disk)->put($filename, $stream);
+            } finally {
+                fclose($stream);
+            }
+        } else {
+            $contents = file_get_contents($realPath);
+            $sizeBytes = $sizeBytes > 0 ? $sizeBytes : strlen((string) $contents);
+            Storage::disk($disk)->put($filename, $contents);
+        }
 
         return [
             'path' => $filename,
             'url' => $this->url($filename, $disk),
-            'size_kb' => (int) max(1, ceil(strlen($contents) / 1024)),
+            'size_kb' => (int) max(1, ceil(max(1, $sizeBytes) / 1024)),
             'mime_type' => $file->getMimeType() ?: 'application/pdf',
             'disk' => $disk,
         ];

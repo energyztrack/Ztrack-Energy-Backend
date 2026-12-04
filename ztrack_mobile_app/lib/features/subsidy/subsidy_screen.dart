@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/state/auth_provider.dart';
 import '../../core/widgets/ca_number_badge.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
+import '../../core/widgets/supervisor_assign_control.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
 
 class SubsidyScreen extends StatefulWidget {
@@ -130,14 +131,25 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
     ];
 
     String selected = currentStatus;
+    final leadMap = project['lead'] is Map ? project['lead'] as Map : const {};
+    final leadState = (leadMap['state'] ?? '').toString().trim().toLowerCase();
+    final isUp = const {'up', 'u.p.', 'uttar pradesh'}.contains(leadState);
+    final capKw = double.tryParse((leadMap['capacity_kw'] ?? '').toString()) ?? 3.0;
+    final defaultCentralExpected = capKw <= 2
+        ? (capKw * 30000).round()
+        : (capKw < 3 ? (60000 + ((capKw - 2) * 18000)).round() : 78000);
+    final defaultStateExpected = isUp
+        ? (capKw * 15000).round().clamp(0, 30000)
+        : (capKw * 26000).round().clamp(0, 78000);
+    final defaultExpected = portalType == 'central' ? defaultCentralExpected : defaultStateExpected;
     final appNoCtrl = TextEditingController(text: (sub?['${portalType}_app_no'] ?? '').toString());
     final expectedCtrl = TextEditingController(
-      text: (sub?['${portalType}_expected_amount'] ?? (portalType == 'central' ? 78000 : 30000)).toString(),
+      text: (sub?['${portalType}_expected_amount'] ?? defaultExpected).toString(),
     );
     final disbursedCtrl = TextEditingController(
       text: ((sub?['${portalType}_disbursed_amount'] != null && num.tryParse(sub!['${portalType}_disbursed_amount'].toString()) != 0)
               ? sub['${portalType}_disbursed_amount']
-              : (sub?['${portalType}_expected_amount'] ?? (portalType == 'central' ? 78000 : 30000)))
+              : (sub?['${portalType}_expected_amount'] ?? defaultExpected))
           .toString(),
     );
 
@@ -223,8 +235,18 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
 
   Future<void> _markOverallReimbursed(Map<String, dynamic> project) async {
     final sub = project['subsidy_and_collection'] as Map<String, dynamic>?;
-    final centralExp = num.tryParse((sub?['central_expected_amount'] ?? '').toString()) ?? 78000;
-    final stateExp = num.tryParse((sub?['state_expected_amount'] ?? '').toString()) ?? 30000;
+    final leadMap = project['lead'] is Map ? project['lead'] as Map : const {};
+    final leadState = (leadMap['state'] ?? '').toString().trim().toLowerCase();
+    final isUp = const {'up', 'u.p.', 'uttar pradesh'}.contains(leadState);
+    final capKw = double.tryParse((leadMap['capacity_kw'] ?? '').toString()) ?? 3.0;
+    final defaultCentralExp = capKw <= 2
+        ? (capKw * 30000).round()
+        : (capKw < 3 ? (60000 + ((capKw - 2) * 18000)).round() : 78000);
+    final defaultStateExp = isUp
+        ? (capKw * 15000).round().clamp(0, 30000)
+        : (capKw * 26000).round().clamp(0, 78000);
+    final centralExp = num.tryParse((sub?['central_expected_amount'] ?? '').toString()) ?? defaultCentralExp;
+    final stateExp = num.tryParse((sub?['state_expected_amount'] ?? '').toString()) ?? defaultStateExp;
     final centralCtrl = TextEditingController(
       text: ((num.tryParse((sub?['central_disbursed_amount'] ?? '').toString()) ?? 0) > 0
               ? sub!['central_disbursed_amount']
@@ -354,6 +376,24 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                               Chip(label: Text((p['current_stage'] ?? '').toString(), style: const TextStyle(fontSize: 11))),
                             ],
                           ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              backgroundColor: p['subsidy_team']?['name'] != null ? Colors.green[50] : Colors.amber[50],
+                              label: Text(
+                                p['subsidy_team']?['name'] != null
+                                    ? 'Assigned: ${p['subsidy_team']['name']}'
+                                    : 'Pending Assignment',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: p['subsidy_team']?['name'] != null ? Colors.green[900] : Colors.amber[900],
+                                ),
+                              ),
+                            ),
+                          ),
                           if ((p['ca_number'] ?? lead?['ca_number'])?.toString().trim().isNotEmpty ?? false) ...[
                             const SizedBox(height: 6),
                             CaNumberBadge(
@@ -405,6 +445,25 @@ class _SubsidyScreenState extends State<SubsidyScreen> {
                               ),
                             ),
                           const SizedBox(height: 10),
+                          if (context.read<AuthProvider>().isSupervisor) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  final ok = await showSupervisorAssignMemberSheet(
+                                    context,
+                                    recordId: p['id'] as int,
+                                    recordLabel: p['project_code']?.toString() ?? 'Project',
+                                    currentAssigneeId: (p['subsidy_team_id'] as num?)?.toInt(),
+                                  );
+                                  if (ok && mounted) _load();
+                                },
+                                icon: const Icon(Icons.supervisor_account, size: 16),
+                                label: const Text('Assign / Reassign Member'),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
                           Row(
                             children: [
                               Expanded(

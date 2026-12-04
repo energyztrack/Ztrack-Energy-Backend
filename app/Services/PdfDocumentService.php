@@ -122,6 +122,24 @@ class PdfDocumentService
         return $this->r2->storeBinary($binary, $path);
     }
 
+    /**
+     * Return a GD-safe base64 data URI for the exact Ztrack brand logo PNG when DomPDF can embed PNGs.
+     */
+    public static function brandLogoDataUri(): ?string
+    {
+        $brandLogoPath = public_path('images/ztrack_logo.png');
+        if (!file_exists($brandLogoPath) || !function_exists('imagecreatefrompng')) {
+            return null;
+        }
+
+        $bytes = @file_get_contents($brandLogoPath);
+        if ($bytes === false) {
+            return null;
+        }
+
+        return 'data:image/png;base64,' . base64_encode($bytes);
+    }
+
     private function renderPdf(string $html): string
     {
         $pdf = Pdf::loadHTML($html);

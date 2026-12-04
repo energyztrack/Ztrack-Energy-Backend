@@ -38,6 +38,7 @@ class AppStrings {
   // Other Roles
   String get teleSalesTitle => isHindi ? 'टेली-सेल्स लीड कतार' : 'Tele-Sales Lead Queue';
   String get salesExecTitle => isHindi ? 'साइट विजिट शेड्यूल' : 'Assigned Site Visits';
+  String get managerTitle => isHindi ? 'ऑपरेशंस मैनेजर कतार' : 'Operations Manager Queue';
   String get documentatorTitle => isHindi ? 'दस्तावेज़ और नोटरी डेस्क' : 'Documentator Desk';
   String get subsidyTitle => isHindi ? 'दोहरी सब्सिडी ट्रैकर' : 'Dual Subsidy Tracker';
   String get collectionTitle => isHindi ? 'सब्सिडी संग्रह और मिलान' : 'Collection Reconciliation';

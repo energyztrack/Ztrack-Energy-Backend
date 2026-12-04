@@ -36,10 +36,15 @@ class CollectionController extends Controller
         ])->latest();
 
         if (!$user->isAdmin()) {
-            $query->where(function ($q) use ($user) {
-                $q->where('collection_team_id', $user->id)
-                    ->orWhereNull('collection_team_id');
-            });
+            if ($user->isSupervisor() && $user->sub_role === 'collection_team') {
+                $query->where(function ($q) use ($user) {
+                    $q->where('collection_team_id', $user->id)
+                        ->orWhereNull('collection_team_id')
+                        ->orWhere('current_stage', 'subsidy_collection');
+                });
+            } else {
+                $query->where('collection_team_id', $user->id);
+            }
         }
 
         if ($request->filled('current_stage')) {
@@ -63,9 +68,16 @@ class CollectionController extends Controller
     public function reconcile(Request $request, int $id)
     {
         $project = Project::findOrFail($id);
+        $user = $request->user();
 
-        if (!$request->user()->isAdmin() && $project->collection_team_id && (int) $project->collection_team_id !== (int) $request->user()->id) {
-            return $this->apiError('This project is assigned to another Collection Team officer.', 403);
+        if (!$user->isAdmin()) {
+            $authorized = ($user->isSupervisor() && $user->sub_role === 'collection_team'
+                && (!$project->collection_team_id || $project->current_stage === 'subsidy_collection' || (int) $project->collection_team_id === (int) $user->id))
+                || ($project->collection_team_id !== null && (int) $project->collection_team_id === (int) $user->id);
+
+            if (!$authorized) {
+                return $this->apiError('This project is not assigned to you.', 403);
+            }
         }
 
         $validated = $request->validate([

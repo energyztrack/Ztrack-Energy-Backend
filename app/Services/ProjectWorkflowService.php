@@ -162,7 +162,7 @@ class ProjectWorkflowService
                 ];
             }
 
-            $installerId = $extra['installer_id'] ?? $this->findAvailableEmployee('installer', $lockedLead->pincode)?->id;
+            $managerId = $extra['manager_id'] ?? null;
             $latestQuote = $lockedLead->quotations()->latest()->first();
 
             $project = Project::create([
@@ -170,9 +170,10 @@ class ProjectWorkflowService
                 'approved_quote_id' => $extra['approved_quote_id'] ?? $latestQuote?->id,
                 'tele_sales_id' => $lockedLead->tele_sales_id,
                 'sales_executive_id' => $salesExec->id,
-                'installer_id' => $installerId,
-                'current_stage' => 'installers_onsite',
-                'active_team' => 'installer',
+                'manager_id' => $managerId,
+                'installer_id' => null,
+                'current_stage' => 'manager_review',
+                'active_team' => 'manager',
                 'status' => 'upcoming',
                 'total_value' => $extra['total_value'] ?? ($latestQuote ? ((float) $latestQuote->base_amount + (float) $latestQuote->gst_amount) : 0),
                 'estimated_completion' => now()->addDays(21)->toDateString(),
@@ -259,35 +260,36 @@ class ProjectWorkflowService
                 ->update(['visit_outcome' => 'agreed_proceed']);
 
             $lockedLead->update([
-                'current_stage' => 'installers_onsite',
-                'active_team' => 'installer',
+                'current_stage' => 'manager_review',
+                'active_team' => 'manager',
             ]);
 
             ProjectUpdate::create([
                 'project_id' => $project->id,
                 'user_id' => $salesExec->id,
-                'update_text' => "Lead {$lockedLead->reference_no} converted to Project {$project->project_code}. Assigned to Installer team."
-                    . ($discrepancy ? ' Consumer detail discrepancy PDF generated for Documentators.' : ''),
+                'update_text' => "Lead {$lockedLead->reference_no} converted to Project {$project->project_code}. Routed to Manager Review queue."
+                    . ($discrepancy ? ' Consumer detail discrepancy PDF generated.' : ''),
                 'update_type' => 'lead_converted',
                 'from_status' => 'visit_assigned',
-                'to_status' => 'installers_onsite',
+                'to_status' => 'manager_review',
             ]);
 
             AuditLogService::record($salesExec, 'CONVERTED_LEAD_TO_PROJECT', 'projects', $project->id, [
                 'lead_id' => $lockedLead->id,
                 'project_code' => $project->project_code,
-                'installer_id' => $installerId,
+                'manager_id' => $managerId,
                 'has_discrepancy' => (bool) $discrepancy,
                 'mismatched_fields' => $mismatchedFields,
             ]);
 
-            if ($installerId && ($installer = User::find($installerId))) {
-                $this->fcm->notifyUser(
-                    $installer,
-                    'New Solar Installation Assigned',
-                    "Project {$project->project_code} ({$lockedLead->capacity_kw} kW, Pincode {$lockedLead->pincode}) is ready for installation.",
-                    ['project_id' => $project->id, 'project_code' => $project->project_code, 'type' => 'installers_onsite']
-                );
+            $notifTitle = 'New Project Ready for Manager Review';
+            $notifBody = "Project {$project->project_code} ({$lockedLead->capacity_kw} kW, Pincode {$lockedLead->pincode}) submitted by {$salesExec->name} for material allocation & installer assignment.";
+            $notifData = ['project_id' => $project->id, 'project_code' => $project->project_code, 'type' => 'manager_review'];
+
+            if ($managerId && ($manager = User::find($managerId))) {
+                $this->fcm->notifyUser($manager, $notifTitle, $notifBody, $notifData);
+            } else {
+                $this->fcm->notifySubRole('manager', $notifTitle, $notifBody, $notifData);
             }
 
             return [
@@ -392,10 +394,6 @@ class ProjectWorkflowService
                 return $locked;
             }
 
-            $documentator = $locked->documentator_id
-                ? User::find($locked->documentator_id)
-                : $this->findAvailableEmployee('documentator', $locked->lead?->pincode);
-
             $checklistVerifiedAt = $locked->installer_checklist_verified_at ?? now();
             $normalizedItems = !empty($verifiedChecklistItems)
                 ? array_values($verifiedChecklistItems)
@@ -408,7 +406,7 @@ class ProjectWorkflowService
                 'current_stage' => 'documentation',
                 'active_team' => 'documentator',
                 'status' => 'undergoing',
-                'documentator_id' => $documentator?->id ?? $locked->documentator_id,
+                'documentator_id' => null,
                 'installation_completed_at' => $locked->installation_completed_at ?? now(),
                 'installer_checklist_verified_at' => $checklistVerifiedAt,
                 'installer_checklist_verified_by' => $installer->id,
@@ -425,7 +423,7 @@ class ProjectWorkflowService
             ProjectUpdate::create([
                 'project_id' => $locked->id,
                 'user_id' => $installer->id,
-                'update_text' => 'All 21 mandatory installation proofs, security cheques & 13-point final verification checklist verified. Submitted & forwarded to Documentation Team.',
+                'update_text' => 'All 21 mandatory installation proofs, security cheques & 13-point final verification checklist verified. Submitted & forwarded to Documentation Supervisor.',
                 'update_type' => 'installer_handoff',
                 'from_status' => 'installers_onsite',
                 'to_status' => 'documentation',
@@ -434,26 +432,17 @@ class ProjectWorkflowService
             AuditLogService::record($installer, 'COMPLETED_INSTALLATION_PROOFS', 'projects', $locked->id, [
                 'current_stage' => 'documentation',
                 'active_team' => 'documentator',
-                'documentator_id' => $documentator?->id,
+                'documentator_id' => null,
                 'installer_checklist_verified_at' => $checklistVerifiedAt->toIso8601String(),
                 'installer_checklist_count' => count($normalizedItems),
             ]);
 
-            if ($documentator) {
-                $this->fcm->notifyUser(
-                    $documentator,
-                    'New Project Packet for Documentation',
-                    "Project {$locked->project_code} ({$locked->lead?->consumer_name}) is ready for compliance PDF compilation.",
-                    ['project_id' => $locked->id, 'type' => 'documentation']
-                );
-            } else {
-                $this->fcm->notifySubRole(
-                    'documentator',
-                    'New Project Packet for Documentation',
-                    "Project {$locked->project_code} is ready for compliance PDF compilation.",
-                    ['project_id' => $locked->id, 'type' => 'documentation']
-                );
-            }
+            $this->fcm->notifySupervisors(
+                'documentator',
+                'New Project Packet for Documentation',
+                "Project {$locked->project_code} ({$locked->lead?->consumer_name}) is ready for compliance PDF compilation & assignment.",
+                ['project_id' => $locked->id, 'project_code' => $locked->project_code, 'type' => 'documentation']
+            );
 
             return $locked->fresh();
         });
@@ -487,21 +476,17 @@ class ProjectWorkflowService
             }
             $kyc->update($kycUpdate);
 
-            $subsidyUser = $subsidyUserId
-                ? User::find($subsidyUserId)
-                : ($locked->subsidy_team_id
-                    ? User::find($locked->subsidy_team_id)
-                    : $this->findAvailableEmployee('subsidy_team', $locked->lead?->pincode));
-
             $fromStage = $locked->current_stage;
+            $alreadyInSubsidy = $fromStage === 'subsidy_processing';
 
             $locked->update([
                 'current_stage' => 'subsidy_processing',
                 'active_team' => 'subsidy_team',
                 'status' => 'undergoing',
-                'documentator_id' => $locked->documentator_id ?? ($documentator->sub_role === 'documentator' ? $documentator->id : null),
-                'subsidy_team_id' => $subsidyUser?->id ?? $locked->subsidy_team_id,
-                'documentation_completed_at' => now(),
+                'documentator_id' => $locked->documentator_id
+                    ?? ($documentator->sub_role === 'documentator' && !$documentator->isSupervisor() ? $documentator->id : null),
+                'subsidy_team_id' => $alreadyInSubsidy ? $locked->subsidy_team_id : null,
+                'documentation_completed_at' => $locked->documentation_completed_at ?? now(),
             ]);
 
             if ($locked->lead) {
@@ -519,39 +504,27 @@ class ProjectWorkflowService
                 ]
             );
 
-            ProjectUpdate::create([
-                'project_id' => $locked->id,
-                'user_id' => $documentator->id,
-                'update_text' => 'Documentator compiled compliance PDF uploaded and forwarded to Subsidy Team.',
-                'update_type' => 'documentation_handoff',
-                'from_status' => $fromStage,
-                'to_status' => 'subsidy_processing',
-            ]);
+            if (!$alreadyInSubsidy) {
+                ProjectUpdate::create([
+                    'project_id' => $locked->id,
+                    'user_id' => $documentator->id,
+                    'update_text' => 'Documentator compiled compliance PDF uploaded and forwarded to Subsidy Supervisor.',
+                    'update_type' => 'documentation_handoff',
+                    'from_status' => $fromStage,
+                    'to_status' => 'subsidy_processing',
+                ]);
 
-            AuditLogService::record($documentator, 'SUBMITTED_DOCUMENTATOR_PDF', 'projects', $locked->id, [
-                'compiled_pdf_r2_url' => $compiledPdfUrl,
-                'notary_pdf_r2_url' => $notaryPdfUrl,
-                'subsidy_team_id' => $subsidyUser?->id,
-            ]);
+                AuditLogService::record($documentator, 'SUBMITTED_DOCUMENTATOR_PDF', 'projects', $locked->id, [
+                    'compiled_pdf_r2_url' => $compiledPdfUrl,
+                    'notary_pdf_r2_url' => $notaryPdfUrl,
+                    'subsidy_team_id' => null,
+                ]);
 
-            $consumerName = $locked->lead?->consumer_name ?? 'Consumer';
-            if ($subsidyUser) {
-                $this->fcm->notifyUser(
-                    $subsidyUser,
-                    'Project Ready for Subsidy Processing',
-                    "Project {$locked->project_code} ({$consumerName}) forwarded for Central (PM Surya Ghar) & State subsidy filing.",
-                    [
-                        'project_id' => $locked->id,
-                        'project_code' => $locked->project_code,
-                        'consumer_name' => $consumerName,
-                        'type' => 'subsidy_processing',
-                    ]
-                );
-            } else {
-                $this->fcm->notifySubRole(
+                $consumerName = $locked->lead?->consumer_name ?? 'Consumer';
+                $this->fcm->notifySupervisors(
                     'subsidy_team',
                     'Project Ready for Subsidy Processing',
-                    "Project {$locked->project_code} ({$consumerName}) forwarded for Central & State subsidy filing.",
+                    "Project {$locked->project_code} ({$consumerName}) forwarded for Central & State subsidy filing & member assignment.",
                     [
                         'project_id' => $locked->id,
                         'project_code' => $locked->project_code,
@@ -678,16 +651,17 @@ class ProjectWorkflowService
             return false;
         }
 
-        $assignedCollector = $project->collection_team_id
+        $fromStage = $project->current_stage;
+        $alreadyInCollection = $fromStage === 'subsidy_collection';
+
+        $assignedCollector = ($alreadyInCollection && $project->collection_team_id)
             ? User::where('id', $project->collection_team_id)->where('is_active', true)->first()
             : null;
-
-        $fromStage = $project->current_stage;
 
         $project->update([
             'current_stage' => 'subsidy_collection',
             'active_team' => 'collection_team',
-            'collection_team_id' => $assignedCollector?->id ?? $project->collection_team_id,
+            'collection_team_id' => $alreadyInCollection ? ($assignedCollector?->id ?? $project->collection_team_id) : null,
         ]);
 
         if ($project->lead) {
@@ -762,10 +736,10 @@ class ProjectWorkflowService
             'type' => 'subsidy_reimbursed_collection_alert',
         ];
 
-        if ($assignedCollector) {
+        if ($alreadyInCollection && $assignedCollector) {
             $this->fcm->notifyUser($assignedCollector, $title, $body, $payload);
         } else {
-            $this->fcm->notifySubRole('collection_team', $title, $body, $payload);
+            $this->fcm->notifySupervisors('collection_team', $title, $body, $payload);
         }
 
         $this->fcm->notifyAdminsAndSuperAdmins($title, $body, $payload);

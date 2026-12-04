@@ -6,6 +6,7 @@ import '../../core/network/api_client.dart';
 import '../../core/routing/app_routes.dart';
 import '../../core/state/auth_provider.dart';
 import '../../core/widgets/ca_number_badge.dart';
+import '../../core/widgets/supervisor_assign_control.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
 
 typedef CollectionScreen = CollectionQueueScreen;
@@ -15,6 +16,8 @@ class _CollectionProjectData {
   final String projectCode;
   final String consumerName;
   final String phone;
+  final String state;
+  final double capacityKw;
   final String fullAddress;
   final String pincode;
   final String caNumber;
@@ -35,12 +38,16 @@ class _CollectionProjectData {
   final num centralReceived;
   final num stateReceived;
   final String remarks;
+  final int? collectionTeamId;
+  final String? collectionTeamName;
 
   const _CollectionProjectData({
     required this.id,
     required this.projectCode,
     required this.consumerName,
     required this.phone,
+    this.state = '',
+    this.capacityKw = 3.0,
     required this.fullAddress,
     required this.pincode,
     required this.caNumber,
@@ -61,6 +68,8 @@ class _CollectionProjectData {
     required this.centralReceived,
     required this.stateReceived,
     required this.remarks,
+    this.collectionTeamId,
+    this.collectionTeamName,
   });
 
   factory _CollectionProjectData.fromMap(Map<String, dynamic> p) {
@@ -117,6 +126,8 @@ class _CollectionProjectData {
       projectCode: (p['project_code'] ?? summary['project_code'] ?? '').toString(),
       consumerName: (summary['consumer_name'] ?? lead['consumer_name'] ?? 'Consumer').toString(),
       phone: (summary['phone'] ?? lead['phone'] ?? '-').toString(),
+      state: state,
+      capacityKw: double.tryParse((summary['capacity_kw'] ?? lead['capacity_kw'] ?? '').toString()) ?? 3.0,
       fullAddress: composedAddress,
       pincode: rawPin,
       caNumber: caNum,
@@ -137,6 +148,8 @@ class _CollectionProjectData {
       centralReceived: parseNum(sub['central_received_amount']),
       stateReceived: parseNum(sub['state_received_amount']),
       remarks: (sub['collection_remarks'] ?? '').toString().trim(),
+      collectionTeamId: (p['collection_team_id'] as num?)?.toInt(),
+      collectionTeamName: (p['collection_team'] is Map) ? p['collection_team']['name']?.toString() : null,
     );
   }
 }
@@ -170,8 +183,17 @@ Future<bool> _showCollectionReconcileDialog(
   _CollectionProjectData item, {
   Future<void> Function(int projectId, Map<String, dynamic> payload)? reconcileOverride,
 }) async {
-  final centralDefault = item.centralReimbursed > 0 ? item.centralReimbursed : (item.centralExpected > 0 ? item.centralExpected : 78000);
-  final stateDefault = item.stateReimbursed > 0 ? item.stateReimbursed : (item.stateExpected > 0 ? item.stateExpected : 30000);
+  final stateNorm = item.state.trim().toLowerCase();
+  final isUp = const {'up', 'u.p.', 'uttar pradesh'}.contains(stateNorm) && !item.fullAddress.toLowerCase().contains('delhi');
+  final capKw = item.capacityKw > 0 ? item.capacityKw : 3.0;
+  final defaultCentral = capKw <= 2
+      ? (capKw * 30000).round()
+      : (capKw < 3 ? (60000 + ((capKw - 2) * 18000)).round() : 78000);
+  final defaultState = isUp
+      ? (capKw * 15000).round().clamp(0, 30000)
+      : (capKw * 26000).round().clamp(0, 78000);
+  final centralDefault = item.centralReimbursed > 0 ? item.centralReimbursed : (item.centralExpected > 0 ? item.centralExpected : defaultCentral);
+  final stateDefault = item.stateReimbursed > 0 ? item.stateReimbursed : (item.stateExpected > 0 ? item.stateExpected : defaultState);
 
   final centralCtrl = TextEditingController(text: centralDefault.toString());
   final stateCtrl = TextEditingController(text: stateDefault.toString());
@@ -475,6 +497,24 @@ class _CollectionQueueScreenState extends State<CollectionQueueScreen> {
                                       ),
                                     ],
                                   ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      backgroundColor: item.collectionTeamName != null ? Colors.green[50] : Colors.amber[50],
+                                      label: Text(
+                                        item.collectionTeamName != null
+                                            ? 'Assigned: ${item.collectionTeamName}'
+                                            : 'Pending Assignment',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: item.collectionTeamName != null ? Colors.green[900] : Colors.amber[900],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                   if (item.caNumber.isNotEmpty) ...[
                                     const SizedBox(height: 4),
                                     CaNumberBadge(caNumber: item.caNumber, onCopied: _showMsg),
@@ -538,6 +578,25 @@ class _CollectionQueueScreenState extends State<CollectionQueueScreen> {
                                       ],
                                     ),
                                   ),
+                                  if (context.read<AuthProvider>().isSupervisor) ...[
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: OutlinedButton.icon(
+                                        onPressed: () async {
+                                          final ok = await showSupervisorAssignMemberSheet(
+                                            context,
+                                            recordId: item.id,
+                                            recordLabel: item.projectCode,
+                                            currentAssigneeId: (raw['collection_team_id'] as num?)?.toInt(),
+                                          );
+                                          if (ok && mounted) _load();
+                                        },
+                                        icon: const Icon(Icons.supervisor_account, size: 16),
+                                        label: const Text('Assign / Reassign Member'),
+                                      ),
+                                    ),
+                                  ],
                                   if (!item.isClosed) ...[
                                     const SizedBox(height: 10),
                                     SizedBox(
@@ -659,6 +718,40 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text('Project Code: ${_item.projectCode}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Assigned To: ${_item.collectionTeamName ?? 'Pending Assignment'}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _item.collectionTeamName != null ? Colors.green[800] : Colors.amber[900],
+                      ),
+                    ),
+                    if (auth.isSupervisor) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final ok = await showSupervisorAssignMemberSheet(
+                              context,
+                              recordId: _item.id,
+                              recordLabel: _item.projectCode,
+                              currentAssigneeId: _item.collectionTeamId,
+                            );
+                            if (ok && mounted) {
+                              _changed = true;
+                              _showMsg('Collection team member assigned.');
+                              if (context.mounted) {
+                                Navigator.pop(context, true);
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.supervisor_account, size: 16),
+                          label: const Text('Assign / Reassign Member'),
+                        ),
+                      ),
+                    ],
                     if (_item.caNumber.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       CaNumberBadge(caNumber: _item.caNumber, onCopied: _showMsg),

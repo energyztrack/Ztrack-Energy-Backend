@@ -23,9 +23,10 @@ class AuthController extends Controller
 
         $query = User::query();
         if ($request->filled('email')) {
-            $query->where('email', $request->email);
+            $normalizedEmail = strtolower(trim((string) $request->email));
+            $query->whereRaw('LOWER(email) = ?', [$normalizedEmail]);
         } else {
-            $query->where('phone', $request->phone);
+            $query->where('phone', trim((string) $request->phone));
         }
 
         $user = $query->with('employeeProfile')->first();
@@ -66,7 +67,7 @@ class AuthController extends Controller
             'fcm_token' => 'nullable|string|max:512',
         ]);
 
-        $user = User::with('employeeProfile')->where('phone', $request->phone)->first();
+        $user = User::with('employeeProfile')->where('phone', trim((string) $request->phone))->first();
 
         if (!$user || !$user->verifyPin($request->pin_code)) {
             return $this->apiError('Invalid phone number or 4-digit PIN', 401);
@@ -127,7 +128,12 @@ class AuthController extends Controller
 
     public function me(Request $request)
     {
-        $user = $request->user()->load('employeeProfile');
+        $user = $request->user();
+        if (isset($user->is_active) && !$user->is_active) {
+            return $this->apiError('Your account is deactivated. Contact Ztrack Admin.', 403);
+        }
+
+        $user->load('employeeProfile');
 
         return $this->apiSuccess([
             'user' => $this->formatUserPayload($user),
@@ -161,6 +167,7 @@ class AuthController extends Controller
             'phone' => $user->phone,
             'role' => $user->role,
             'sub_role' => $user->sub_role,
+            'is_supervisor' => $user->isSupervisor(),
             'effective_role' => $user->effectiveRole(),
             'assigned_pincodes' => $user->assigned_pincodes,
             'max_daily_visits' => $user->max_daily_visits,
@@ -181,6 +188,7 @@ class AuthController extends Controller
         return match ($user->sub_role) {
             'tele_sales' => '/telesales/dashboard',
             'sales_executive' => '/executive/dashboard',
+            'manager' => '/manager/projects',
             'installer' => '/installer/dashboard',
             'documentator' => '/documentator/dashboard',
             'subsidy_team' => '/subsidy/dashboard',

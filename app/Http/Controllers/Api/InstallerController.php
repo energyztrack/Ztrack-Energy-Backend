@@ -10,11 +10,14 @@ use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
 use App\Models\ProjectInstallerProof;
 use App\Models\ProjectUpdate;
+use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\FcmNotificationService;
 use App\Services\ProjectWorkflowService;
 use App\Services\R2MediaService;
 use App\Support\EditPermissions;
 use App\Support\InventoryStockGuard;
+use App\Support\ProjectInventorySummary;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -26,7 +29,8 @@ class InstallerController extends Controller
 {
     public function __construct(
         private R2MediaService $r2,
-        private ProjectWorkflowService $workflow
+        private ProjectWorkflowService $workflow,
+        private FcmNotificationService $fcm
     ) {}
 
     /**
@@ -38,7 +42,9 @@ class InstallerController extends Controller
         $tab = $request->input('tab', 'active');
         $query = Project::select([
             'id', 'project_code', 'lead_id', 'installer_id',
-            'current_stage', 'active_team', 'status', 'created_at', 'updated_at',
+            'current_stage', 'active_team', 'status',
+            'wiring_video_r2_url', 'wiring_video_lat', 'wiring_video_lng', 'wiring_video_captured_at',
+            'created_at', 'updated_at',
         ])->with([
             'lead:id,reference_no,consumer_name,phone,address,city,state,pincode,whatsapp_location_link,capacity_kw,payment_mode',
             'installerProofs:id,project_id,proof_code',
@@ -67,6 +73,7 @@ class InstallerController extends Controller
             $project->setAttribute('proof_progress_percent', $project->proofProgressPercent());
             $project->setAttribute('missing_proof_codes', $project->missingProofCodes());
             $project->setAttribute('all_proofs_uploaded', $project->allMandatoryProofsUploaded());
+            $project->setAttribute('has_wiring_video', $project->hasWiringVideo());
             return (new ProjectResource($project))->toArray($request);
         });
 
@@ -125,9 +132,15 @@ class InstallerController extends Controller
             'proof_progress_percent' => $project->proofProgressPercent(),
             'missing_proof_codes' => $project->missingProofCodes(),
             'all_proofs_uploaded' => $project->allMandatoryProofsUploaded(),
+            'has_wiring_video' => $project->hasWiringVideo(),
+            'wiring_video_r2_url' => $projectPayload['wiring_video_r2_url'] ?? null,
+            'wiring_video_download_url' => $projectPayload['wiring_video_download_url'] ?? null,
+            'wiring_video_lat' => $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
+            'wiring_video_lng' => $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null,
+            'wiring_video_location_map_url' => $projectPayload['wiring_video_location_map_url'] ?? null,
+            'wiring_video_captured_at' => optional($project->wiring_video_captured_at)->toIso8601String(),
             'final_checklist_items' => ProjectInstallerProof::FINAL_CHECKLIST_ITEMS,
             'installer_checklist' => $project->installerChecklistSummary(),
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get(['id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity']),
             'inventory_quantities_taken' => $inventorySummary['items'],
             'solar_panel_quantity_taken' => $inventorySummary['solar_panel_quantity_taken'],
             'solar_inverter_quantity_taken' => $inventorySummary['solar_inverter_quantity_taken'],
@@ -137,136 +150,97 @@ class InstallerController extends Controller
     }
 
     /**
-     * POST /api/installer/projects/{id}/inventory-quantities
-     * Atomically validate and deduct a multi-item batch of warehouse inventory quantities for a project.
+     * POST /api/installer/projects/{id}/unavailable
+     * Installer declines / marks themselves unavailable for an assigned installation,
+     * routing the project back to Manager Review for reassignment.
      */
-    public function submitInventoryQuantities(Request $request, int $id)
+    public function markUnavailable(Request $request, int $id)
     {
-        $project = Project::findOrFail($id);
-        $this->authorizeInstallerProject($request->user(), $project);
+        $project = Project::with('lead')->findOrFail($id);
+        $user = $request->user();
+        $this->authorizeInstallerProject($user, $project);
+
+        if ($project->current_stage !== 'installers_onsite') {
+            return $this->apiError("Project in '{$project->current_stage}' cannot be marked unavailable by Installer.", 422);
+        }
 
         $validated = $request->validate([
-            'items' => 'required|array|min:1|max:100',
-            'items.*.inventory_item_id' => 'required|integer|exists:inventory_items,id',
-            'items.*.quantity_used' => 'required|integer|min:1|max:10000',
+            'reason' => 'nullable|string|max:500',
+            'remarks' => 'nullable|string|max:500',
         ]);
+        $reasonText = trim((string) ($validated['reason'] ?? $validated['remarks'] ?? ''));
 
-        $user = $request->user();
+        $updated = DB::transaction(function () use ($project, $user, $reasonText) {
+            $locked = Project::with('lead')->where('id', $project->id)->lockForUpdate()->firstOrFail();
 
-        $loggedItems = DB::transaction(function () use ($project, $validated, $user) {
-            $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
-
-            $aggregated = [];
-            foreach ($validated['items'] as $idx => $row) {
-                $itemId = (int) $row['inventory_item_id'];
-                $qty = (int) $row['quantity_used'];
-                if (!isset($aggregated[$itemId])) {
-                    $aggregated[$itemId] = [
-                        'inventory_item_id' => $itemId,
-                        'quantity_used' => 0,
-                        'field' => "items.{$idx}.quantity_used",
-                    ];
-                }
-                $aggregated[$itemId]['quantity_used'] += $qty;
-            }
-
-            $itemIds = array_keys($aggregated);
-            sort($itemIds);
-
-            $lockedItems = InventoryItem::whereIn('id', $itemIds)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
-
-            foreach ($aggregated as $entry) {
-                $item = $lockedItems->get($entry['inventory_item_id']);
-                if (!$item) {
-                    throw ValidationException::withMessages([
-                        $entry['field'] => 'Referenced inventory SKU does not exist.',
-                    ]);
-                }
-                InventoryStockGuard::assertSufficient($item, $entry['quantity_used'], $entry['field']);
-            }
-
-            $results = [];
-            $summaryParts = [];
-
-            foreach ($aggregated as $entry) {
-                /** @var InventoryItem $item */
-                $item = $lockedItems->get($entry['inventory_item_id']);
-                $qty = $entry['quantity_used'];
-                $unit = InventoryStockGuard::unit($item);
-
-                $item->decrement('available_quantity', $qty, ['updated_by' => $user->id]);
-                $newBalance = (int) $item->fresh()->available_quantity;
-
-                $tx = InventoryTransaction::create([
-                    'inventory_item_id' => $item->id,
-                    'user_id' => $user->id,
-                    'project_id' => $lockedProject->id,
-                    'transaction_type' => 'installer_out',
-                    'quantity_change' => -$qty,
-                    'balance_after' => $newBalance,
-                    'supplier_invoice_no' => null,
-                    'remarks' => "[INVENTORY_BATCH] Installer took {$qty} {$unit} of {$item->item_name} for project #{$lockedProject->id}",
-                    'created_at' => now(),
-                ]);
-
-                AuditLogService::record($user, 'LOGGED_INVENTORY_QUANTITY', 'inventory_transactions', $tx->id, [
-                    'project_id' => $lockedProject->id,
-                    'inventory_item_id' => $item->id,
-                    'sku' => $item->sku,
-                    'quantity_used' => $qty,
-                    'balance_after' => $newBalance,
-                ]);
-
-                $results[] = [
-                    'inventory_item_id' => $item->id,
-                    'sku' => $item->sku,
-                    'item_name' => $item->item_name,
-                    'category' => $item->category,
-                    'unit' => $unit,
-                    'quantity_used' => $qty,
-                    'balance_after' => $newBalance,
-                ];
-                $summaryParts[] = "{$item->item_name} x{$qty} {$unit}";
-            }
-
-            if ($lockedProject->status === 'upcoming') {
-                $lockedProject->update([
-                    'status' => 'undergoing',
-                    'installation_started_at' => $lockedProject->installation_started_at ?? now(),
-                ]);
-            }
-
-            ProjectUpdate::create([
-                'project_id' => $lockedProject->id,
-                'user_id' => $user->id,
-                'update_text' => 'Installer logged inventory quantities taken: ' . implode(', ', $summaryParts) . '.',
-                'update_type' => 'inventory_quantities_logged',
+            $locked->update([
+                'installer_id' => null,
+                'current_stage' => 'manager_review',
+                'active_team' => 'manager',
+                'status' => 'upcoming',
             ]);
 
-            return $results;
+            if ($locked->lead) {
+                $locked->lead->update([
+                    'current_stage' => 'manager_review',
+                    'active_team' => 'manager',
+                ]);
+            }
+
+            $detail = $reasonText !== '' ? " Reason: {$reasonText}" : '';
+            ProjectUpdate::create([
+                'project_id' => $locked->id,
+                'user_id' => $user->id,
+                'update_text' => "Installer {$user->name} marked unavailable. Returned to Manager Review for installer reassignment.{$detail}",
+                'update_type' => 'installer_unavailable',
+                'from_status' => 'installers_onsite',
+                'to_status' => 'manager_review',
+                'metadata' => [
+                    'reason' => $reasonText !== '' ? $reasonText : null,
+                    'installer_id' => $user->id,
+                    'installer_name' => $user->name,
+                ],
+            ]);
+
+            AuditLogService::record($user, 'INSTALLER_MARKED_UNAVAILABLE', 'projects', $locked->id, [
+                'project_code' => $locked->project_code,
+                'installer_id' => $user->id,
+                'reason' => $reasonText ?: null,
+            ]);
+
+            return $locked->fresh(['lead', 'manager:id,custom_id,name']);
         });
 
+        $title = 'Installer Unavailable — Reassignment Needed';
+        $body = "Installer {$user->name} marked Project {$updated->project_code} as Unavailable."
+            . ($reasonText !== '' ? " Reason: {$reasonText}" : '')
+            . ' Please reassign another available Installer.';
+        $payload = [
+            'project_id' => $updated->id,
+            'project_code' => $updated->project_code,
+            'type' => 'manager_review',
+            'reason' => $reasonText ?: null,
+        ];
+
+        if ($updated->manager_id && ($manager = User::find($updated->manager_id))) {
+            $this->fcm->notifyUser($manager, $title, $body, $payload);
+        } else {
+            $this->fcm->notifySubRole('manager', $title, $body, $payload);
+        }
+        $this->fcm->notifyAdminsAndSuperAdmins($title, $body, $payload);
+
         InventoryStockGuard::flushAdminKpiCache();
-        $inventorySummary = $this->buildInventoryQuantitiesSummary($project->id);
 
         return $this->apiSuccess([
-            'logged_items' => $loggedItems,
-            'inventory_quantities_taken' => $inventorySummary['items'],
-            'solar_panel_quantity_taken' => $inventorySummary['solar_panel_quantity_taken'],
-            'solar_inverter_quantity_taken' => $inventorySummary['solar_inverter_quantity_taken'],
-            'data_logger_quantity_taken' => $inventorySummary['data_logger_quantity_taken'],
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get(['id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity']),
-        ], 'Inventory quantities logged and warehouse stock deducted.', 201);
+            'project' => (new ProjectResource($updated))->toArray($request),
+            'reason' => $reasonText !== '' ? $reasonText : null,
+        ], "Project {$updated->project_code} returned to Manager Review for installer reassignment.");
     }
 
     /**
      * POST /api/installer/projects/{id}/serials
      * Dedicated 3-option on-site serial scanner endpoint (solar_panel / solar_inverter / data_logger).
-     * Never double-deducts warehouse stock because inventory quantities are depleted via /inventory-quantities.
+     * Never double-deducts warehouse stock because inventory quantities are depleted by Manager.
      */
     public function storeSerials(Request $request, int $id)
     {
@@ -433,11 +407,7 @@ class InstallerController extends Controller
 
         $qty = (int) ($validated['quantity_used'] ?? 1);
         $itemId = (int) $validated['inventory_item_id'];
-        $batchTaken = (int) abs((int) InventoryTransaction::where('project_id', $project->id)
-            ->where('inventory_item_id', $itemId)
-            ->where('transaction_type', 'installer_out')
-            ->where('remarks', 'like', '[INVENTORY_BATCH]%')
-            ->sum('quantity_change'));
+        $batchTaken = ProjectInventorySummary::netBatchTakenForItem($project->id, $itemId);
         $alreadySerialQty = (int) ProjectEquipmentSerial::where('project_id', $project->id)
             ->where('inventory_item_id', $itemId)
             ->sum('quantity_used');
@@ -695,56 +665,7 @@ class InstallerController extends Controller
 
     private function buildInventoryQuantitiesSummary(int $projectId): array
     {
-        $transactions = InventoryTransaction::with('inventoryItem:id,sku,item_name,category,panel_capacity_wp,make_model,unit,available_quantity')
-            ->where('project_id', $projectId)
-            ->where('transaction_type', 'installer_out')
-            ->where('remarks', 'like', '[INVENTORY_BATCH]%')
-            ->orderBy('id')
-            ->get();
-
-        $grouped = [];
-        foreach ($transactions as $tx) {
-            $item = $tx->inventoryItem;
-            if (!$item) {
-                continue;
-            }
-            $itemId = (int) $item->id;
-            $qty = abs((int) $tx->quantity_change);
-            if ($qty <= 0) {
-                continue;
-            }
-            if (!isset($grouped[$itemId])) {
-                $grouped[$itemId] = [
-                    'inventory_item_id' => $itemId,
-                    'sku' => $item->sku,
-                    'item_name' => $item->item_name,
-                    'category' => $item->category,
-                    'panel_capacity_wp' => $item->panel_capacity_wp,
-                    'make_model' => $item->make_model,
-                    'unit' => InventoryStockGuard::unit($item),
-                    'quantity_used' => 0,
-                ];
-            }
-            $grouped[$itemId]['quantity_used'] += $qty;
-        }
-
-        $items = array_values($grouped);
-        $sumByCategory = static function (string $category) use ($items): int {
-            $sum = 0;
-            foreach ($items as $row) {
-                if (($row['category'] ?? '') === $category) {
-                    $sum += (int) $row['quantity_used'];
-                }
-            }
-            return $sum;
-        };
-
-        return [
-            'items' => $items,
-            'solar_panel_quantity_taken' => $sumByCategory('solar_panel'),
-            'solar_inverter_quantity_taken' => $sumByCategory('solar_inverter'),
-            'data_logger_quantity_taken' => $sumByCategory('data_logger'),
-        ];
+        return ProjectInventorySummary::summarize($projectId);
     }
 
     /**
@@ -851,8 +772,114 @@ class InstallerController extends Controller
     }
 
     /**
+     * POST /api/installer/projects/{id}/wiring-video
+     * Upload mandatory 60-second Wiring Connection Video (.mp4/.mov up to 35MB) to Cloudflare R2
+     * along with device GPS coordinates and shutter capture timestamp.
+     */
+    public function uploadWiringVideo(Request $request, int $id)
+    {
+        $project = Project::with('lead')->findOrFail($id);
+        $this->authorizeInstallerProject($request->user(), $project);
+
+        if ($project->current_stage !== 'installers_onsite' && !$request->user()->isAdmin()) {
+            return $this->apiError(
+                "Wiring connection video can only be uploaded while project is in 'installers_onsite' stage.",
+                422
+            );
+        }
+
+        $validated = $request->validate([
+            'video' => 'required|file|mimes:mp4,mov|max:35840',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'captured_at' => 'nullable|date',
+            'captured_at_formatted' => 'nullable|string|max:120',
+            'remarks' => 'nullable|string|max:500',
+        ], [
+            'video.required' => 'Please capture the Wiring Connection Video before uploading.',
+            'video.mimes' => 'Wiring connection video must be an .mp4 or .mov video file.',
+            'video.max' => 'Wiring connection video exceeds the 35 MB upload limit.',
+        ]);
+
+        $videoFile = $request->file('video');
+        $ext = strtolower($videoFile->getClientOriginalExtension() ?: $videoFile->guessExtension() ?: 'mp4');
+        if (!in_array($ext, ['mp4', 'mov'], true)) {
+            $ext = 'mp4';
+        }
+        $exactPath = "projects/{$project->id}/videos/wiring_" . uniqid('', true) . ".{$ext}";
+
+        $stored = $this->r2->uploadRawFile($videoFile, "projects/{$project->id}/videos", $exactPath);
+
+        $lat = isset($validated['latitude']) && $validated['latitude'] !== '' ? (float) $validated['latitude'] : null;
+        $lng = isset($validated['longitude']) && $validated['longitude'] !== '' ? (float) $validated['longitude'] : null;
+        $capturedAt = !empty($validated['captured_at'])
+            ? \Carbon\Carbon::parse($validated['captured_at'])
+            : now();
+
+        $previousVideoUrl = $project->wiring_video_r2_url;
+
+        $freshProject = DB::transaction(function () use ($project, $stored, $lat, $lng, $capturedAt, $request, $validated) {
+            /** @var Project $lockedProject */
+            $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
+
+            $updatePayload = [
+                'wiring_video_r2_url' => $stored['url'],
+                'wiring_video_lat' => $lat,
+                'wiring_video_lng' => $lng,
+                'wiring_video_captured_at' => $capturedAt,
+            ];
+
+            if ($lockedProject->status === 'upcoming') {
+                $updatePayload['status'] = 'undergoing';
+                $updatePayload['installation_started_at'] = $lockedProject->installation_started_at ?? now();
+            }
+
+            $lockedProject->update($updatePayload);
+
+            $remarksText = !empty($validated['remarks']) ? ' (' . trim((string) $validated['remarks']) . ')' : '';
+            ProjectUpdate::create([
+                'project_id' => $lockedProject->id,
+                'user_id' => $request->user()->id,
+                'update_text' => "Installer uploaded 60-second Wiring Connection Video ({$stored['size_kb']} KB).{$remarksText}",
+                'update_type' => 'installer_wiring_video_uploaded',
+            ]);
+
+            AuditLogService::record($request->user(), 'UPLOADED_INSTALLER_WIRING_VIDEO', 'projects', $lockedProject->id, [
+                'wiring_video_r2_url' => $stored['url'],
+                'wiring_video_lat' => $lat,
+                'wiring_video_lng' => $lng,
+                'wiring_video_captured_at' => $capturedAt->toIso8601String(),
+                'size_kb' => $stored['size_kb'],
+            ]);
+
+            return $lockedProject->fresh('installerProofs');
+        });
+
+        if (!empty($previousVideoUrl) && $previousVideoUrl !== $stored['url']) {
+            $this->r2->delete($previousVideoUrl);
+        }
+
+        Cache::forget('ztrack:admin:overview:v1');
+
+        $projectPayload = (new ProjectResource($freshProject))->toArray($request);
+
+        return $this->apiSuccess([
+            'wiring_video_r2_url' => $projectPayload['wiring_video_r2_url'],
+            'wiring_video_download_url' => $projectPayload['wiring_video_download_url'],
+            'wiring_video_lat' => $lat,
+            'wiring_video_lng' => $lng,
+            'wiring_video_location_map_url' => $projectPayload['wiring_video_location_map_url'],
+            'wiring_video_captured_at' => $capturedAt->toIso8601String(),
+            'size_kb' => $stored['size_kb'],
+            'has_wiring_video' => true,
+            'project' => $projectPayload,
+        ], 'Wiring connection video uploaded to Cloudflare R2 successfully.');
+    }
+
+    /**
      * POST /api/installer/projects/{id}/forward-to-documentation
-     * Strict 21-photo + 13-point final checklist gate: transitions project from installers_onsite to documentation/documentator.
+     * Strict 21-photo + mandatory Wiring Connection Video + 13-point final checklist gate:
+     * transitions project from installers_onsite to documentation/documentator.
      */
     public function forwardToDocumentation(Request $request, int $id)
     {
@@ -882,6 +909,17 @@ class InstallerController extends Controller
                     'uploaded_proofs_count' => $uploadedCount,
                     'total_required_proofs_count' => $totalRequired,
                     'missing_proof_codes' => $preMissing,
+                    'missing_wiring_video' => !$project->hasWiringVideo(),
+                ]
+            );
+        }
+
+        if (!$project->hasWiringVideo()) {
+            return $this->apiError(
+                'Mandatory 60-second Wiring Connection Video must be captured and uploaded before forwarding to Documentation Team.',
+                422,
+                [
+                    'missing_wiring_video' => true,
                 ]
             );
         }
@@ -918,6 +956,17 @@ class InstallerController extends Controller
                         'uploaded_proofs_count' => $uploadedCount,
                         'total_required_proofs_count' => $totalRequired,
                         'missing_proof_codes' => $missingCodes,
+                        'missing_wiring_video' => !$locked->hasWiringVideo(),
+                    ],
+                ];
+            }
+
+            if (!$locked->hasWiringVideo()) {
+                return [
+                    'error' => true,
+                    'message' => 'Mandatory 60-second Wiring Connection Video must be captured and uploaded before forwarding to Documentation Team.',
+                    'data' => [
+                        'missing_wiring_video' => true,
                     ],
                 ];
             }
@@ -1003,7 +1052,7 @@ class InstallerController extends Controller
             return;
         }
 
-        if ((int) $project->installer_id !== (int) $user->id) {
+        if (!$project->installer_id || (int) $project->installer_id !== (int) $user->id) {
             abort(403, 'This installation project is not assigned to you.');
         }
     }

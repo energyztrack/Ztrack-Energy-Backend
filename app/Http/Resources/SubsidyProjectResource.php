@@ -69,6 +69,7 @@ class SubsidyProjectResource extends JsonResource
                 ])->values()->all()
                 : [],
             'collection_team' => $project->relationLoaded('collectionTeam') ? $project->collectionTeam : null,
+            'subsidy_team' => $project->relationLoaded('subsidyTeam') ? $project->subsidyTeam : null,
             'tagged_compliance_pdf' => $compiledUrl ? [
                 'project_code' => $project->project_code,
                 'consumer_name' => $consumerName,

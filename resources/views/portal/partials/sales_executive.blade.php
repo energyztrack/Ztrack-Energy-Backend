@@ -41,6 +41,9 @@
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="font-mono text-xs font-bold text-amber-700" x-text="v.reference_no"></span>
                                 <h3 class="font-bold text-slate-900" x-text="v.consumer_name"></h3>
+                                <span x-show="!v.sales_executive_id" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">Pending Assignment</span>
+                                <span x-show="v.sales_executive?.name" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800"
+                                      x-text="'Exec: ' + (v.sales_executive?.name || '') + (v.scheduled_visit_date ? ' (' + formatDate(v.scheduled_visit_date) + ')' : '')"></span>
                                 <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" :class="v.has_valid_site_selfie ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'"
                                       x-text="v.has_valid_site_selfie ? 'GPS Selfie Verified' : 'Selfie Required'"></span>
                                 <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
@@ -75,6 +78,16 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap gap-2">
+                            <div x-show="isSupervisor" class="flex flex-wrap items-center gap-1.5">
+                                <select x-model="supervisorAssignSelections['se_' + v.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
+                                    <option value="" x-text="v.sales_executive_id ? 'Reassign Exec...' : 'Select Sales Exec...'"></option>
+                                    <template x-for="m in supervisorMembers" :key="m.id">
+                                        <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                                    </template>
+                                </select>
+                                <input type="date" x-model="supervisorVisitDates['se_' + v.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white" title="Visit Date">
+                                <button type="button" @click="supervisorAssignLead(v.id, null, 'se_' + v.id, supervisorVisitDates['se_' + v.id])" :disabled="supervisorAssigningKey === ('se_' + v.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold" x-text="v.sales_executive_id ? 'Reassign' : 'Assign'"></button>
+                            </div>
                             <a :href="'/executive/visits/' + v.id" @click.prevent="openSeVisitPage(v.id)" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold">View Visit</a>
                             <button @click="openSelfieModal(v)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold">1. GPS Selfie</button>
                             <button @click="openQuoteModal(v)" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold">2. Generate Quote</button>
@@ -194,6 +207,28 @@
                 </div>
             </div>
 
+            <!-- Sales Executive Supervisor Assignment Control -->
+            <div x-show="isSupervisor" class="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                    <div class="font-bold text-slate-900 text-sm">Supervisor — Assign Sales Executive &amp; Visit Date</div>
+                    <div class="text-slate-600" x-text="seVisitPage.visit.sales_executive?.name ? ('Currently Assigned: ' + seVisitPage.visit.sales_executive.name + (seVisitPage.visit.scheduled_visit_date ? ' (' + formatDate(seVisitPage.visit.scheduled_visit_date) + ')' : '')) : 'Pending Assignment — regular Sales Executives cannot see this visit until assigned.'"></div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select x-model="supervisorAssignSelections['se_detail_' + seVisitPage.visit.id]" class="border rounded-xl px-2.5 py-2 text-xs bg-white">
+                        <option value="">Select Sales Executive...</option>
+                        <template x-for="m in supervisorMembers" :key="m.id">
+                            <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active visits)'"></option>
+                        </template>
+                    </select>
+                    <input type="date" x-model="supervisorVisitDates['se_detail_' + seVisitPage.visit.id]" class="border rounded-xl px-2.5 py-2 text-xs bg-white" title="Visit Date">
+                    <button type="button"
+                            @click="supervisorAssignLead(seVisitPage.visit.id, null, 'se_detail_' + seVisitPage.visit.id, supervisorVisitDates['se_detail_' + seVisitPage.visit.id])"
+                            :disabled="supervisorAssigningKey === ('se_detail_' + seVisitPage.visit.id)"
+                            class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
+                            x-text="seVisitPage.visit.sales_executive_id ? 'Reassign Member' : 'Assign Member'"></button>
+                </div>
+            </div>
+
             <!-- Sequential Progress Indicator -->
             <div class="grid sm:grid-cols-2 gap-3">
                 <div class="rounded-2xl p-4 border flex items-center justify-between"
@@ -270,7 +305,7 @@
                             <div><label class="font-semibold block mb-1">Verified Consumer Name</label><input type="text" name="site_consumer_name" x-model="installModal.site_consumer_name" class="w-full border rounded-xl px-3 py-2 bg-white"></div>
                             <div><label class="font-semibold block mb-1">Verified Phone</label><input type="text" name="site_phone" x-model="installModal.site_phone" class="w-full border rounded-xl px-3 py-2 bg-white"></div>
                             <div><label class="font-semibold block mb-1">Verified Address</label><input type="text" name="site_address" x-model="installModal.site_address" class="w-full border rounded-xl px-3 py-2 bg-white"></div>
-                            <div><label class="font-semibold block mb-1">Verified Connection Type</label><select name="site_connection_type" x-model="installModal.site_connection_type" class="w-full border rounded-xl px-2 py-2 bg-white"><option value="domestic">Domestic</option><option value="commercial">Commercial</option><option value="single_phase">Single Phase</option><option value="three_phase">Three Phase</option></select></div>
+                            <div><label class="font-semibold block mb-1">Verified Connection Type</label><select name="site_connection_type" x-model="installModal.site_connection_type" class="w-full border rounded-xl px-2 py-2 bg-white"><option value="residential">Residential</option><option value="commercial">Commercial</option><option value="rwa_society">RWA/Society</option></select></div>
                         </div>
                     </div>
 
@@ -384,44 +419,9 @@
                         <canvas x-ref="sigCanvas" width="560" height="120" class="w-full border-2 border-dashed border-slate-300 rounded-xl bg-white cursor-crosshair"></canvas>
                     </div>
 
-                    <div class="space-y-2 border border-slate-200 rounded-xl p-4 bg-slate-50/70">
-                        <div class="flex items-center justify-between gap-2">
-                            <div>
-                                <div class="text-xs font-bold uppercase text-slate-700">Select Installation Team *</div>
-                                <p class="text-[11px] text-slate-500">Sorted by lowest active installation workload first.</p>
-                            </div>
-                            <button type="button" @click="loadAvailableInstallers()"
-                                    class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                                <span x-text="installersLoading ? 'Refreshing...' : '↻ Refresh'"></span>
-                            </button>
-                        </div>
-
-                        <template x-if="installersLoading && availableInstallers.length === 0">
-                            <div class="text-xs text-slate-500 py-2">Loading available installation teams...</div>
-                        </template>
-                        <template x-if="!installersLoading && availableInstallers.length === 0">
-                            <div class="text-xs text-red-600 font-semibold py-2">No active installer teams available. Contact Admin to activate an installer team.</div>
-                        </template>
-
-                        <div class="grid sm:grid-cols-2 gap-2.5">
-                            <template x-for="inst in availableInstallers" :key="inst.id">
-                                <label class="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-white hover:border-blue-400 cursor-pointer transition">
-                                    <input type="radio" name="installer_id" :value="inst.id" required class="mt-1 text-blue-600">
-                                    <div class="flex-1 min-w-0">
-                                        <div class="font-bold text-xs text-slate-900 truncate" x-text="inst.name"></div>
-                                        <div class="text-[11px] text-slate-500" x-text="(inst.employee_code || 'NO-CODE') + (inst.phone ? ' • ' + inst.phone : '')"></div>
-                                        <div class="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold"
-                                             :class="inst.active_installations_count === 0 ? 'bg-emerald-100 text-emerald-800' : (inst.active_installations_count <= 2 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700')"
-                                             x-text="`${inst.active_installations_count} Active Installations — ${inst.upcoming_count} Upcoming, ${inst.undergoing_count} Undergoing`"></div>
-                                    </div>
-                                </label>
-                            </template>
-                        </div>
-                    </div>
-
                     <button type="submit" :disabled="seVisitPage.submitting"
                             class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm">
-                        <span x-text="seVisitPage.submitting ? 'Uploading Agreement &amp; KYC...' : 'Submit &amp; Forward to Installers →'"></span>
+                        <span x-text="seVisitPage.submitting ? 'Uploading Agreement &amp; KYC...' : 'Submit &amp; Forward to Manager →'"></span>
                     </button>
                 </form>
             </template>
@@ -436,7 +436,7 @@
                         </div>
                         <span class="font-mono text-xs font-bold text-emerald-800" x-show="seVisitPage.visit.project" x-text="'Project: ' + (seVisitPage.visit.project?.project_code || '') + ' (' + (seVisitPage.visit.project?.current_stage || '') + ')'"></span>
                     </div>
-                    <p class="text-xs text-emerald-900">Both steps are completed and the project has been forwarded to the Installation Team.</p>
+                    <p class="text-xs text-emerald-900">Both steps are completed and the project has been submitted for Manager review.</p>
                     <div class="flex flex-wrap items-center gap-2">
                         <template x-if="seVisitPage.visit.kyc_documents?.vendor_customer_agreement_pdf_r2_url">
                             <a :href="resolveMediaUrl(seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank"

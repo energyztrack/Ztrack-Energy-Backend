@@ -232,15 +232,15 @@ class _AdminLeadsViewState extends State<AdminLeadsView> {
     final emailCtrl = TextEditingController(text: lead['email']?.toString() ?? '');
     final addrCtrl = TextEditingController(text: lead['address']?.toString() ?? '');
     final cityCtrl = TextEditingController(text: lead['city']?.toString() ?? '');
-    final stateCtrl = TextEditingController(text: lead['state']?.toString() ?? 'UP');
+    final stateCtrl = TextEditingController(text: lead['state']?.toString() ?? 'Delhi');
     final pinCtrl = TextEditingController(text: lead['pincode']?.toString() ?? '');
     final locCtrl = TextEditingController(text: lead['whatsapp_location_link']?.toString() ?? '');
     final capCtrl = TextEditingController(text: (lead['capacity_kw'] ?? 3).toString());
     final wpCtrl = TextEditingController(text: (lead['panel_capacity_wp'] ?? 550).toString());
     final remCtrl = TextEditingController(text: lead['follow_up_remarks']?.toString() ?? '');
 
-    String connType = lead['connection_type']?.toString() ?? 'domestic';
-    if (!const {'single_phase', 'three_phase', 'domestic', 'commercial'}.contains(connType)) connType = 'domestic';
+    String connType = lead['connection_type']?.toString() ?? 'residential';
+    if (!const {'residential', 'commercial', 'rwa_society'}.contains(connType)) connType = 'residential';
     String sysType = lead['system_type']?.toString() ?? 'On-Grid';
     if (!const {'On-Grid', 'Off-Grid', 'Hybrid'}.contains(sysType)) sysType = 'On-Grid';
     String propType = lead['property_type']?.toString() ?? 'RESIDENTIAL';
@@ -332,12 +332,11 @@ class _AdminLeadsViewState extends State<AdminLeadsView> {
                   initialValue: connType,
                   decoration: const InputDecoration(labelText: 'Connection Type'),
                   items: const [
-                    DropdownMenuItem(value: 'domestic', child: Text('Domestic')),
-                    DropdownMenuItem(value: 'single_phase', child: Text('Single Phase')),
-                    DropdownMenuItem(value: 'three_phase', child: Text('Three Phase')),
+                    DropdownMenuItem(value: 'residential', child: Text('Residential')),
                     DropdownMenuItem(value: 'commercial', child: Text('Commercial')),
+                    DropdownMenuItem(value: 'rwa_society', child: Text('RWA/Society')),
                   ],
-                  onChanged: (v) => setS(() => connType = v ?? 'domestic'),
+                  onChanged: (v) => setS(() => connType = v ?? 'residential'),
                 ),
                 if (stage.isNotEmpty) ...[
                   const SizedBox(height: 8),

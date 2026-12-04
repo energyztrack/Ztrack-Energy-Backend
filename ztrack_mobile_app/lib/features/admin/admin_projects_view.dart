@@ -8,6 +8,7 @@ import '../../core/widgets/ca_number_badge.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
 import '../../core/widgets/installer_checklist_badge.dart';
 import '../../core/widgets/lazy_r2_image.dart';
+import '../../core/widgets/wiring_video_card.dart';
 import 'admin_models.dart';
 
 class AdminProjectsView extends StatefulWidget {
@@ -140,6 +141,7 @@ class _AdminProjectsViewState extends State<AdminProjectsView> {
 
     int? teleSalesId = parseId(project['tele_sales_id']);
     int? salesExecId = parseId(project['sales_executive_id']);
+    int? managerId = parseId(project['manager_id']);
     int? installerId = parseId(project['installer_id']);
     int? documentatorId = parseId(project['documentator_id']);
     int? subsidyId = parseId(project['subsidy_team_id']);
@@ -174,6 +176,7 @@ class _AdminProjectsViewState extends State<AdminProjectsView> {
                 const SizedBox(height: 12),
                 _roleDropdown('Tele-Sales', 'tele_sales', teleSalesId, (v) => setS(() => teleSalesId = v)),
                 _roleDropdown('Sales Executive', 'sales_executive', salesExecId, (v) => setS(() => salesExecId = v)),
+                _roleDropdown('Operations Manager', 'manager', managerId, (v) => setS(() => managerId = v)),
                 _roleDropdown('Installer', 'installer', installerId, (v) => setS(() => installerId = v)),
                 _roleDropdown('Documentator', 'documentator', documentatorId, (v) => setS(() => documentatorId = v)),
                 _roleDropdown('Subsidy Team', 'subsidy_team', subsidyId, (v) => setS(() => subsidyId = v)),
@@ -190,6 +193,7 @@ class _AdminProjectsViewState extends State<AdminProjectsView> {
                               await _api.patch('/admin/projects/${project['id']}/assignments', data: {
                                 'tele_sales_id': teleSalesId,
                                 'sales_executive_id': salesExecId,
+                                'manager_id': managerId,
                                 'installer_id': installerId,
                                 'documentator_id': documentatorId,
                                 'subsidy_team_id': subsidyId,
@@ -247,7 +251,7 @@ class _AdminProjectsViewState extends State<AdminProjectsView> {
     String stage = project['current_stage']?.toString() ?? 'installers_onsite';
     if (!kProjectStageOptions.any((s) => s['key'] == stage)) stage = 'installers_onsite';
     String team = project['active_team']?.toString() ?? 'installer';
-    const teams = ['tele_sales', 'sales_executive', 'installer', 'documentator', 'subsidy_team', 'collection_team', 'none'];
+    const teams = ['tele_sales', 'sales_executive', 'manager', 'installer', 'documentator', 'subsidy_team', 'collection_team', 'none'];
     if (!teams.contains(team)) team = 'none';
     String status = project['status']?.toString() ?? 'upcoming';
     if (!const {'upcoming', 'undergoing', 'completed'}.contains(status)) status = 'upcoming';
@@ -648,7 +652,7 @@ class _AdminProjectsViewState extends State<AdminProjectsView> {
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
-                                        'Tele: ${p['tele_sales']?['name'] ?? '-'} | Exec: ${p['sales_executive']?['name'] ?? '-'} | Inst: ${p['installer']?['name'] ?? '-'}\nDocs: ${p['documentator']?['name'] ?? '-'} | Sub: ${p['subsidy_team']?['name'] ?? '-'} | Coll: ${p['collection_team']?['name'] ?? '-'}',
+                                        'Tele: ${p['tele_sales']?['name'] ?? '-'} | Exec: ${p['sales_executive']?['name'] ?? '-'} | Mgr: ${p['manager']?['name'] ?? '-'}\nInst: ${p['installer']?['name'] ?? '-'} | Docs: ${p['documentator']?['name'] ?? '-'} | Sub: ${p['subsidy_team']?['name'] ?? '-'} | Coll: ${p['collection_team']?['name'] ?? '-'}',
                                         style: TextStyle(fontSize: 11, color: Colors.grey[600]),
                                       ),
                                       const SizedBox(height: 4),
@@ -910,6 +914,7 @@ class _AdminProjectDetailScreenState extends State<AdminProjectDetailScreen> {
                       const SizedBox(height: 8),
                       Text('Tele-Sales: ${project['tele_sales']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
                       Text('Sales Executive: ${project['sales_executive']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
+                      Text('Operations Manager: ${project['manager']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
                       Text('Installer: ${project['installer']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
                       Text('Documentator: ${project['documentator']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
                       Text('Subsidy Team: ${project['subsidy_team']?['name'] ?? 'Unassigned'}', style: const TextStyle(fontSize: 12)),
@@ -1291,6 +1296,18 @@ class _AdminProjectDetailScreenState extends State<AdminProjectDetailScreen> {
                     }),
                   ];
                 }),
+
+              if ((media['wiring_video_r2_url'] ?? project['wiring_video_r2_url'])?.toString().trim().isNotEmpty ?? false) ...[
+                const SizedBox(height: 12),
+                WiringVideoProofCard(
+                  videoUrl: (media['wiring_video_r2_url'] ?? project['wiring_video_r2_url'])?.toString(),
+                  downloadUrl: (media['wiring_video_download_url'] ?? project['wiring_video_download_url'])?.toString(),
+                  latitude: num.tryParse((media['wiring_video_lat'] ?? project['wiring_video_lat'])?.toString() ?? '')?.toDouble(),
+                  longitude: num.tryParse((media['wiring_video_lng'] ?? project['wiring_video_lng'])?.toString() ?? '')?.toDouble(),
+                  locationMapUrl: (media['wiring_video_location_map_url'] ?? project['wiring_video_location_map_url'])?.toString(),
+                  capturedAt: (media['wiring_video_captured_at'] ?? project['wiring_video_captured_at'])?.toString(),
+                ),
+              ],
 
               const SizedBox(height: 12),
               Text('21-Point Installer Proofs ($uploadedCount / ${proofSlots.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),

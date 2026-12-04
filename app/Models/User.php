@@ -23,6 +23,7 @@ class User extends Authenticatable
     public const SUB_ROLES = [
         'tele_sales',
         'sales_executive',
+        'manager',
         'installer',
         'documentator',
         'subsidy_team',
@@ -38,6 +39,7 @@ class User extends Authenticatable
         'pin_hash',
         'role',
         'sub_role',
+        'is_supervisor',
         'preferred_language',
         'fcm_token',
         'is_active',
@@ -52,6 +54,7 @@ class User extends Authenticatable
     protected $casts = [
         'email_verified_at' => 'datetime',
         'is_active' => 'boolean',
+        'is_supervisor' => 'boolean',
     ];
 
     protected static function boot()
@@ -96,6 +99,18 @@ class User extends Authenticatable
     public function isAdmin(): bool
     {
         return in_array($this->role, ['super_admin', 'admin'], true);
+    }
+
+    public function isSupervisor(): bool
+    {
+        return (bool) $this->is_supervisor
+            && $this->role === 'employee'
+            && !empty($this->sub_role);
+    }
+
+    public function scopeSupervisors($query)
+    {
+        return $query->where('role', 'employee')->where('is_supervisor', true);
     }
 
     public function hasSubRole(string ...$subRoles): bool
@@ -148,6 +163,11 @@ class User extends Authenticatable
     public function salesExecutiveLeads()
     {
         return $this->hasMany(Lead::class, 'sales_executive_id');
+    }
+
+    public function managerProjects()
+    {
+        return $this->hasMany(Project::class, 'manager_id');
     }
 
     public function installerProjects()

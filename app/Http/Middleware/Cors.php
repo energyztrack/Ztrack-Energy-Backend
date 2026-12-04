@@ -19,11 +19,15 @@ class Cors
             'http://127.0.0.1:8000',
             'http://127.0.0.1:8085',
             'http://localhost:8085',
+            'http://192.168.1.34:8085',
             'http://192.168.1.38:8085',
         ];
 
         $origin = (string) $request->header('Origin', '');
-        $isLocalDevOrigin = (bool) preg_match('#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#', $origin);
+        $isLocalDevOrigin = (bool) preg_match(
+            '#^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d{1,3}\.\d{1,3})(:\d+)?$#',
+            $origin
+        );
 
         if ($origin !== '' && (in_array($origin, $allowedOrigins, true) || $isLocalDevOrigin)) {
             $response->headers->set('Access-Control-Allow-Origin', $origin);

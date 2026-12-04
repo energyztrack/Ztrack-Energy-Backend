@@ -41,6 +41,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'address' => 'Sector 62, Noida',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
+            'connection_type' => 'residential',
         ]);
         $res3kw->assertCreated()
             ->assertJsonPath('lead.payment_mode', 'post_connection');
@@ -51,6 +52,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'address' => 'Sector 18, Noida',
             'pincode' => '201301',
             'capacity_kw' => 5.00,
+            'connection_type' => 'commercial',
         ]);
         $res5kw->assertCreated()
             ->assertJsonPath('lead.payment_mode', 'pre_payment');
@@ -127,13 +129,43 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         $noidaExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
         $lucknowExec = User::where('email', 'sales.lko@ztrackenergy.com')->firstOrFail();
 
+        $teleSupervisor = User::create([
+            'name' => 'E2E Occ Tele Sup',
+            'email' => 'tele.sup.occ@ztrack.test',
+            'phone' => '9833330011',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $teleSupervisor->syncRoles(['tele_sales']);
+
+        $execSupervisor = User::create([
+            'name' => 'E2E Occ Exec Sup',
+            'email' => 'exec.sup.occ@ztrack.test',
+            'phone' => '9833330012',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'sales_executive',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $execSupervisor->syncRoles(['sales_executive']);
+
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Karan Kapoor',
             'phone' => '9833333333',
             'address' => 'Block C, Noida',
             'pincode' => '201301',
             'capacity_kw' => 4.00,
+            'connection_type' => 'residential',
         ])->assertCreated()->json('lead.id');
+
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
 
         Sanctum::actingAs($teleSales);
 
@@ -146,36 +178,34 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'capacity_kw' => 2.50,
         ])->assertCreated()->assertJsonPath('lead.source', 'tele_sales_call');
 
-        // Pincode mismatch rejected
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $lucknowExec->id,
-            'scheduled_visit_date' => now()->toDateString(),
-        ])->assertStatus(422);
+        // Tele-Sales forwards without selecting an individual Sales Executive -> lands on Exec Supervisor
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('data.lead.current_stage', 'visit_assigned')
+            ->assertJsonPath('data.lead.active_team', 'sales_executive')
+            ->assertJsonPath('data.lead.sales_executive_id', null);
 
-        // Valid assignment succeeds and notifies exec
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $noidaExec->id,
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $execSupervisor->id]);
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $noidaExec->id]);
+
+        // Sales Exec Supervisor assigns Noida exec + scheduled_visit_date and notifies exec
+        Sanctum::actingAs($execSupervisor);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $noidaExec->id,
             'scheduled_visit_date' => now()->toDateString(),
-        ])->assertOk();
+        ])->assertOk()
+            ->assertJsonPath('data.lead.sales_executive_id', $noidaExec->id);
 
         $this->assertDatabaseHas('notifications', ['notifiable_id' => $noidaExec->id]);
 
-        // Daily occupancy limit check
+        // Pincode & daily occupancy readout reflects active visit
         $noidaExec->employeeProfile->update(['max_daily_visits' => 1]);
-        $secondLead = Lead::create([
-            'source' => 'website_form',
-            'consumer_name' => 'Anita Verma',
-            'phone' => '9844444444',
-            'address' => 'Sector 50, Noida',
-            'pincode' => '201301',
-            'capacity_kw' => 3.00,
-            'connection_type' => 'domestic',
-        ]);
-
-        $this->postJson("/api/telesales/leads/{$secondLead->id}/assign-visit", [
-            'sales_executive_id' => $noidaExec->id,
-            'scheduled_visit_date' => now()->toDateString(),
-        ])->assertStatus(422);
+        Sanctum::actingAs($teleSales);
+        $availRes = $this->getJson('/api/telesales/executives/available?pincode=201301&visit_date=' . now()->toDateString())
+            ->assertOk();
+        $availExecs = collect($availRes->json('data.sales_executives'))->keyBy('id');
+        $this->assertSame(0, $availExecs[$noidaExec->id]['remaining_slots'] ?? -1);
+        $this->assertFalse($availExecs->has($lucknowExec->id));
 
         // Sales Exec postpones visit -> follow_up + tele_sales
         Sanctum::actingAs($noidaExec);
@@ -204,7 +234,28 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         $subsidyUser = User::where('sub_role', 'subsidy_team')->firstOrFail();
         $collectionUser = User::where('sub_role', 'collection_team')->firstOrFail();
 
-        // 1. Public inquiry (Tele-Sales baseline)
+        $mkSup = function (string $subRole, string $email) {
+            $u = User::create([
+                'name' => "E2E {$subRole} Sup",
+                'email' => $email,
+                'phone' => '9' . str_pad((string) random_int(100000000, 999999999), 9, '0', STR_PAD_LEFT),
+                'password' => bcrypt('Ztrack@123'),
+                'role' => 'employee',
+                'sub_role' => $subRole,
+                'is_supervisor' => true,
+                'is_active' => true,
+            ]);
+            $u->syncRoles([$subRole]);
+            return $u;
+        };
+
+        $teleSup = $mkSup('tele_sales', 'tele.sup.e2e@ztrack.test');
+        $execSup = $mkSup('sales_executive', 'exec.sup.e2e@ztrack.test');
+        $docSup = $mkSup('documentator', 'doc.sup.e2e@ztrack.test');
+        $subSup = $mkSup('subsidy_team', 'sub.sup.e2e@ztrack.test');
+        $colSup = $mkSup('collection_team', 'col.sup.e2e@ztrack.test');
+
+        // 1. Public inquiry (Tele-Sales Supervisor first -> assigns to member)
         $leadId = $this->postJson('/api/public/inquiry', [
             'consumer_name' => 'Suresh Chandra',
             'phone' => '9876543210',
@@ -212,10 +263,17 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'state' => 'UP',
             'pincode' => '201301',
             'capacity_kw' => 3.00,
-            'connection_type' => 'domestic',
-        ])->assertCreated()->json('lead.id');
+            'connection_type' => 'residential',
+        ])->assertCreated()
+            ->assertJsonPath('lead.tele_sales_id', null)
+            ->json('lead.id');
 
-        // 2. Tele-Sales quote & visit assignment
+        Sanctum::actingAs($teleSup);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $teleSales->id,
+        ])->assertOk();
+
+        // 2. Tele-Sales quote & forward to Sales Executive Team -> Exec Supervisor assigns Exec
         Sanctum::actingAs($teleSales);
         $tsQuoteRes = $this->postJson("/api/telesales/leads/{$leadId}/quotation", ['rate' => 55000])
             ->assertCreated()
@@ -233,10 +291,16 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         $tsQuoteNo = $tsQuoteRes->json('data.quote_number');
         Storage::disk('r2')->assertExists("quotations/{$tsQuoteNo}.pdf");
 
-        $this->postJson("/api/telesales/leads/{$leadId}/assign-visit", [
-            'sales_executive_id' => $salesExec->id,
+        $this->postJson("/api/telesales/leads/{$leadId}/forward-to-sales")
+            ->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.lead.sales_executive_id', null);
+
+        Sanctum::actingAs($execSup);
+        $this->postJson("/api/supervisor/leads/{$leadId}/assign-member", [
+            'member_id' => $salesExec->id,
             'scheduled_visit_date' => now()->toDateString(),
-        ])->assertOk()->assertJsonPath('status', true);
+        ])->assertOk();
 
         // 3. Sales Executive selfie gate, R2 geotag overlay, on-site quote & discrepancy detection
         Sanctum::actingAs($salesExec);
@@ -286,7 +350,7 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'site_consumer_name' => 'Suresh Chandra Verma', // Mismatch!
             'site_phone' => '9876543210',
             'site_address' => 'D-42A, Sector 62, Noida', // Mismatch!
-            'site_connection_type' => 'domestic',
+            'site_connection_type' => 'residential',
             'roof_type' => 'rcc_flat',
             'no_of_floors' => 2,
             'project_capacity' => 3.00,
@@ -302,14 +366,29 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         $convertRes->assertJsonPath('discrepancy_detected', true);
         $projectId = $convertRes->json('project.id');
 
-        // Original leads baseline preserved untouched
+        // Original leads baseline preserved untouched and routed to Manager Review
         $this->assertDatabaseHas('leads', [
             'id' => $leadId,
             'consumer_name' => 'Suresh Chandra',
             'address' => 'D-42, Sector 62, Noida',
-            'current_stage' => 'installers_onsite',
-            'active_team' => 'installer',
+            'current_stage' => 'manager_review',
+            'active_team' => 'manager',
         ]);
+
+        // Manager reviews packet & dispatches project to Installer
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
+        Sanctum::actingAs($manager);
+        $this->getJson("/api/manager/projects/{$projectId}")
+            ->assertOk()
+            ->assertJsonPath('data.discrepancy.has_mismatch', true);
+
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $installer->id,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.project.current_stage', 'installers_onsite')
+            ->assertJsonPath('data.project.active_team', 'installer');
 
         // Discrepancy PDF created on R2
         $discrepancy = ConsumerDetailDiscrepancy::where('lead_id', $leadId)->firstOrFail();
@@ -411,9 +490,17 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertJsonPath('total_required_proofs_count', 21)
             ->assertJsonPath('project.current_stage', 'installers_onsite');
 
-        // Attempting to forward without 13-point checklist verification at 21/21 MUST fail with 422
+        // Attempting to forward without wiring video or 13-point checklist at 21/21 MUST fail with 422
         $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation")
             ->assertStatus(422);
+
+        $mp4Header = "\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41";
+        $this->post("/api/installer/projects/{$projectId}/wiring-video", [
+            'video' => UploadedFile::fake()->createWithContent('wiring.mp4', $mp4Header . str_repeat("\x00", 512)),
+            'latitude' => 28.6280,
+            'longitude' => 77.3650,
+            'captured_at' => '2026-12-04T11:15:00+05:30',
+        ], ['Accept' => 'application/json'])->assertOk();
 
         // Explicit Submit & Forward to Documentation Team with 13-point verification transitions stage & removes from Installer queue
         $checklistItems = array_map(
@@ -433,7 +520,12 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonCount(0, 'data.projects.data');
 
-        // 5. Documentator inspects DocumentatorProjectResource & submits compiled PDF
+        // 5. Documentator Supervisor assigns Documentator; Documentator inspects packet & submits compiled PDF
+        Sanctum::actingAs($docSup);
+        $this->postJson("/api/supervisor/projects/{$projectId}/assign-member", [
+            'member_id' => $documentator->id,
+        ])->assertOk();
+
         Sanctum::actingAs($documentator);
         $docView = $this->getJson("/api/documentator/projects/{$projectId}")->assertOk();
         $docView->assertJsonPath('project.discrepancy.has_mismatch', true)
@@ -461,10 +553,15 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertJsonPath('status', true)
             ->assertJsonPath('data.project.current_stage', 'subsidy_processing')
             ->assertJsonPath('project.current_stage', 'subsidy_processing')
-            ->assertJsonPath('project.active_team', 'subsidy_team');
+            ->assertJsonPath('project.active_team', 'subsidy_team')
+            ->assertJsonPath('project.subsidy_team_id', null);
 
-        // 6. Subsidy Team updates status: pending/in_progress stays in subsidy_processing WITHOUT alerting Collection Team;
-        //    ONLY marking 'disbursed' moves to subsidy_collection & notifies Collection Team + Admins.
+        // 6. Subsidy Supervisor assigns Subsidy member; Subsidy updates status
+        Sanctum::actingAs($subSup);
+        $this->postJson("/api/supervisor/projects/{$projectId}/assign-member", [
+            'member_id' => $subsidyUser->id,
+        ])->assertOk();
+
         Sanctum::actingAs($subsidyUser);
         $this->patchJson("/api/subsidy/projects/{$projectId}/update-status", [
             'central_app_no' => 'PMSG-2026-001',
@@ -479,9 +576,10 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             ->assertJsonPath('project.current_stage', 'subsidy_processing')
             ->assertJsonPath('project.active_team', 'subsidy_team');
 
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $colSup->id]);
         $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collectionUser->id]);
 
-        // Now mark Subsidy Disbursed -> triggers stage transition + Collection Team alert with consumer & disbursed details
+        // Now mark Subsidy Disbursed -> transitions to subsidy_collection (collection_team_id = null) & alerts Collection Supervisor + Admins
         $this->patchJson("/api/subsidy/projects/{$projectId}/update-status", [
             'central_subsidy_status' => 'disbursed',
             'central_disbursed_amount' => 78000,
@@ -490,14 +588,21 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('collection_alert_triggered', true)
             ->assertJsonPath('project.current_stage', 'subsidy_collection')
-            ->assertJsonPath('project.active_team', 'collection_team');
+            ->assertJsonPath('project.active_team', 'collection_team')
+            ->assertJsonPath('project.collection_team_id', null);
 
-        // Collection Team, Admin & Super Admin all received in-app alert notifications
-        $this->assertDatabaseHas('notifications', ['notifiable_id' => $collectionUser->id]);
+        // Collection Supervisor, Admin & Super Admin all received alerts; regular collector NOT notified yet
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $colSup->id]);
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $collectionUser->id]);
         $this->assertDatabaseHas('notifications', ['notifiable_id' => $admin->id]);
         $this->assertDatabaseHas('notifications', ['notifiable_id' => $superAdmin->id]);
 
-        // 7. Collection Team reconciles & closes project
+        // 7. Collection Supervisor assigns Collection member -> member reconciles & closes project
+        Sanctum::actingAs($colSup);
+        $this->postJson("/api/supervisor/projects/{$projectId}/assign-member", [
+            'member_id' => $collectionUser->id,
+        ])->assertOk();
+
         Sanctum::actingAs($collectionUser);
         $this->patchJson("/api/collection/projects/{$projectId}/reconcile", [
             'central_received_amount' => 78000,
@@ -552,7 +657,14 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             'address' => 'Sector 44, Noida',
             'pincode' => '201301',
             'capacity_kw' => 5.00,
+            'connection_type' => 'rwa_society',
         ])->assertCreated()->json('lead.id');
+
+        \App\Models\Lead::findOrFail($leadId)->update([
+            'sales_executive_id' => $salesExec->id,
+            'current_stage' => 'visit_assigned',
+            'active_team' => 'sales_executive',
+        ]);
 
         Sanctum::actingAs($salesExec);
         $this->post("/api/executive/visits/{$leadId}/validate-selfie", [
@@ -583,6 +695,14 @@ class ZtrackEndToEndWorkflowTest extends TestCase
         ]), ['Accept' => 'application/json'])->assertCreated();
 
         $projectId = $convertRes->json('project.id');
+
+        // Manager dispatches project to Installer before Installer interacts with equipment serials
+        $manager = User::where('sub_role', 'manager')->firstOrFail();
+        $manager->update(['is_supervisor' => true]);
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/manager/projects/{$projectId}/assign-installer", [
+            'installer_id' => $installer->id,
+        ])->assertOk();
 
         // Insufficient warehouse stock triggers rollback
         Sanctum::actingAs($admin);

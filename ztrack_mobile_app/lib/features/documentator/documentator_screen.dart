@@ -13,6 +13,8 @@ import '../../core/widgets/ca_number_badge.dart';
 import '../../core/widgets/form_edit_dialogs.dart';
 import '../../core/widgets/installer_checklist_badge.dart';
 import '../../core/widgets/lazy_r2_image.dart';
+import '../../core/widgets/supervisor_assign_control.dart';
+import '../../core/widgets/wiring_video_card.dart';
 import '../../core/widgets/ztrack_scaffold.dart';
 
 class DocumentatorScreen extends StatefulWidget {
@@ -143,6 +145,7 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
                   final loggersCount = (p['data_logger_serials'] as List?)?.length ?? 0;
                   final earthingCount = (p['earthing_pit_connection_photos'] as List?)?.length ?? 0;
                   final hasCompiled = p['documentator_files']?['documentator_compiled_pdf_r2_url'] != null;
+                  final docName = p['documentator']?['name']?.toString();
 
                   return Card(
                     margin: const EdgeInsets.only(bottom: 12),
@@ -182,7 +185,19 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
                             const SizedBox(height: 6),
                             Wrap(
                               spacing: 6,
+                              runSpacing: 4,
                               children: [
+                                Chip(
+                                  backgroundColor: docName != null ? Colors.green[50] : Colors.amber[50],
+                                  label: Text(
+                                    docName != null ? 'Assigned: $docName' : 'Pending Assignment',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: docName != null ? Colors.green[900] : Colors.amber[900],
+                                    ),
+                                  ),
+                                ),
                                 if (hasMismatch)
                                   Chip(
                                     backgroundColor: Colors.red[50],
@@ -201,6 +216,25 @@ class _DocumentatorScreenState extends State<DocumentatorScreen> {
                               ],
                             ),
                             const SizedBox(height: 10),
+                            if (context.read<AuthProvider>().isSupervisor) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final ok = await showSupervisorAssignMemberSheet(
+                                      context,
+                                      recordId: p['id'] as int,
+                                      recordLabel: p['project_code']?.toString() ?? 'Project',
+                                      currentAssigneeId: (p['documentator_id'] as num?)?.toInt(),
+                                    );
+                                    if (ok && mounted) _load();
+                                  },
+                                  icon: const Icon(Icons.supervisor_account, size: 16),
+                                  label: const Text('Assign / Reassign Member'),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                            ],
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
@@ -616,6 +650,35 @@ class _DocumentatorDetailScreenState extends State<DocumentatorDetailScreen> {
                             ],
                             Text('Address: ${consumer['address'] ?? '-'}'),
                             Text('Capacity: ${consumer['capacity_kw'] ?? '-'} kW | Stage: ${p['current_stage'] ?? '-'}'),
+                            Text(
+                              'Assigned To: ${p['documentator']?['name'] ?? 'Pending Assignment'}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: p['documentator']?['name'] != null ? Colors.green[800] : Colors.amber[900],
+                              ),
+                            ),
+                            if (context.watch<AuthProvider>().isSupervisor) ...[
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final ok = await showSupervisorAssignMemberSheet(
+                                      context,
+                                      recordId: widget.projectId,
+                                      recordLabel: p['project_code']?.toString() ?? 'Project',
+                                      currentAssigneeId: (p['documentator_id'] as num?)?.toInt(),
+                                    );
+                                    if (ok && mounted) {
+                                      await _fetchDetail();
+                                    }
+                                  },
+                                  icon: const Icon(Icons.supervisor_account, size: 16),
+                                  label: const Text('Assign / Reassign Member'),
+                                ),
+                              ),
+                            ],
                             if (installerChecklist != null && installerChecklist['verified'] == true) ...[
                               const SizedBox(height: 10),
                               InstallerChecklistSignoffBadge(checklist: installerChecklist),
@@ -677,6 +740,18 @@ class _DocumentatorDetailScreenState extends State<DocumentatorDetailScreen> {
                         ],
                       ),
                     ),
+
+                    if ((p['wiring_video_r2_url'] ?? p['wiring_video']?['video_r2_url'])?.toString().trim().isNotEmpty ?? false) ...[
+                      const SizedBox(height: 12),
+                      WiringVideoProofCard(
+                        videoUrl: (p['wiring_video_r2_url'] ?? p['wiring_video']?['video_r2_url'])?.toString(),
+                        downloadUrl: (p['wiring_video_download_url'] ?? p['wiring_video']?['download_url'])?.toString(),
+                        latitude: num.tryParse((p['wiring_video_lat'] ?? p['wiring_video']?['lat'])?.toString() ?? '')?.toDouble(),
+                        longitude: num.tryParse((p['wiring_video_lng'] ?? p['wiring_video']?['lng'])?.toString() ?? '')?.toDouble(),
+                        locationMapUrl: (p['wiring_video_location_map_url'] ?? p['wiring_video']?['location_map_url'])?.toString(),
+                        capturedAt: (p['wiring_video_captured_at'] ?? p['wiring_video']?['captured_at'])?.toString(),
+                      ),
+                    ],
 
                     const SizedBox(height: 12),
                     Row(

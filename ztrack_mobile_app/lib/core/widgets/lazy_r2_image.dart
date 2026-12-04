@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../network/api_client.dart';
+import '../network/api_error_helper.dart';
 
 class LazyR2Image extends StatelessWidget {
   final String? url;
@@ -168,9 +169,9 @@ class _R2ImageViewerDialogState extends State<_R2ImageViewerDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('External viewer error: $e'),
-            backgroundColor: const Color(0xFFB91C1C),
+          const SnackBar(
+            content: Text('Unable to open file viewer on this device.'),
+            backgroundColor: Color(0xFFB91C1C),
           ),
         );
       }
@@ -178,11 +179,10 @@ class _R2ImageViewerDialogState extends State<_R2ImageViewerDialog> {
   }
 
   String _formatImageError(Object error) {
-    final raw = error.toString();
     if (error is NetworkImageLoadException) {
-      return 'HTTP ${error.statusCode} while loading image.';
+      return ApiErrorHelper.forStatusCode(error.statusCode);
     }
-    return raw.replaceFirst('Exception: ', '');
+    return ApiErrorHelper.format(error);
   }
 
   @override

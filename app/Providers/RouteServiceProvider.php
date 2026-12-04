@@ -33,7 +33,25 @@ class RouteServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('auth-login', function (Request $request) {
-            return Limit::perMinute(15)->by($request->ip() . '|' . ($request->input('email') ?? $request->input('phone')));
+            $identifier = strtolower(trim((string) ($request->input('email') ?? $request->input('phone') ?? 'guest')));
+
+            return Limit::perMinute(10)
+                ->by($request->ip() . '|' . $identifier)
+                ->response(function (Request $request, array $headers) {
+                    $message = 'Too many login attempts. Please wait a minute and try again.';
+                    if ($request->expectsJson() || $request->is('api/*')) {
+                        return response()->json([
+                            'status' => false,
+                            'success' => false,
+                            'message' => $message,
+                            'data' => null,
+                        ], 429, $headers);
+                    }
+
+                    return back()
+                        ->withErrors(['email' => $message])
+                        ->withInput($request->only('email'));
+                });
         });
 
         RateLimiter::for('public-leads', function (Request $request) {

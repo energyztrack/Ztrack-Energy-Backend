@@ -4,14 +4,21 @@
 
 @section('content')
 @php $isAdminLevel = in_array($effectiveRole, ['super_admin', 'admin'], true); @endphp
-<div class="min-h-screen flex bg-slate-100" x-data="ztrackPortal('{{ $apiToken }}', '{{ $effectiveRole }}', '{{ $defaultTab }}', {{ isset($focusLeadId) && $focusLeadId ? (int) $focusLeadId : 'null' }}, {{ isset($focusProjectId) && $focusProjectId ? (int) $focusProjectId : 'null' }})">
+<div class="min-h-screen flex bg-slate-100" x-data="ztrackPortal('{{ $apiToken }}', '{{ $effectiveRole }}', '{{ $defaultTab }}', {{ isset($focusLeadId) && $focusLeadId ? (int) $focusLeadId : 'null' }}, {{ isset($focusProjectId) && $focusProjectId ? (int) $focusProjectId : 'null' }}, {{ $user->isSupervisor() ? 'true' : 'false' }}, {{ (int) $user->id }})">
     <!-- Sidebar -->
     <aside class="w-64 bg-slate-900 text-slate-100 flex-shrink-0 hidden md:flex flex-col">
         <div class="p-5 border-b border-slate-800 flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center">Z</div>
+            <img src="{{ asset('images/ztrack_logo.png') }}" alt="Ztrack Energy Logo" class="w-[42px] h-[42px] rounded-[10px] bg-white p-0.5 object-contain shrink-0">
             <div>
                 <div class="font-bold text-sm">Ztrack Energy</div>
-                <div class="text-[11px] text-amber-400 uppercase tracking-wider">{{ str_replace('_', ' ', $effectiveRole) }}</div>
+                <div class="text-[11px] text-amber-400 uppercase tracking-wider">
+                    {{ str_replace('_', ' ', $effectiveRole) }}
+                    @if ($effectiveRole === 'manager')
+                        &bull; Installers Supervisor
+                    @elseif ($user->isSupervisor() && in_array($effectiveRole, ['tele_sales', 'sales_executive', 'documentator', 'subsidy_team', 'collection_team'], true))
+                        &bull; Supervisor
+                    @endif
+                </div>
             </div>
         </div>
 
@@ -28,6 +35,10 @@
                 <button @click="switchTab('admin_employees')" :class="tab==='admin_employees' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Employees &amp; PINs</button>
                 <button @click="switchTab('admin_inventory')" :class="tab==='admin_inventory' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Warehouse &amp; Resupply</button>
                 <button @click="switchTab('admin_leads')" :class="tab==='admin_leads' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">All Leads</button>
+                <button @click="switchTab('admin_website_data')" :class="tab==='admin_website_data' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
+                    <span>Website Form Data</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300" x-text="adminWebsiteCounts.unclaimed"></span>
+                </button>
                 <button @click="switchTab('admin_projects')" :class="tab==='admin_projects' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Projects &amp; Assignments</button>
                 <button @click="switchTab('admin_quotations')" :class="tab==='admin_quotations' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">Quotations Browser</button>
                 <button @click="switchTab('admin_kyc')" :class="tab==='admin_kyc' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition">KYC Document Vault</button>
@@ -36,6 +47,10 @@
 
             @if ($isAdminLevel || $effectiveRole === 'tele_sales')
                 <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Tele-Sales</div>
+                <button @click="switchTab('telesales_website_data')" :class="tab==='telesales_website_data' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
+                    <span>Data from Website</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300" x-text="tsWebsiteCounts.unclaimed"></span>
+                </button>
                 <button @click="tsTab = 'current'; switchTab('telesales_leads')" :class="tab==='telesales_leads' && tsTab==='current' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
                     <span>Lead Queue &amp; Visits</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300" x-text="tsCounts.current"></span>
@@ -55,6 +70,14 @@
                 <button @click="switchTab('sales_followups')" :class="tab==='sales_followups' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
                     <span>Follow-Ups History</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300" x-text="seCounts.follow_up"></span>
+                </button>
+            @endif
+
+            @if ($isAdminLevel || $effectiveRole === 'manager')
+                <div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Operations Manager</div>
+                <button @click="switchTab('manager_projects')" :class="tab==='manager_projects' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
+                    <span>Manager Queue</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300" x-text="managerCounts.pending"></span>
                 </button>
             @endif
 
@@ -90,7 +113,7 @@
     <div class="flex-1 flex flex-col min-w-0">
         <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between sticky top-0 z-20">
             <div class="flex items-center gap-3">
-                <span class="md:hidden w-8 h-8 rounded-lg bg-amber-500 text-slate-950 font-black flex items-center justify-center">Z</span>
+                <img src="{{ asset('images/ztrack_logo.png') }}" alt="Ztrack Energy Logo" class="md:hidden w-[42px] h-[42px] rounded-[10px] object-contain shrink-0">
                 <div>
                     <h1 class="font-bold text-slate-900 text-base sm:text-lg">Ztrack Solar Operations Portal</h1>
                     <p class="text-xs text-slate-500">{{ $user->name }} ({{ str_replace('_', ' ', $effectiveRole) }})</p>
@@ -116,6 +139,9 @@
             @endif
             @if ($isAdminLevel || $effectiveRole === 'sales_executive')
                 @include('portal.partials.sales_executive')
+            @endif
+            @if ($isAdminLevel || $effectiveRole === 'manager')
+                @include('portal.partials.manager')
             @endif
             @include('portal.partials.operations')
         </main>
@@ -145,6 +171,7 @@
                 <div><label class="text-xs font-semibold">No. of Modules</label><input type="number" min="1" x-model="quoteModal.no_of_modules" class="w-full border rounded-xl px-3 py-2"></div>
                 <div><label class="text-xs font-semibold">Inverter Capacity</label><input type="text" x-model="quoteModal.inverter_capacity" placeholder="e.g., 3 kW" class="w-full border rounded-xl px-3 py-2"></div>
                 <div><label class="text-xs font-semibold">Rate / kW (Rs.)</label><input type="number" min="1" x-model="quoteModal.rate" class="w-full border rounded-xl px-3 py-2"></div>
+                <div><label class="text-xs font-semibold">State (Subsidy Scheme)</label><select x-model="quoteModal.state" class="w-full border rounded-xl px-3 py-2"><option value="Delhi">Delhi (Rs. 1,56,000)</option><option value="UP">Uttar Pradesh (Rs. 1,08,000)</option><template x-if="quoteModal.state && !['Delhi','UP'].includes(quoteModal.state)"><option :value="quoteModal.state" x-text="quoteModal.state"></option></template></select></div>
                 <div><label class="text-xs font-semibold">Tata Kit</label><select x-model="quoteModal.tataKit" class="w-full border rounded-xl px-3 py-2"><option>No</option><option>Yes</option></select></div>
                 <div><label class="text-xs font-semibold">Central Subsidy</label><select x-model="quoteModal.centralsubsidy" class="w-full border rounded-xl px-3 py-2"><option>Yes</option><option>No</option></select></div>
                 <div><label class="text-xs font-semibold">State Subsidy</label><select x-model="quoteModal.statesubsidy" class="w-full border rounded-xl px-3 py-2"><option>Yes</option><option>No</option></select></div>
@@ -188,18 +215,19 @@
 </div>
 
 <script>
-function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProjectId = null) {
+function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProjectId = null, isSupervisor = false, currentUserId = null) {
     const portalSections = new Set([
-        'admin_kpis', 'admin_employees', 'admin_inventory', 'admin_leads', 'admin_projects',
+        'admin_kpis', 'admin_employees', 'admin_inventory', 'admin_leads', 'admin_website_data', 'admin_projects',
         'admin_quotations', 'admin_kyc', 'admin_subsidies', 'admin_audit', 'admin_forms',
-        'telesales_leads', 'telesales_followups', 'sales_visits', 'sales_followups',
-        'doc_incoming', 'subsidy_queue', 'collection_queue', 'installer_notice'
+        'telesales_website_data', 'telesales_leads', 'telesales_followups', 'sales_visits', 'sales_followups',
+        'manager_projects', 'doc_incoming', 'subsidy_queue', 'collection_queue', 'installer_notice'
     ]);
     const roleFallbackTab = {
         super_admin: 'admin_kpis',
         admin: 'admin_kpis',
         tele_sales: 'telesales_leads',
         sales_executive: 'sales_visits',
+        manager: 'manager_projects',
         documentator: 'doc_incoming',
         subsidy_team: 'subsidy_queue'
     }[role] || 'installer_notice';
@@ -211,16 +239,24 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
     return {
         token: apiToken,
         role: role,
+        isSupervisor: Boolean(isSupervisor),
+        currentUserId: currentUserId ? Number(currentUserId) : null,
         tab: resolvedTab,
         focusLeadId: focusLeadId,
         focusProjectId: focusProjectId,
         toast: { show: false, message: '', type: 'success' },
+        supervisorMembers: [],
+        supervisorAssignSelections: {},
+        supervisorVisitDates: {},
+        supervisorAssigningKey: '',
+        forwardingLeadId: null,
 
         // Admin & Super Admin State
         kpis: null,
         occupancy: { sales_executives: [], installers: [], date: '' },
         employees: [],
-        empForm: { name: '', email: '', phone: '', password: 'Ztrack@123', role: 'employee', sub_role: 'sales_executive', pincodes_csv: '201301,110001', max_daily_visits: 5, pin_code: '' },
+        empForm: { name: '', email: '', phone: '', password: 'Ztrack@123', role: 'employee', sub_role: 'sales_executive', is_supervisor: false, pincodes_csv: '201301,110001', max_daily_visits: 5, pin_code: '' },
+        editEmpModal: { open: false, saving: false, id: null, name: '', email: '', phone: '', password: '', role: 'employee', sub_role: 'sales_executive', is_supervisor: false, is_active: true, pincodes_csv: '', max_daily_visits: 5, pin_code: '', clear_pin: false },
         inventory: [],
         lowStockAlerts: [],
         invTransactions: [],
@@ -229,8 +265,13 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         adminLeads: [],
         leadBucket: 'current',
         adminLeadFilters: { status: '', pincode: '' },
+        adminWebsiteLeads: [],
+        adminWebsiteAgents: [],
+        adminWebsiteCounts: { total: 0, unclaimed: 0, occupied: 0, filtered_total: 0, showing_total: 0 },
+        adminWebsiteFilters: { occupancy: 'all', tele_sales_id: '', date_from: '', date_to: '', pincode: '', search: '', from: '', to: '' },
+        adminWebsiteExporting: false,
         adminProjects: [],
-        assignProjectModal: { open: false, project: null, tele_sales_id: '', sales_executive_id: '', installer_id: '', documentator_id: '', subsidy_team_id: '', collection_team_id: '' },
+        assignProjectModal: { open: false, project: null, tele_sales_id: '', sales_executive_id: '', manager_id: '', installer_id: '', documentator_id: '', subsidy_team_id: '', collection_team_id: '' },
         projectDetailModal: { open: false, project: null, media: null, perms: {} },
         projectBucket: 'upcoming',
         adminProjectFilters: { status: '', search: '' },
@@ -248,15 +289,18 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             inventory: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             invTransactions: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             adminLeads: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
+            adminWebsiteData: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             adminProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             quotations: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             kycVault: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             subsidyProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             auditLogs: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
+            tsWebsiteData: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             tsLeads: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             tsFollowUps: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             seVisits: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             seFollowUps: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
+            managerProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             docProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             subProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             collectionProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
@@ -266,6 +310,10 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         // Tele-Sales State
         tsTab: initialTsSubTab,
         tsLeads: [],
+        tsWebsiteLeads: [],
+        tsWebsiteCounts: { total: 0, unclaimed: 0, occupied: 0, my_claimed: 0 },
+        tsWebsiteFilters: { occupancy: 'all', pincode: '', search: '' },
+        claimingWebsiteLeadId: null,
         tsFollowUps: [],
         tsCounts: { current: 0, follow_up: 0, visit_assigned: 0, converted: 0 },
         tsDetailModal: { open: false, lead: null, perms: {} },
@@ -273,17 +321,16 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         tsFilters: { pincode: '', search: '', status: '' },
         directLeadModal: {
             open: false, submitting: false, error: '', errors: {},
-            consumer_name: '', phone: '', address: '', city: '', state: 'UP', pincode: '',
-            whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'domestic',
+            consumer_name: '', phone: '', address: '', city: '', state: 'Delhi', pincode: '',
+            whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'residential',
             system_type: 'On-Grid', property_type: 'RESIDENTIAL', follow_up_remarks: ''
         },
         quoteModal: {
             open: false, submitting: false, error: '', lead: null,
             capacity: '', panel_capacity_wp: 550, no_of_modules: 6, inverter_capacity: '3 kW',
-            rate: 55000, installation_charge: 0, other_charge: 0,
+            rate: 55000, state: 'Delhi', installation_charge: 0, other_charge: 0,
             statesubsidy: 'Yes', centralsubsidy: 'Yes', tataKit: 'No', result: null
         },
-        assignModal: { open: false, lead: null, executives: [], sales_executive_id: '', scheduled_visit_date: new Date().toISOString().slice(0,10), visit_slot: '10:00 AM - 01:00 PM' },
 
         // Sales Exec State
         seVisitsGrouped: [],
@@ -291,16 +338,28 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         seCounts: { assigned: 0, follow_up: 0 },
         seVisitPage: { active: false, loading: false, submitting: false, visit: null, has_site_assessment: false, has_vendor_agreement: false, perms: {} },
         assessmentFormDefs: [],
-        availableInstallers: [],
-        installersLoading: false,
+
+        // Operations Manager State
+        managerTab: 'pending',
+        managerFilters: { search: '', pincode: '' },
+        managerCounts: { pending: 0, ongoing: 0, dispatched: 0, all: 0 },
+        managerProjects: [],
+        managerDetailPage: { active: false, loading: false, issuing: false, dispatching: false, data: null },
+        managerInventoryRows: [{ inventory_item_id: '', quantity_used: 1 }],
+        managerAvailableInstallers: [],
+        managerSelectedInstallerId: '',
+        managerDispatchRemarks: '',
+        managerQuickInstallerSelections: {},
+        managerQuickAssigningId: null,
+        hoveredInstallerId: null,
         selfieModal: { open: false, lead: null, latitude: '28.5355', longitude: '77.3910' },
         revertModal: { open: false, lead: null, callback_date: new Date(Date.now()+86400000).toISOString().slice(0,10), reason: 'need_time', remarks: '' },
         installModal: {
             open: false, lead: null,
             latitude: '28.5355', longitude: '77.3910',
-            site_consumer_name: '', site_phone: '', site_address: '', site_connection_type: 'domestic',
+            site_consumer_name: '', site_phone: '', site_address: '', site_connection_type: 'residential',
             date_of_dev_done: new Date().toISOString().slice(0,10),
-            client_name: '', ca_number: '', state_name: 'UP', location: '',
+            client_name: '', ca_number: '', state_name: 'Delhi', location: '',
             roof_type: 'rcc_flat', no_of_floors: 1, project_capacity: 3, no_of_modules: 6, module_wp: 550,
             inverter_capacity: '3 kW', inverter_make: 'Sungrow', module_make: 'Tata Power Solar',
             rcc_slab_thickness: '', ac_cable_length: '', dc_cable_length: '', conduit_length: '',
@@ -323,6 +382,10 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
 
         isPortalAdmin() {
             return ['super_admin', 'admin'].includes(this.role);
+        },
+
+        canBeSupervisor(subRole) {
+            return ['tele_sales', 'sales_executive', 'documentator', 'subsidy_team', 'collection_team'].includes(subRole);
         },
 
         isEditing(kind) {
@@ -423,13 +486,13 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 { key: 'capacity_kw', label: 'Capacity (kW)', type: 'number' },
                 { key: 'panel_capacity_wp', label: 'Panel Capacity (Wp)', type: 'number' },
                 { key: 'connection_type', label: 'Connection Type', type: 'select', options: [
-                    { value: 'domestic', label: 'Domestic' },
+                    { value: 'residential', label: 'Residential' },
                     { value: 'commercial', label: 'Commercial' },
-                    { value: 'single_phase', label: 'Single Phase' },
-                    { value: 'three_phase', label: 'Three Phase' }
+                    { value: 'rwa_society', label: 'RWA/Society' }
                 ] },
                 { key: 'whatsapp_location_link', label: 'WhatsApp Location Link', type: 'text', full: true },
                 { key: 'address', label: 'Address', type: 'textarea', full: true },
+                { key: 'remark', label: 'Website Remark', type: 'textarea', full: true },
                 { key: 'next_follow_up_at', label: 'Next Follow-Up', type: 'datetime-local' },
                 { key: 'follow_up_remarks', label: 'Follow-Up Remarks', type: 'textarea', full: true }
             ];
@@ -471,10 +534,9 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 { key: 'site_phone', label: 'Verified Phone', type: 'text' },
                 { key: 'site_address', label: 'Verified Address', type: 'textarea', full: true },
                 { key: 'site_connection_type', label: 'Verified Connection Type', type: 'select', options: [
-                    { value: 'domestic', label: 'Domestic' },
+                    { value: 'residential', label: 'Residential' },
                     { value: 'commercial', label: 'Commercial' },
-                    { value: 'single_phase', label: 'Single Phase' },
-                    { value: 'three_phase', label: 'Three Phase' }
+                    { value: 'rwa_society', label: 'RWA/Society' }
                 ] },
                 { key: 'date_of_dev_done', label: 'Date of Dev Done', type: 'date' },
                 { key: 'client_name', label: 'Client Name', type: 'text' },
@@ -522,7 +584,7 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 site_consumer_name: onsite.site_consumer_name || lead?.consumer_name || '',
                 site_phone: onsite.site_phone || lead?.phone || '',
                 site_address: onsite.site_address || lead?.address || '',
-                site_connection_type: onsite.site_connection_type || lead?.connection_type || 'domestic',
+                site_connection_type: onsite.site_connection_type || lead?.connection_type || 'residential',
             };
             for (const [k, v] of Object.entries(cf || {})) {
                 out['cf__' + k] = v;
@@ -616,6 +678,12 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             return String(val).slice(0, 10);
         },
 
+        formatDateTime(val) {
+            if (!val) return '';
+            const s = String(val).replace('T', ' ');
+            return s.slice(0, 16);
+        },
+
         canAssignVisit(lead) {
             if (!lead) return false;
             const stage = String(lead.current_stage || '').toLowerCase();
@@ -669,6 +737,54 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             return 'https://' + raw;
         },
 
+        sanitizeErrorMessage(status, json = null, err = null) {
+            if (!status) {
+                return 'Unable to reach server. Please check your internet connection and try again.';
+            }
+            if (status === 401 || status === 419) {
+                return 'Your session has expired. Please sign in again.';
+            }
+            if (status >= 500) {
+                return 'Something went wrong on our end. Please try again in a moment.';
+            }
+
+            const techPattern = /(SQLSTATE|PDOException|QueryException|DioException|SocketException|HttpException|Stack\s*trace|Internal Server Error|<!doctype|<html|\bHTTP\s*[45]\d{2}\b|\bError\s*[45]\d{2}\b|Too Many Attempts)/i;
+            const cleanText = (val) => {
+                if (typeof val !== 'string') return '';
+                const t = val
+                    .replace(/<[^>]*>/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .replace(/^(?:Error|HTTP)\s*\d{3}\s*[:\-–]\s*/i, '')
+                    .replace(/\s*\(and \d+ more errors?\)\.?$/i, '')
+                    .trim();
+                if (!t || techPattern.test(t)) return '';
+                return t;
+            };
+
+            const validationErrors = (json && typeof json.errors === 'object' && json.errors !== null) ? json.errors : {};
+            const firstFieldMsg = cleanText(Object.values(validationErrors).flat().find(Boolean));
+            const rawMsg = (json && json.message && json.message !== 'The given data was invalid.') ? json.message : '';
+            const cleanMsg = cleanText(rawMsg);
+
+            if (status === 422) {
+                return firstFieldMsg || cleanMsg || 'Please check the entered details and try again.';
+            }
+            if (status === 403) {
+                if (cleanMsg && /deactivated|assigned to another/i.test(cleanMsg)) {
+                    return cleanMsg;
+                }
+                return 'You do not have permission to perform this action.';
+            }
+            if (status === 404) {
+                return 'The requested record could not be found.';
+            }
+            if (status === 429) {
+                return cleanMsg || 'Too many requests. Please wait a moment and try again.';
+            }
+
+            return firstFieldMsg || cleanMsg || 'Unable to process your request. Please try again.';
+        },
+
         async api(url, options = {}) {
             const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
             const headers = {
@@ -681,17 +797,30 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             if (!(options.body instanceof FormData) && options.body && !headers['Content-Type']) {
                 headers['Content-Type'] = 'application/json';
             }
-            const res = await fetch(url, {
-                credentials: 'same-origin',
-                ...options,
-                headers
-            });
+            let res;
+            try {
+                res = await fetch(url, {
+                    credentials: 'same-origin',
+                    ...options,
+                    headers
+                });
+            } catch (networkErr) {
+                const msg = this.sanitizeErrorMessage(0, null, networkErr);
+                this.notify(msg, 'error');
+                const err = new Error(msg);
+                err.status = 0;
+                err.errors = {};
+                throw err;
+            }
             const json = await res.json().catch(() => ({}));
             if (!res.ok || json.status === false) {
                 const validationErrors = (json && typeof json.errors === 'object' && json.errors !== null) ? json.errors : {};
-                const firstFieldMsg = Object.values(validationErrors).flat().find(Boolean);
-                const msg = firstFieldMsg || json.message || `Request failed (${res.status})`;
+                const msg = this.sanitizeErrorMessage(res.status, json);
                 this.notify(msg, 'error');
+                if ((res.status === 401 || res.status === 419) && !this._sessionRedirecting) {
+                    this._sessionRedirecting = true;
+                    setTimeout(() => { window.location.assign('/login'); }, 900);
+                }
                 const err = new Error(msg);
                 err.status = res.status;
                 err.errors = validationErrors;
@@ -779,6 +908,8 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             window.addEventListener('popstate', () => {
                 if (this.tab === 'doc_incoming' && window.location.pathname === '/documentator/projects') {
                     this.docDetailPage.active = false;
+                } else if (this.tab === 'manager_projects' && window.location.pathname === '/manager/projects') {
+                    this.managerDetailPage.active = false;
                 } else if (this.tab === 'sales_visits' && window.location.pathname === '/executive/visits') {
                     this.seVisitPage.active = false;
                 }
@@ -791,6 +922,9 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                     await this.openSeVisitPage(this.focusLeadId, false);
                 }
             }
+            if (this.focusProjectId && this.tab === 'manager_projects') {
+                await this.openManagerProjectDetail(this.focusProjectId, false);
+            }
             if (this.focusProjectId && this.tab === 'doc_incoming') {
                 await this.openDocProjectDetail(this.focusProjectId, false);
             }
@@ -802,24 +936,94 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         async switchTab(nextTab, initialPage = 1) {
             this.tab = nextTab;
             if (nextTab !== 'sales_visits') this.seVisitPage.active = false;
+            if (nextTab !== 'manager_projects') this.managerDetailPage.active = false;
             if (nextTab !== 'doc_incoming') this.docDetailPage.active = false;
             if (nextTab === 'admin_kpis') await this.loadAdminKpis();
             if (nextTab === 'admin_employees') await this.loadEmployees(initialPage);
             if (nextTab === 'admin_inventory') await this.loadInventory(initialPage, 1);
             if (nextTab === 'admin_leads') await this.loadAdminLeads(initialPage);
+            if (nextTab === 'admin_website_data') await this.loadAdminWebsiteData(initialPage);
             if (nextTab === 'admin_projects') await this.loadAdminProjects(initialPage);
             if (nextTab === 'admin_quotations') await this.loadQuotations(initialPage);
             if (nextTab === 'admin_kyc') await this.loadKycVault(initialPage);
             if (nextTab === 'admin_subsidies') await this.loadAdminSubsidies(initialPage);
             if (nextTab === 'admin_audit') await this.loadAuditLogs(initialPage);
             if (nextTab === 'admin_forms') await this.loadFormDefinitions();
+            if (nextTab === 'telesales_website_data') await this.loadTsWebsiteData(initialPage);
             if (nextTab === 'telesales_leads') await this.loadTsLeads(initialPage);
             if (nextTab === 'telesales_followups') await this.loadTsFollowUps(initialPage);
             if (nextTab === 'sales_visits') await this.loadSalesVisits(initialPage);
             if (nextTab === 'sales_followups') await this.loadSalesFollowUps(initialPage);
+            if (nextTab === 'manager_projects') await this.loadManagerProjects(initialPage);
             if (nextTab === 'doc_incoming') await this.loadDocProjects(initialPage);
             if (nextTab === 'subsidy_queue') await this.loadSubProjects(initialPage);
             if (nextTab === 'collection_queue') await this.loadCollectionProjects(initialPage);
+            if (this.isSupervisor) await this.loadSupervisorMembers();
+        },
+
+        async loadSupervisorMembers(subRoleOverride = null) {
+            if (!this.isSupervisor && !['super_admin', 'admin'].includes(this.role)) return;
+            try {
+                const qs = subRoleOverride ? `?sub_role=${encodeURIComponent(subRoleOverride)}` : '';
+                const d = await this.api(`/api/supervisor/members${qs}`);
+                this.supervisorMembers = d.data?.members || [];
+            } catch (_) {
+                this.supervisorMembers = [];
+            }
+        },
+        async supervisorAssignProject(projectId, memberId, key = null) {
+            const targetId = memberId || this.supervisorAssignSelections[key || `proj_${projectId}`];
+            if (!targetId) {
+                this.notify('Select a team member first.', 'error');
+                return;
+            }
+            const lockKey = key || `proj_${projectId}`;
+            this.supervisorAssigningKey = lockKey;
+            try {
+                const res = await this.api(`/api/supervisor/projects/${projectId}/assign-member`, {
+                    method: 'POST',
+                    body: JSON.stringify({ member_id: Number(targetId) })
+                });
+                this.notify(res.message || 'Project assigned to team member.');
+                await Promise.all([
+                    this.loadSupervisorMembers(),
+                    this.tab === 'manager_projects' ? this.loadManagerProjects(this.pagination.managerProjects.current_page) : Promise.resolve(),
+                    this.tab === 'doc_incoming' ? this.loadDocProjects(this.pagination.docProjects.current_page) : Promise.resolve(),
+                    this.tab === 'doc_incoming' && this.docDetailPage.active && this.docDetailPage.project?.id === projectId ? this.openDocProjectDetail(projectId, false) : Promise.resolve(),
+                    this.tab === 'subsidy_queue' ? this.loadSubProjects(this.pagination.subProjects.current_page) : Promise.resolve(),
+                ]);
+            } finally {
+                this.supervisorAssigningKey = '';
+            }
+        },
+        async supervisorAssignLead(leadId, memberId, key = null, visitDate = null) {
+            const targetId = memberId || this.supervisorAssignSelections[key || `lead_${leadId}`];
+            if (!targetId) {
+                this.notify('Select a team member first.', 'error');
+                return;
+            }
+            const lockKey = key || `lead_${leadId}`;
+            this.supervisorAssigningKey = lockKey;
+            try {
+                const payload = { member_id: Number(targetId) };
+                if (visitDate) {
+                    payload.scheduled_visit_date = visitDate;
+                }
+                const res = await this.api(`/api/supervisor/leads/${leadId}/assign-member`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+                this.notify(res.message || 'Assigned to team member.');
+                await Promise.all([
+                    this.loadSupervisorMembers(),
+                    this.tab === 'telesales_leads' ? this.loadTsLeads(this.pagination.tsLeads.current_page) : Promise.resolve(),
+                    this.tab === 'telesales_followups' ? this.loadTsFollowUps(this.pagination.tsFollowUps.current_page) : Promise.resolve(),
+                    this.tab === 'sales_visits' ? this.loadSalesVisits(this.pagination.seVisits.current_page) : Promise.resolve(),
+                    this.tab === 'sales_visits' && this.seVisitPage.active && this.seVisitPage.visit?.id === leadId ? this.openSeVisitPage(leadId, false) : Promise.resolve(),
+                ]);
+            } finally {
+                this.supervisorAssigningKey = '';
+            }
         },
 
         async loadAdminKpis() {
@@ -837,11 +1041,70 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         async createEmployee() {
             const payload = {
                 ...this.empForm,
+                is_supervisor: this.canBeSupervisor(this.empForm.sub_role) ? Boolean(this.empForm.is_supervisor) : false,
                 assigned_pincodes: this.empForm.pincodes_csv.split(',').map(s => s.trim()).filter(Boolean)
             };
             await this.api('/api/admin/employees', { method: 'POST', body: JSON.stringify(payload) });
+            this.empForm.name = '';
+            this.empForm.email = '';
+            this.empForm.phone = '';
+            this.empForm.pin_code = '';
+            this.empForm.is_supervisor = false;
             this.notify('Employee created');
             await this.loadEmployees(1);
+        },
+        openEditEmployee(emp) {
+            const pincodes = Array.isArray(emp.assigned_pincodes)
+                ? emp.assigned_pincodes
+                : (emp.employee_profile?.assigned_pincodes || []);
+            this.editEmpModal = {
+                open: true,
+                saving: false,
+                id: emp.id,
+                name: emp.name || '',
+                email: emp.email || '',
+                phone: emp.phone || '',
+                password: '',
+                role: emp.role || 'employee',
+                sub_role: emp.sub_role || 'sales_executive',
+                is_supervisor: this.canBeSupervisor(emp.sub_role) ? Boolean(emp.is_supervisor) : false,
+                is_active: emp.is_active !== false,
+                pincodes_csv: pincodes.join(','),
+                max_daily_visits: emp.max_daily_visits || emp.employee_profile?.max_daily_visits || 5,
+                pin_code: '',
+                clear_pin: false
+            };
+        },
+        async saveEditEmployee() {
+            const m = this.editEmpModal;
+            if (!m.id) return;
+            m.saving = true;
+            try {
+                const payload = {
+                    name: m.name,
+                    email: m.email || null,
+                    phone: m.phone,
+                    role: m.role,
+                    sub_role: m.role === 'employee' ? m.sub_role : null,
+                    is_supervisor: (m.role === 'employee' && this.canBeSupervisor(m.sub_role)) ? Boolean(m.is_supervisor) : false,
+                    is_active: Boolean(m.is_active),
+                    assigned_pincodes: String(m.pincodes_csv || '').split(',').map(s => s.trim()).filter(Boolean),
+                    max_daily_visits: Number(m.max_daily_visits || 5),
+                    clear_pin: Boolean(m.clear_pin),
+                };
+                if (m.password && m.password.trim().length > 0) {
+                    payload.password = m.password.trim();
+                }
+                if (m.pin_code && m.pin_code.trim().length > 0) {
+                    payload.pin_code = m.pin_code.trim();
+                }
+                await this.api(`/api/admin/employees/${m.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+                this.editEmpModal.open = false;
+                this.notify('Employee updated successfully');
+                await this.loadEmployees(this.pagination.employees.current_page || 1);
+            } finally {
+                m.saving = false;
+            }
         },
         async loadInventory(invPage = null, txPage = null) {
             const targetInvPage = invPage ?? this.pagination.inventory.current_page ?? 1;
@@ -908,6 +1171,87 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             this.setPageMeta('adminLeads', d.data.leads, qp);
             if (this.tab === 'admin_leads') this.syncBrowserQuery(qp, this.pagination.adminLeads.current_page);
         },
+        adminWebsiteQueryParams() {
+            const f = this.adminWebsiteFilters;
+            return this.cleanQueryParams({
+                occupancy: f.occupancy && f.occupancy !== 'all' ? f.occupancy : '',
+                tele_sales_id: f.tele_sales_id,
+                date_from: f.date_from,
+                date_to: f.date_to,
+                pincode: f.pincode,
+                search: f.search,
+                from: f.from,
+                to: f.to,
+            });
+        },
+        async loadAdminWebsiteData(page = 1) {
+            const qp = this.cleanQueryParams({
+                ...this.adminWebsiteQueryParams(),
+                per_page: 25,
+            });
+            const params = new URLSearchParams({ ...qp, page: String(page) });
+            const d = await this.api(`/api/admin/website-data?${params.toString()}`);
+            this.adminWebsiteLeads = d.data.website_leads?.data || [];
+            this.adminWebsiteAgents = d.data.tele_sales_agents || [];
+            if (d.data.counts) {
+                this.adminWebsiteCounts = d.data.counts;
+            }
+            this.setPageMeta('adminWebsiteData', d.data.website_leads, qp);
+            if (this.tab === 'admin_website_data') {
+                this.syncBrowserQuery(qp, this.pagination.adminWebsiteData.current_page);
+            }
+        },
+        async applyAdminWebsiteQuickRange(fromVal, toVal) {
+            this.adminWebsiteFilters.from = String(fromVal);
+            this.adminWebsiteFilters.to = String(toVal);
+            await this.loadAdminWebsiteData(1);
+        },
+        async resetAdminWebsiteFilters() {
+            this.adminWebsiteFilters = { occupancy: 'all', tele_sales_id: '', date_from: '', date_to: '', pincode: '', search: '', from: '', to: '' };
+            await this.loadAdminWebsiteData(1);
+        },
+        async downloadAdminWebsiteExcel(format = 'xlsx') {
+            if (this.adminWebsiteExporting) return;
+            this.adminWebsiteExporting = true;
+            try {
+                const qp = this.cleanQueryParams({
+                    ...this.adminWebsiteQueryParams(),
+                    format,
+                });
+                const qs = new URLSearchParams(qp).toString();
+                const res = await fetch(`/api/admin/website-data/export?${qs}`, {
+                    credentials: 'same-origin',
+                    headers: {
+                        'Accept': '*/*',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        ...(this.token ? { 'Authorization': `Bearer ${this.token}` } : {}),
+                    },
+                });
+                if (!res.ok) {
+                    const errJson = await res.json().catch(() => ({}));
+                    this.notify(this.sanitizeErrorMessage(res.status, errJson), 'error');
+                    return;
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const match = cd.match(/filename="?([^"]+)"?/i);
+                const fallbackName = `ztrack_website_data.${format === 'csv' ? 'csv' : 'xlsx'}`;
+                const filename = match ? match[1] : fallbackName;
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                this.notify(`Exported ${filename}`);
+            } catch (err) {
+                this.notify(this.sanitizeErrorMessage(0, null, err), 'error');
+            } finally {
+                this.adminWebsiteExporting = false;
+            }
+        },
         async loadAdminProjects(page = 1) {
             const qp = this.cleanQueryParams({
                 bucket: this.projectBucket,
@@ -937,6 +1281,7 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 project,
                 tele_sales_id: project.tele_sales_id ? String(project.tele_sales_id) : '',
                 sales_executive_id: project.sales_executive_id ? String(project.sales_executive_id) : '',
+                manager_id: project.manager_id ? String(project.manager_id) : '',
                 installer_id: project.installer_id ? String(project.installer_id) : '',
                 documentator_id: project.documentator_id ? String(project.documentator_id) : '',
                 subsidy_team_id: project.subsidy_team_id ? String(project.subsidy_team_id) : '',
@@ -951,6 +1296,7 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 body: JSON.stringify({
                     tele_sales_id: toIntOrNull(m.tele_sales_id),
                     sales_executive_id: toIntOrNull(m.sales_executive_id),
+                    manager_id: toIntOrNull(m.manager_id),
                     installer_id: toIntOrNull(m.installer_id),
                     documentator_id: toIntOrNull(m.documentator_id),
                     subsidy_team_id: toIntOrNull(m.subsidy_team_id),
@@ -1093,6 +1439,52 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         },
 
         // Tele-Sales
+        async loadTsWebsiteData(page = 1) {
+            const f = this.tsWebsiteFilters;
+            const qp = this.cleanQueryParams({
+                occupancy: f.occupancy && f.occupancy !== 'all' ? f.occupancy : '',
+                pincode: f.pincode,
+                search: f.search,
+                per_page: 25,
+            });
+            const params = new URLSearchParams({ ...qp, page: String(page) });
+            const d = await this.api(`/api/telesales/website-data?${params.toString()}`);
+            this.tsWebsiteLeads = d.data.leads?.data || [];
+            if (d.data.counts) {
+                this.tsWebsiteCounts = d.data.counts;
+            }
+            this.setPageMeta('tsWebsiteData', d.data.leads, qp);
+            if (this.tab === 'telesales_website_data') {
+                this.syncBrowserQuery(qp, this.pagination.tsWebsiteData.current_page);
+            }
+        },
+        async claimTsWebsiteLead(lead) {
+            if (!lead?.id || this.claimingWebsiteLeadId === lead.id) return;
+            this.claimingWebsiteLeadId = lead.id;
+            try {
+                const res = await this.api(`/api/telesales/website-data/${lead.id}/claim`, {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
+                const claimed = res.data?.lead;
+                if (claimed) {
+                    this.tsWebsiteLeads = this.tsWebsiteLeads.map(row => row.id === lead.id ? { ...row, ...claimed } : row);
+                    if (this.tsWebsiteFilters.occupancy === 'unclaimed') {
+                        this.tsWebsiteLeads = this.tsWebsiteLeads.filter(row => row.id !== lead.id);
+                    }
+                    this.tsLeads = [claimed, ...this.tsLeads.filter(row => row.id !== claimed.id)];
+                }
+                this.notify(res.message || 'Lead claimed and moved to Current / My Leads!');
+                await Promise.all([
+                    this.loadTsWebsiteData(this.pagination.tsWebsiteData.current_page || 1),
+                    this.loadTsLeads(1),
+                ]);
+            } catch (err) {
+                await this.loadTsWebsiteData(this.pagination.tsWebsiteData.current_page || 1).catch(() => {});
+            } finally {
+                this.claimingWebsiteLeadId = null;
+            }
+        },
         async switchTsTab(nextTsTab) {
             this.tsTab = nextTsTab;
             await this.loadTsLeads(1);
@@ -1108,10 +1500,18 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             const params = new URLSearchParams({ ...qp, page: String(page) });
             const d = await this.api(`/api/telesales/leads?${params.toString()}`);
             this.tsLeads = d.data.leads.data || [];
+            for (const l of this.tsLeads) {
+                if (this.supervisorAssignSelections['ts_' + l.id] === undefined) {
+                    this.supervisorAssignSelections['ts_' + l.id] = l.tele_sales_id ? String(l.tele_sales_id) : '';
+                }
+            }
             this.setPageMeta('tsLeads', d.data.leads, qp);
             if (this.tab === 'telesales_leads') this.syncBrowserQuery(qp, this.pagination.tsLeads.current_page);
             if (d.data.counts) {
                 this.tsCounts = d.data.counts;
+                if (d.data.counts.website_unclaimed !== undefined) {
+                    this.tsWebsiteCounts = { ...this.tsWebsiteCounts, unclaimed: d.data.counts.website_unclaimed };
+                }
             }
         },
         async openTsLeadDetail(leadId) {
@@ -1169,8 +1569,8 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
         openDirectLeadModal() {
             this.directLeadModal = {
                 open: true, submitting: false, error: '', errors: {},
-                consumer_name: '', phone: '', address: '', city: '', state: 'UP', pincode: '',
-                whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'domestic',
+                consumer_name: '', phone: '', address: '', city: '', state: 'Delhi', pincode: '',
+                whatsapp_location_link: '', capacity_kw: 3, panel_capacity_wp: 550, connection_type: 'residential',
                 system_type: 'On-Grid', property_type: 'RESIDENTIAL', follow_up_remarks: ''
             };
         },
@@ -1186,12 +1586,12 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                     phone: (m.phone || '').trim(),
                     address: (m.address || '').trim(),
                     city: (m.city || '').trim() || null,
-                    state: (m.state || '').trim() || 'UP',
+                    state: (m.state || '').trim() || 'Delhi',
                     pincode: (m.pincode || '').trim(),
                     whatsapp_location_link: (m.whatsapp_location_link || '').trim() || null,
                     capacity_kw: m.capacity_kw === '' || m.capacity_kw === null ? null : Number(m.capacity_kw),
                     panel_capacity_wp: m.panel_capacity_wp === '' || m.panel_capacity_wp === null ? null : Number(m.panel_capacity_wp),
-                    connection_type: m.connection_type || 'domestic',
+                    connection_type: m.connection_type || 'residential',
                     system_type: m.system_type || 'On-Grid',
                     property_type: m.property_type || 'RESIDENTIAL',
                     follow_up_remarks: (m.follow_up_remarks || '').trim() || null,
@@ -1226,6 +1626,9 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             if (this.tab === 'telesales_followups') this.syncBrowserQuery(qp, this.pagination.tsFollowUps.current_page);
             if (d.data.counts) {
                 this.tsCounts = d.data.counts;
+                if (d.data.counts.website_unclaimed !== undefined) {
+                    this.tsWebsiteCounts = { ...this.tsWebsiteCounts, unclaimed: d.data.counts.website_unclaimed };
+                }
             }
         },
         async markLeadLost(lead) {
@@ -1246,6 +1649,24 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 this.quoteModal.inverter_capacity = `${cap} kW`;
             }
         },
+        normalizeQuoteState(rawState) {
+            const val = String(rawState || '').trim().toLowerCase();
+            if (['delhi', 'new delhi', 'dl', 'delhi ncr', 'nct of delhi'].includes(val)) return 'Delhi';
+            if (['up', 'u.p.', 'uttar pradesh'].includes(val)) return 'UP';
+            return rawState ? String(rawState).trim() : 'Delhi';
+        },
+        defaultCentralSubsidyFor(project) {
+            const cap = Number(project?.lead?.capacity_kw || 3);
+            if (cap <= 2) return Math.round(cap * 30000);
+            if (cap < 3) return Math.round(60000 + (cap - 2) * 18000);
+            return 78000;
+        },
+        defaultStateSubsidyFor(project) {
+            const rawState = String(project?.lead?.state || project?.consumer_details?.state || '').trim().toLowerCase();
+            const isUp = ['up', 'u.p.', 'uttar pradesh'].includes(rawState);
+            const cap = Number(project?.lead?.capacity_kw || 3);
+            return isUp ? Math.min(30000, Math.round(cap * 15000)) : Math.min(78000, Math.round(cap * 26000));
+        },
         openQuoteModal(lead) {
             const cap = Number(lead?.capacity_kw || 3);
             const wp = Number(lead?.panel_capacity_wp || 550);
@@ -1260,6 +1681,7 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 no_of_modules: modules,
                 inverter_capacity: `${cap} kW`,
                 rate: (this.tab === 'sales_visits' || this.role === 'sales_executive') ? 54000 : 55000,
+                state: this.normalizeQuoteState(lead?.state),
                 installation_charge: 0,
                 other_charge: 0,
                 statesubsidy: 'Yes',
@@ -1288,6 +1710,7 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                         no_of_modules: modules,
                         inverter_capacity: invCap,
                         rate: Number(this.quoteModal.rate || 54000),
+                        state: this.quoteModal.state || 'Delhi',
                         installation_charge: Number(this.quoteModal.installation_charge || 0),
                         other_charge: Number(this.quoteModal.other_charge || 0),
                         statesubsidy: this.quoteModal.statesubsidy,
@@ -1320,36 +1743,23 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 await this.api(`/api/quotations/${quotationId}/share-whatsapp`, { method: 'POST', body: JSON.stringify({}) });
             } catch (_) {}
         },
-        async openAssignModal(lead) {
-            const date = new Date().toISOString().slice(0,10);
-            const d = await this.api(`/api/telesales/executives/available?pincode=${lead.pincode}&visit_date=${date}`);
-            const executives = d.data.sales_executives || [];
-            this.assignModal = {
-                open: true,
-                lead,
-                executives,
-                sales_executive_id: executives?.[0]?.id || '',
-                scheduled_visit_date: date,
-                visit_slot: '10:00 AM - 01:00 PM'
-            };
-        },
-        async submitAssignVisit() {
-            const m = this.assignModal;
-            await this.api(`/api/telesales/leads/${m.lead.id}/assign-visit`, {
-                method: 'POST',
-                body: JSON.stringify({
-                    sales_executive_id: m.sales_executive_id,
-                    scheduled_visit_date: m.scheduled_visit_date,
-                    visit_slot: m.visit_slot
-                })
-            });
-            this.assignModal.open = false;
-            this.tsLeads = this.tsLeads.filter(x => x.id !== m.lead.id);
-            this.tsFollowUps = this.tsFollowUps.filter(x => x.id !== m.lead.id);
-            this.notify('Visit assigned & FCM notification sent!');
-            await Promise.all([this.loadTsLeads(), this.loadTsFollowUps()]);
-            if (this.tsDetailModal.open && this.tsDetailModal.lead?.id === m.lead.id) {
-                await this.openTsLeadDetail(m.lead.id);
+        async forwardLeadToSales(lead) {
+            if (!lead?.id || this.forwardingLeadId === lead.id) return;
+            this.forwardingLeadId = lead.id;
+            try {
+                const res = await this.api(`/api/telesales/leads/${lead.id}/forward-to-sales`, {
+                    method: 'POST',
+                    body: JSON.stringify({})
+                });
+                this.tsLeads = this.tsLeads.filter(x => x.id !== lead.id);
+                this.tsFollowUps = this.tsFollowUps.filter(x => x.id !== lead.id);
+                this.notify(res.message || 'Lead forwarded to Sales Executive Supervisor!');
+                await Promise.all([this.loadTsLeads(), this.loadTsFollowUps()]);
+                if (this.tsDetailModal.open && this.tsDetailModal.lead?.id === lead.id) {
+                    await this.openTsLeadDetail(lead.id);
+                }
+            } finally {
+                this.forwardingLeadId = null;
             }
         },
 
@@ -1367,6 +1777,15 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 this.api('/api/form-definitions?form_name=site_assessment_form').catch(() => ({ data: { form_definitions: [] } }))
             ]);
             this.seVisitsGrouped = d.data.grouped_by_pincode || [];
+            const today = new Date().toISOString().slice(0, 10);
+            for (const g of this.seVisitsGrouped) {
+                for (const v of (g.visits || [])) {
+                    this.supervisorAssignSelections['se_' + v.id] = v.sales_executive_id ? String(v.sales_executive_id) : '';
+                    if (!this.supervisorVisitDates['se_' + v.id]) {
+                        this.supervisorVisitDates['se_' + v.id] = v.scheduled_visit_date ? String(v.scheduled_visit_date).slice(0, 10) : today;
+                    }
+                }
+            }
             this.setPageMeta('seVisits', d.data.pagination || { current_page: page, last_page: 1, total: d.data.total_visits || 0, per_page: 25 }, qp);
             if (this.tab === 'sales_visits' && !this.seVisitPage.active) this.syncBrowserQuery(qp, this.pagination.seVisits.current_page);
             if (d.data.counts) {
@@ -1412,6 +1831,10 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                         : this.api('/api/form-definitions?form_name=site_assessment_form').catch(() => ({ data: { form_definitions: [] } }))
                 ]);
                 const lead = visitRes.data.visit;
+                this.supervisorAssignSelections['se_detail_' + lead.id] = lead.sales_executive_id ? String(lead.sales_executive_id) : '';
+                this.supervisorVisitDates['se_detail_' + lead.id] = lead.scheduled_visit_date
+                    ? String(lead.scheduled_visit_date).slice(0, 10)
+                    : new Date().toISOString().slice(0, 10);
                 this.assessmentFormDefs = formRes.data.form_definitions || [];
                 const hasSiteAssessment = Boolean(visitRes.data.has_site_assessment ?? lead?.has_site_assessment);
                 const hasVendorAgreement = Boolean(visitRes.data.has_vendor_agreement ?? lead?.has_vendor_agreement);
@@ -1426,11 +1849,11 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                     site_consumer_name: savedOnsite.site_consumer_name || lead.consumer_name || '',
                     site_phone: savedOnsite.site_phone || lead.phone || '',
                     site_address: savedOnsite.site_address || lead.address || '',
-                    site_connection_type: savedOnsite.site_connection_type || lead.connection_type || 'domestic',
+                    site_connection_type: savedOnsite.site_connection_type || lead.connection_type || 'residential',
                     date_of_dev_done: savedAssessment.date_of_dev_done ? String(savedAssessment.date_of_dev_done).slice(0, 10) : new Date().toISOString().slice(0, 10),
                     client_name: savedAssessment.client_name || lead.consumer_name || '',
                     ca_number: savedAssessment.ca_number || lead.ca_number || '',
-                    state_name: savedAssessment.state_name || lead.state || 'UP',
+                    state_name: savedAssessment.state_name || lead.state || 'Delhi',
                     location: savedAssessment.location || lead.address || '',
                     roof_type: savedAssessment.roof_type || 'rcc_flat',
                     no_of_floors: savedAssessment.no_of_floors || 1,
@@ -1476,9 +1899,6 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                     });
                 }
 
-                if (!hasVendorAgreement) {
-                    this.loadAvailableInstallers();
-                }
                 if (hasSiteAssessment && !hasVendorAgreement) {
                     this.$nextTick(() => this.initSignaturePad());
                 }
@@ -1574,17 +1994,6 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
         },
-        async loadAvailableInstallers() {
-            this.installersLoading = true;
-            try {
-                const d = await this.api('/api/executive/installers/available');
-                this.availableInstallers = d.data?.installers || [];
-            } catch (_) {
-                this.availableInstallers = [];
-            } finally {
-                this.installersLoading = false;
-            }
-        },
         async submitSiteAssessmentStep1(e) {
             const leadId = this.seVisitPage.visit?.id;
             if (!leadId) return;
@@ -1603,7 +2012,6 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                         site_assessment: d.data.site_assessment_form
                     };
                     this.notify('Step 1 Completed! Vendor-Customer Agreement Form (Step 2) is now unlocked.');
-                    this.loadAvailableInstallers();
                     this.$nextTick(() => this.initSignaturePad());
                     await this.loadSalesVisits();
                 }
@@ -1615,10 +2023,6 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             const leadId = this.seVisitPage.visit?.id;
             if (!leadId) return;
             const fd = new FormData(e.target);
-            if (!fd.get('installer_id')) {
-                this.notify('Please select an Installation Team before forwarding.', 'error');
-                return;
-            }
             const sigInput = e.target.querySelector('input[name="consumer_signature_image"]');
             const hasSigFile = sigInput && sigInput.files && sigInput.files.length > 0;
             const canvas = this.$refs.sigCanvas;
@@ -1635,10 +2039,168 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                     project: d.data.project,
                     kyc_documents: d.data.kyc_documents
                 };
-                this.notify(`Project ${d.data.project?.project_code || ''} created and pushed to Installers!`);
+                this.notify(`Project ${d.data.project?.project_code || ''} submitted for Manager review!`);
                 await this.loadSalesVisits();
             } finally {
                 this.seVisitPage.submitting = false;
+            }
+        },
+
+        // Operations Manager Methods
+        async loadManagerProjects(page = 1) {
+            const qp = this.cleanQueryParams({
+                tab: this.managerTab,
+                search: this.managerFilters.search,
+                pincode: this.managerFilters.pincode,
+                per_page: 25,
+            });
+            const [d] = await Promise.all([
+                this.api(`/api/manager/projects?${new URLSearchParams({ ...qp, page: String(page) }).toString()}`),
+                this.loadManagerAvailableInstallers().catch(() => null),
+            ]);
+            this.managerProjects = d.data.projects.data || [];
+            const nextSelections = { ...this.managerQuickInstallerSelections };
+            for (const p of this.managerProjects) {
+                nextSelections[p.id] = p.installer_id ? String(p.installer_id) : '';
+            }
+            this.managerQuickInstallerSelections = nextSelections;
+            if (d.data.counts) this.managerCounts = d.data.counts;
+            this.setPageMeta('managerProjects', d.data.projects, qp);
+        },
+        async quickAssignManagerInstaller(projectId) {
+            const installerId = this.managerQuickInstallerSelections[projectId];
+            if (!installerId) {
+                this.notify('Select an Installer first.', 'error');
+                return;
+            }
+            this.managerQuickAssigningId = projectId;
+            try {
+                const res = await this.api(`/api/manager/projects/${projectId}/assign-installer`, {
+                    method: 'POST',
+                    body: JSON.stringify({ installer_id: Number(installerId) })
+                });
+                this.notify(res.message || 'Installer assigned!');
+                await this.loadManagerProjects(this.pagination.managerProjects.current_page || 1);
+            } finally {
+                this.managerQuickAssigningId = null;
+            }
+        },
+        async openManagerProjectDetail(projectId, pushUrl = true) {
+            this.managerDetailPage = { active: true, loading: true, issuing: false, dispatching: false, data: null };
+            this.managerInventoryRows = [{ inventory_item_id: '', quantity_used: 1 }];
+            this.managerSelectedInstallerId = '';
+            this.managerDispatchRemarks = '';
+            if (pushUrl && window.history?.pushState) {
+                window.history.pushState({}, '', `/manager/projects/${projectId}`);
+            }
+            try {
+                const d = await this.api(`/api/manager/projects/${projectId}`);
+                const data = d.data || {};
+                data.inventory_issue_entries = (data.inventory_issue_entries || []).map(e => ({ ...e, _editQty: e.quantity_used }));
+                this.managerDetailPage.data = data;
+                if (data.project?.installer_id) {
+                    this.managerSelectedInstallerId = String(data.project.installer_id);
+                }
+                await this.loadManagerAvailableInstallers(data.consumer_details?.pincode);
+            } finally {
+                this.managerDetailPage.loading = false;
+            }
+        },
+        closeManagerProjectDetail() {
+            this.managerDetailPage.active = false;
+            this.managerDetailPage.data = null;
+            if (window.history?.pushState && window.location.pathname.startsWith('/manager/projects/')) {
+                window.history.pushState({}, '', '/manager/projects');
+            }
+            this.loadManagerProjects();
+        },
+        async loadManagerAvailableInstallers(pincode = null) {
+            const qs = pincode ? `?pincode=${encodeURIComponent(pincode)}` : '';
+            const d = await this.api(`/api/manager/installers/available${qs}`);
+            this.managerAvailableInstallers = d.data?.installers || [];
+        },
+        addManagerInvRow() {
+            this.managerInventoryRows.push({ inventory_item_id: '', quantity_used: 1 });
+        },
+        removeManagerInvRow(idx) {
+            if (this.managerInventoryRows.length > 1) {
+                this.managerInventoryRows.splice(idx, 1);
+            }
+        },
+        async submitManagerInventoryBatch() {
+            const projectId = this.managerDetailPage.data?.project?.id;
+            if (!projectId) return;
+            const items = this.managerInventoryRows
+                .filter(r => r.inventory_item_id && Number(r.quantity_used) > 0)
+                .map(r => ({ inventory_item_id: Number(r.inventory_item_id), quantity_used: Number(r.quantity_used) }));
+            if (items.length === 0) {
+                this.notify('Select at least one SKU and quantity.', 'error');
+                return;
+            }
+            this.managerDetailPage.issuing = true;
+            try {
+                const res = await this.api(`/api/manager/projects/${projectId}/inventory-quantities`, {
+                    method: 'POST',
+                    body: JSON.stringify({ items })
+                });
+                this.applyManagerInvSummary(res.data);
+                this.managerInventoryRows = [{ inventory_item_id: '', quantity_used: 1 }];
+                this.notify('Materials issued & warehouse stock deducted.');
+                await this.loadManagerProjects();
+            } finally {
+                this.managerDetailPage.issuing = false;
+            }
+        },
+        async updateManagerInvTx(entry) {
+            const projectId = this.managerDetailPage.data?.project?.id;
+            if (!projectId || !entry?.transaction_id) return;
+            const res = await this.api(`/api/manager/projects/${projectId}/inventory-quantities/${entry.transaction_id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ quantity_used: Number(entry._editQty || entry.quantity_used) })
+            });
+            this.applyManagerInvSummary(res.data);
+            this.notify('Issued quantity updated.');
+        },
+        async deleteManagerInvTx(entry) {
+            const projectId = this.managerDetailPage.data?.project?.id;
+            if (!projectId || !entry?.transaction_id) return;
+            const res = await this.api(`/api/manager/projects/${projectId}/inventory-quantities/${entry.transaction_id}`, {
+                method: 'DELETE'
+            });
+            this.applyManagerInvSummary(res.data);
+            this.notify('Material removed & warehouse stock restored.');
+        },
+        applyManagerInvSummary(data) {
+            if (!this.managerDetailPage.data || !data) return;
+            this.managerDetailPage.data.inventory_quantities_taken = data.inventory_quantities_taken || [];
+            this.managerDetailPage.data.inventory_issue_entries = (data.inventory_issue_entries || []).map(e => ({ ...e, _editQty: e.quantity_used }));
+            this.managerDetailPage.data.solar_panel_quantity_taken = data.solar_panel_quantity_taken || 0;
+            this.managerDetailPage.data.solar_inverter_quantity_taken = data.solar_inverter_quantity_taken || 0;
+            this.managerDetailPage.data.data_logger_quantity_taken = data.data_logger_quantity_taken || 0;
+            if (data.available_inventory_skus) {
+                this.managerDetailPage.data.available_inventory_skus = data.available_inventory_skus;
+            }
+        },
+        async assignManagerInstaller() {
+            const projectId = this.managerDetailPage.data?.project?.id;
+            if (!projectId || !this.managerSelectedInstallerId) {
+                this.notify('Select an Installer team first.', 'error');
+                return;
+            }
+            const isReassign = this.managerDetailPage.data?.project?.current_stage === 'installers_onsite';
+            this.managerDetailPage.dispatching = true;
+            try {
+                await this.api(`/api/manager/projects/${projectId}/assign-installer`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        installer_id: Number(this.managerSelectedInstallerId),
+                        remarks: this.managerDispatchRemarks || null
+                    })
+                });
+                this.notify(isReassign ? 'Installer reassigned on ongoing installation!' : 'Installer assigned and project dispatched!');
+                this.closeManagerProjectDetail();
+            } finally {
+                this.managerDetailPage.dispatching = false;
             }
         },
 
@@ -1647,6 +2209,9 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             const qp = this.cleanQueryParams({ per_page: 25 });
             const d = await this.api(`/api/documentator/projects?${new URLSearchParams({ ...qp, page: String(page) }).toString()}`);
             this.docProjects = d.data.projects.data || [];
+            for (const p of this.docProjects) {
+                this.supervisorAssignSelections['doc_' + p.id] = p.documentator_id ? String(p.documentator_id) : '';
+            }
             this.setPageMeta('docProjects', d.data.projects, qp);
         },
         async openDocProjectDetail(projectId, pushUrl = true) {
@@ -1666,6 +2231,9 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             }
             try {
                 const d = await this.api(`/api/documentator/projects/${projectId}`);
+                if (d.data?.project?.id) {
+                    this.supervisorAssignSelections['doc_detail_' + d.data.project.id] = d.data.project.documentator_id ? String(d.data.project.documentator_id) : '';
+                }
                 this.docDetailPage = {
                     active: true,
                     loading: false,
@@ -1740,19 +2308,24 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
             const qp = this.cleanQueryParams({ per_page: 25 });
             const d = await this.api(`/api/subsidy/projects?${new URLSearchParams({ ...qp, page: String(page) }).toString()}`);
             this.subProjects = d.data.projects.data || [];
+            for (const p of this.subProjects) {
+                this.supervisorAssignSelections['sub_' + p.id] = p.subsidy_team_id ? String(p.subsidy_team_id) : '';
+            }
             this.setPageMeta('subProjects', d.data.projects, qp);
             const edits = {};
             for (const p of this.subProjects) {
                 const s = p.subsidy_and_collection || {};
+                const defaultCentralExp = this.defaultCentralSubsidyFor(p);
+                const defaultStateExp = this.defaultStateSubsidyFor(p);
                 edits[p.id] = {
                     central_app_no: s.central_app_no || '',
                     central_subsidy_status: s.central_subsidy_status === 'subsidy_disbursed' ? 'disbursed' : (s.central_subsidy_status || 'not_processed'),
-                    central_expected_amount: s.central_expected_amount ?? 78000,
-                    central_disbursed_amount: Number(s.central_disbursed_amount || 0) > 0 ? s.central_disbursed_amount : (s.central_expected_amount ?? 78000),
+                    central_expected_amount: s.central_expected_amount ?? defaultCentralExp,
+                    central_disbursed_amount: Number(s.central_disbursed_amount || 0) > 0 ? s.central_disbursed_amount : (s.central_expected_amount ?? defaultCentralExp),
                     state_app_no: s.state_app_no || '',
                     state_subsidy_status: s.state_subsidy_status === 'subsidy_disbursed' ? 'disbursed' : (s.state_subsidy_status || 'not_processed'),
-                    state_expected_amount: s.state_expected_amount ?? 30000,
-                    state_disbursed_amount: Number(s.state_disbursed_amount || 0) > 0 ? s.state_disbursed_amount : (s.state_expected_amount ?? 30000),
+                    state_expected_amount: s.state_expected_amount ?? defaultStateExp,
+                    state_disbursed_amount: Number(s.state_disbursed_amount || 0) > 0 ? s.state_disbursed_amount : (s.state_expected_amount ?? defaultStateExp),
                 };
             }
             this.subEdits = edits;
