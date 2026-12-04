@@ -1,6 +1,6 @@
 @php
     $quoteHref = match (true) {
-        request()->routeIs('public.inquiry', 'public.inquiry.alias') => '#quote-section',
+        request()->routeIs('public.inquiry', 'public.inquiry.alias', 'public.calculator', 'public.location.sambhal', 'public.location.delhi') => '#quote-section',
         request()->routeIs('public.contact') => '#quote-form',
         default => route('public.inquiry') . '#quote-section',
     };
@@ -23,24 +23,24 @@
 
         <!-- Centered Editorial Navigation Links -->
         <nav aria-label="Primary Navigation" class="hidden lg:flex items-center gap-1">
-            <a href="{{ route('public.inquiry') }}#calculator-section"
-               class="px-3.5 py-2 rounded-full text-sm font-medium text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5] transition">
-                Savings Calculator
+            <a href="{{ route('public.calculator') }}"
+               class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.calculator') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
+                Calculator
             </a>
-            <a href="{{ route('public.inquiry') }}#how-it-works"
-               class="px-3.5 py-2 rounded-full text-sm font-medium text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5] transition">
-                How It Works
-            </a>
-            <a href="{{ route('public.inquiry') }}#subsidy-guide"
-               class="px-3.5 py-2 rounded-full text-sm font-medium text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5] transition">
+            <a href="{{ route('public.subsidy') }}"
+               class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.subsidy') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
                 Subsidy Guide
+            </a>
+            <a href="{{ route('public.services') }}"
+               class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.services') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
+                Services
             </a>
             <a href="{{ route('public.projects') }}"
                class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.projects') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
                 Projects
             </a>
-            <a href="{{ route('public.inquiry') }}#faq"
-               class="px-3.5 py-2 rounded-full text-sm font-medium text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5] transition">
+            <a href="{{ route('public.faq') }}"
+               class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.faq') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
                 FAQ
             </a>
         </nav>
@@ -83,14 +83,14 @@
     <!-- Mobile Navigation Drawer -->
     <div x-show="mobileOpen" x-cloak class="lg:hidden border-t border-[#E2E8F0] bg-white">
         <div class="max-w-7xl mx-auto px-4 py-4 space-y-1">
-            <a href="{{ route('public.inquiry') }}#calculator-section" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]">Savings Calculator</a>
-            <a href="{{ route('public.inquiry') }}#how-it-works" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]">How It Works</a>
-            <a href="{{ route('public.inquiry') }}#subsidy-guide" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]">Subsidy Guide</a>
+            <a href="{{ route('public.calculator') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.calculator') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Solar Calculator</a>
+            <a href="{{ route('public.subsidy') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.subsidy') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">PM Surya Ghar Subsidy</a>
+            <a href="{{ route('public.services') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.services') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Services</a>
             <a href="{{ route('public.projects') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.projects') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Projects</a>
-            <a href="{{ route('public.inquiry') }}#faq" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]">FAQ</a>
+            <a href="{{ route('public.faq') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.faq') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">FAQ</a>
 
             <div class="pt-3 mt-3 border-t border-[#E2E8F0] grid grid-cols-3 gap-2 text-center">
-                <a href="{{ route('public.services') }}" @click="mobileOpen = false" class="px-2 py-2 rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] text-xs font-medium text-[#475569]">Services</a>
+                <a href="{{ route('public.location.sambhal') }}" @click="mobileOpen = false" class="px-2 py-2 rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] text-xs font-medium text-[#475569]">Sambhal EPC</a>
                 <a href="{{ route('public.about') }}" @click="mobileOpen = false" class="px-2 py-2 rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] text-xs font-medium text-[#475569]">About Us</a>
                 <a href="{{ route('public.contact') }}" @click="mobileOpen = false" class="px-2 py-2 rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] text-xs font-medium text-[#475569]">Contact</a>
             </div>

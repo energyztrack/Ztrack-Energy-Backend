@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'About Ztrack Energy Private Limited — Sambhal & Moradabad Solar EPC')
+@section('meta_description', 'About Ztrack Energy Private Limited (GSTIN: 09AACCZ6168K1ZN, PM Surya Ghar Vendor ID: SMB25052726). Headquartered in Sambhal, Moradabad with in-house engineers, ops & compliance teams.')
+@section('meta_keywords', 'About Ztrack Energy Private Limited, SMB25052726, 09AACCZ6168K1ZN, Sambhal solar company, Moradabad solar EPC vendor')
 
 @section('content')
     <!-- Page Hero -->

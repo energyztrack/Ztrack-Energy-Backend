@@ -13,16 +13,29 @@ Route::get('/services', [PortalController::class, 'publicServices'])->name('publ
 Route::get('/projects', [PortalController::class, 'publicProjects'])->name('public.projects');
 Route::get('/about', [PortalController::class, 'publicAbout'])->name('public.about');
 Route::get('/contact', [PortalController::class, 'publicContact'])->name('public.contact');
+Route::get('/pm-surya-ghar-subsidy', [PortalController::class, 'publicSubsidy'])->name('public.subsidy');
+Route::get('/solar-calculator', [PortalController::class, 'publicCalculator'])->name('public.calculator');
+Route::get('/faq', [PortalController::class, 'publicFaq'])->name('public.faq');
+Route::get('/solar-epc-sambhal-moradabad', fn () => app(PortalController::class)->publicLocation('sambhal-moradabad'))->name('public.location.sambhal');
+Route::get('/solar-epc-delhi-ncr', fn () => app(PortalController::class)->publicLocation('delhi-ncr'))->name('public.location.delhi');
+Route::get('/privacy-policy', [PortalController::class, 'publicPrivacy'])->name('public.privacy');
+Route::get('/terms', [PortalController::class, 'publicTerms'])->name('public.terms');
+Route::get('/sitemap.xml', [PortalController::class, 'sitemap'])->name('public.sitemap');
 
 // Staff Web Authentication
 Route::get('/login', [PortalController::class, 'showLogin'])->name('login');
 Route::post('/login', [PortalController::class, 'login'])->middleware('throttle:auth-login')->name('login.submit');
 Route::post('/logout', [PortalController::class, 'logout'])->name('logout');
 
-// Signed R2 Media Download Endpoint
+// Authenticated & Signed R2 Media Download Endpoint (supports web session or Sanctum Bearer token)
 Route::get('/downloads/media/{type}/{id}', [PortalController::class, 'downloadMedia'])
-    ->middleware('signed')
+    ->middleware(['signed', 'auth:sanctum'])
     ->name('media.download');
+
+// Authenticated Portal Inline/Download Media Endpoint (invalidated immediately on logout)
+Route::get('/portal/media/{type}/{id}', [PortalController::class, 'portalMedia'])
+    ->middleware('auth:sanctum')
+    ->name('media.portal');
 
 // Signed Admin Website Data Excel/CSV Export (validates relative signature across LAN/ADB hosts)
 Route::get('/downloads/website-data-export', [\App\Http\Controllers\Api\AdminController::class, 'exportWebsiteDataSigned'])
@@ -30,6 +43,7 @@ Route::get('/downloads/website-data-export', [\App\Http\Controllers\Api\AdminCon
 
 // Local offline Windows fallback media route (returns 404 in production when R2 is configured)
 Route::get('/media-fallback/{path}', [PortalController::class, 'localFallbackMedia'])
+    ->middleware('auth:sanctum')
     ->where('path', '.*')
     ->name('media.fallback');
 

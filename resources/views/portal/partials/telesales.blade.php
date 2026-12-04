@@ -214,7 +214,7 @@
                     </p>
                     <div class="flex flex-wrap gap-2 pt-1" x-show="(l.quotations || []).length > 0">
                         <template x-for="q in (l.quotations || [])" :key="q.id">
-                            <a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg hover:bg-amber-100"
+                            <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg hover:bg-amber-100"
                                x-text="q.quote_number + ' (R2 PDF)'"></a>
                         </template>
                     </div>
@@ -428,7 +428,7 @@
             <div class="flex flex-wrap gap-2">
                 <template x-for="q in (tsDetailModal.lead?.quotations || [])" :key="q.id">
                     <div class="inline-flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
-                        <a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-amber-800 font-semibold" x-text="q.quote_number + ' — Rs. ' + q.net_payable + ' (PDF)'"></a>
+                        <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-amber-800 font-semibold" x-text="q.quote_number + ' — Rs. ' + q.net_payable + ' (PDF)'"></a>
                         <button x-show="(tsDetailModal.perms?.quotation_ids || []).includes(q.id)" @click="startEdit('tsQuote:' + q.id, '/api/quotations/' + q.id, quotationEditFields(), normalizeQuoteRecord(q), () => Promise.all([openTsLeadDetail(tsDetailModal.lead.id), loadTsLeads()]), 'PUT', 'Edit Quotation (' + q.quote_number + ')')" class="px-2 py-0.5 rounded border border-indigo-300 bg-white text-indigo-700 text-[11px] font-semibold hover:bg-indigo-50">Edit Details</button>
                     </div>
                 </template>

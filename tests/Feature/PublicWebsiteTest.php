@@ -242,4 +242,66 @@ class PublicWebsiteTest extends TestCase
         $memberAssignedQueue = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
         $this->assertContains($supLeadId, collect($memberAssignedQueue->json('data.leads.data'))->pluck('id')->all());
     }
+
+    public function test_seo_pages_metadata_canonical_json_ld_sitemap_and_robots(): void
+    {
+        $seoPages = [
+            '/pm-surya-ghar-subsidy' => 'PM Surya Ghar Muft Bijli Yojana Subsidy Guide',
+            '/solar-calculator' => 'Rooftop Solar Size &amp; Subsidy Calculator',
+            '/faq' => 'Frequently Asked Questions',
+            '/solar-epc-sambhal-moradabad' => 'Rooftop Solar EPC in Sambhal, Moradabad &amp; Western UP',
+            '/solar-epc-delhi-ncr' => 'Rooftop Solar EPC in Delhi NCR, Noida &amp; Ghaziabad',
+            '/privacy-policy' => 'Privacy Policy',
+            '/terms' => 'Terms &amp; Conditions',
+        ];
+
+        $descriptions = [];
+        foreach ($seoPages as $uri => $heading) {
+            $html = $this->get($uri)->assertOk()->getContent();
+            $this->assertStringContainsString($heading, $html);
+            $this->assertStringContainsString('<meta name="description"', $html);
+            $this->assertStringContainsString('<link rel="canonical"', $html);
+            $this->assertStringContainsString('<meta property="og:title"', $html);
+            $this->assertStringContainsString('<script type="application/ld+json">', $html);
+
+            if (preg_match('/<meta name="description" content="([^"]+)"/', $html, $m)) {
+                $descriptions[] = $m[1];
+            }
+        }
+
+        // Every new SEO page must have a unique meta description
+        $this->assertCount(count($seoPages), array_unique($descriptions));
+
+        // FAQPage JSON-LD present on subsidy and faq pages
+        $this->assertStringContainsString('"@type":"FAQPage"', $this->get('/pm-surya-ghar-subsidy')->getContent());
+        $this->assertStringContainsString('"@type":"FAQPage"', $this->get('/faq')->getContent());
+
+        // /inquiry alias canonicalizes to root URL /
+        $inquiryHtml = $this->get('/inquiry')->assertOk()->getContent();
+        $this->assertStringContainsString('<link rel="canonical" href="' . url('/') . '">', $inquiryHtml);
+
+        // Staff login must carry noindex, nofollow
+        $this->get('/login')->assertOk()->assertSee('noindex, nofollow', false);
+
+        // Dynamic XML sitemap lists public SEO pages and excludes portal/login URLs
+        $sitemapRes = $this->get('/sitemap.xml')->assertOk();
+        $this->assertStringContainsString('xml', strtolower((string) $sitemapRes->headers->get('Content-Type')));
+        $sitemap = $sitemapRes->getContent();
+        $this->assertStringContainsString(url('/pm-surya-ghar-subsidy'), $sitemap);
+        $this->assertStringContainsString(url('/solar-calculator'), $sitemap);
+        $this->assertStringContainsString(url('/solar-epc-sambhal-moradabad'), $sitemap);
+        $this->assertStringContainsString(url('/solar-epc-delhi-ncr'), $sitemap);
+        $this->assertStringNotContainsString(url('/login'), $sitemap);
+        $this->assertStringNotContainsString(url('/portal'), $sitemap);
+
+        // robots.txt restricts private routes and declares Sitemap
+        $robotsTxt = file_get_contents(public_path('robots.txt'));
+        $this->assertIsString($robotsTxt);
+        $this->assertStringContainsString('Disallow: /portal', $robotsTxt);
+        $this->assertStringContainsString('Disallow: /login', $robotsTxt);
+        $this->assertStringContainsString('Disallow: /downloads/', $robotsTxt);
+        $this->assertStringContainsString('Disallow: /media-fallback/', $robotsTxt);
+        $this->assertStringContainsString('Disallow: /architecture-map.html', $robotsTxt);
+        $this->assertStringContainsString('Sitemap: https://ztrackenergy.in/sitemap.xml', $robotsTxt);
+    }
 }

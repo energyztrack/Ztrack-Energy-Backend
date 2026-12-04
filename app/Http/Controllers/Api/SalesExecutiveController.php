@@ -905,6 +905,7 @@ class SalesExecutiveController extends Controller
             && !empty($lead->kycDocument->project_id)
             && !empty($lead->kycDocument->vendor_customer_agreement_pdf_r2_url);
 
+        $arr['site_visit_id'] = $lead->latestSiteVisit?->id;
         $arr['executive_selfie_r2_url'] = $lead->latestSiteVisit?->executive_selfie_r2_url;
         $arr['executive_selfie_map_url'] = $lead->latestSiteVisit?->location_map_url;
         $arr['location_map_url'] = $lead->latestSiteVisit?->location_map_url;

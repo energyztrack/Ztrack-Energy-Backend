@@ -189,7 +189,7 @@
                         <span x-show="quoteModal.result.calculations?.inverter_capacity" x-text="' • Inverter: ' + quoteModal.result.calculations.inverter_capacity"></span>
                     </div>
                     <div class="flex flex-wrap gap-2 pt-1">
-                        <a :href="quoteModal.result.download_url || resolveMediaUrl(quoteModal.result.pdf_r2_url)" target="_blank" rel="noopener noreferrer"
+                        <a :href="(quoteModal.result.quotation_id || quoteModal.result.quotation?.id) ? portalMediaUrl('quotation', quoteModal.result.quotation_id || quoteModal.result.quotation?.id) : (quoteModal.result.download_url || resolveMediaUrl(quoteModal.result.pdf_r2_url))" target="_blank" rel="noopener noreferrer"
                            class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold inline-flex items-center gap-1">
                             Download PDF
                         </a>
@@ -712,6 +712,11 @@ function ztrackPortal(apiToken, role, defaultTab, focusLeadId = null, focusProje
                 case 'received': return 'bg-emerald-100 text-emerald-800';
                 default: return 'bg-slate-200 text-slate-700';
             }
+        },
+
+        portalMediaUrl(type, id, inline = true) {
+            if (!type || !id) return '';
+            return '/portal/media/' + encodeURIComponent(type) + '/' + encodeURIComponent(id) + (inline ? '?inline=1' : '?inline=0');
         },
 
         resolveMediaUrl(url) {

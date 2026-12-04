@@ -2,10 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Models\Lead;
+use App\Models\Project;
+use App\Models\ProjectKycDocument;
+use App\Models\Quotation;
 use App\Models\User;
+use App\Services\R2MediaService;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
 class WebPortalTest extends TestCase
@@ -242,5 +250,151 @@ class WebPortalTest extends TestCase
             'pincode' => '201301',
             'whatsapp_location_link' => 'maps.google.com/?q=28.5355,77.3910',
         ]);
+    }
+
+    public function test_media_endpoints_require_authentication_authorization_and_revoke_access_immediately_on_logout(): void
+    {
+        Storage::fake('r2');
+        config(['filesystems.disks.r2.url' => 'https://media.ztrackenergy.test']);
+
+        $r2 = app(R2MediaService::class);
+        Storage::disk('r2')->put('quotations/ZT-TEST-001.pdf', '%PDF-1.4 fake');
+        Storage::disk('r2')->put('projects/1/kyc/aadhaar_front.jpg', 'fake-jpg-bytes');
+        Storage::disk('r2')->put('projects/1/wiring/video.mp4', 'fake-mp4-bytes');
+
+        $admin = User::where('email', 'admin@ztrackenergy.com')->firstOrFail();
+        $teleSales = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
+
+        $lead = Lead::create([
+            'reference_no' => 'ZT-LEAD-MEDIA1',
+            'consumer_name' => 'Media Guard Consumer',
+            'phone' => '9876543299',
+            'address' => 'Civil Lines, Sambhal',
+            'pincode' => '244302',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'payment_mode' => 'post_connection',
+            'source' => 'website_form',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => $teleSales->id,
+        ]);
+
+        $quotation = Quotation::create([
+            'quote_number' => 'ZT-TEST-001',
+            'lead_id' => $lead->id,
+            'created_by_user_id' => $teleSales->id,
+            'generated_stage' => 'tele_sales',
+            'capacity_kw' => 3.0,
+            'system_type' => 'On-Grid',
+            'quote_for' => 'RESIDENTIAL',
+            'state' => 'UP',
+            'rate' => 58000,
+            'base_amount' => 174000,
+            'gst_amount' => 15486,
+            'net_payable' => 189486,
+            'pdf_r2_url' => $r2->url('quotations/ZT-TEST-001.pdf'),
+        ]);
+
+        $project = Project::create([
+            'project_code' => 'ZT-PRJ-MED01',
+            'lead_id' => $lead->id,
+            'tele_sales_id' => $teleSales->id,
+            'current_stage' => 'documentation',
+            'active_team' => 'documentator',
+            'status' => 'undergoing',
+            'wiring_video_r2_url' => $r2->url('projects/1/wiring/video.mp4'),
+        ]);
+
+        $kyc = ProjectKycDocument::create([
+            'lead_id' => $lead->id,
+            'project_id' => $project->id,
+            'uploaded_by_user_id' => $admin->id,
+            'aadhaar_front_r2_url' => $r2->url('projects/1/kyc/aadhaar_front.jpg'),
+        ]);
+
+        $signedQuoteUrl = URL::temporarySignedRoute('media.download', now()->addMinutes(30), [
+            'type' => 'quotation',
+            'id' => $quotation->id,
+        ]);
+
+        // 1. Unauthenticated guests are blocked everywhere (auth runs before signature check)
+        $this->get("/portal/media/quotation/{$quotation->id}")->assertRedirect('/login');
+        $this->getJson("/portal/media/quotation/{$quotation->id}")->assertStatus(401);
+        $this->get($signedQuoteUrl)->assertRedirect('/login');
+        $this->getJson($signedQuoteUrl)->assertStatus(401);
+        $this->get("/downloads/media/quotation/{$quotation->id}")->assertRedirect('/login');
+        $this->getJson("/downloads/media/quotation/{$quotation->id}")->assertStatus(401);
+        $this->get('/media-fallback/quotations/ZT-TEST-001.pdf')->assertRedirect('/login');
+        $this->getJson('/media-fallback/quotations/ZT-TEST-001.pdf')->assertStatus(401);
+        $this->flushSession();
+
+        // 2. Tele-Sales session can view their quotation, gets 403 on unsigned URL / KYC Aadhaar / Wiring Video
+        $this->post('/login', [
+            'email' => $teleSales->email,
+            'password' => 'Ztrack@123',
+        ])->assertRedirect(route('telesales.dashboard'));
+
+        $this->get("/portal/media/quotation/{$quotation->id}?inline=1")->assertOk();
+        $this->get("/downloads/media/quotation/{$quotation->id}")->assertStatus(403); // unsigned even when logged in
+        $this->get("/portal/media/kyc_aadhaar_front/{$kyc->id}?inline=1")->assertStatus(403);
+        $this->get("/portal/media/wiring_video/{$project->id}?inline=1")->assertStatus(403);
+
+        // Logout tele-sales -> media immediately blocked again
+        $this->post('/logout')->assertRedirect(route('login'));
+        $this->app['auth']->forgetGuards();
+        $this->get("/portal/media/quotation/{$quotation->id}?inline=1")->assertRedirect('/login');
+        $this->flushSession();
+
+        // 3. Admin session succeeds with strict no-store cache headers, revoked on POST /logout
+        $this->post('/login', [
+            'email' => $admin->email,
+            'password' => 'Admin@12345',
+        ])->assertRedirect(route('admin.dashboard'));
+
+        $webToken = (string) session('ztrack_api_token');
+        $this->assertNotNull(PersonalAccessToken::findToken($webToken));
+
+        $portalRes = $this->get("/portal/media/kyc_aadhaar_front/{$kyc->id}?inline=1")->assertOk();
+        $cacheControl = strtolower((string) $portalRes->headers->get('Cache-Control'));
+        $this->assertStringContainsString('no-store', $cacheControl);
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertSame('no-cache', strtolower((string) $portalRes->headers->get('Pragma')));
+
+        $this->get($signedQuoteUrl)->assertOk();
+
+        $this->post('/logout')->assertRedirect(route('login'));
+        $this->app['auth']->forgetGuards();
+
+        $this->assertNull(PersonalAccessToken::findToken($webToken));
+        $this->get("/portal/media/kyc_aadhaar_front/{$kyc->id}?inline=1")->assertRedirect('/login');
+        $this->get($signedQuoteUrl)->assertRedirect('/login');
+        $this->withHeaders([
+            'Accept' => 'application/json',
+            'Authorization' => 'Bearer ' . $webToken,
+        ])->get($signedQuoteUrl)->assertStatus(401);
+
+        // 4. Mobile API Sanctum Bearer token works while logged in and revokes on POST /api/logout
+        $apiLogin = $this->postJson('/api/login', [
+            'email' => $admin->email,
+            'password' => 'Admin@12345',
+            'device_name' => 'pixel_test',
+        ])->assertOk();
+        $mobileToken = (string) $apiLogin->json('data.token');
+        $this->assertNotEmpty($mobileToken);
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $mobileToken])
+            ->get($signedQuoteUrl)
+            ->assertOk();
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $mobileToken])
+            ->postJson('/api/logout')
+            ->assertOk();
+        $this->app['auth']->forgetGuards();
+
+        $this->withHeaders([
+            'Accept' => 'application/json',
+            'Authorization' => 'Bearer ' . $mobileToken,
+        ])->get($signedQuoteUrl)->assertStatus(401);
     }
 }

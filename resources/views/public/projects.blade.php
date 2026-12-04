@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'Solar Projects & Case Studies — Ztrack Energy Private Limited')
+@section('meta_description', 'Explore commissioned residential, commercial, industrial, and RWA rooftop solar installations engineered by Ztrack Energy across Moradabad, Sambhal, Noida, Ghaziabad, Amroha, and Delhi NCR.')
+@section('meta_keywords', 'Ztrack Energy solar projects, rooftop solar case studies Western UP, Sambhal solar installation, Moradabad commercial solar, Delhi NCR solar portfolio')
 
 @section('content')
     <div x-data="ztrackProjectsFilter()">

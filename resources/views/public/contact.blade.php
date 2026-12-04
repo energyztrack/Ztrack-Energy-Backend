@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'Contact & Free Solar Site Survey — Ztrack Energy Private Limited')
+@section('meta_description', 'Book a free rooftop solar technical survey with Ztrack Energy Private Limited. Call +91 9411226000 or submit your electricity bill & pincode for Delhi NCR, Sambhal, Moradabad & UP.')
+@section('meta_keywords', 'contact Ztrack Energy, free solar site survey, book rooftop solar inspection Sambhal Moradabad Delhi NCR')
 
 @section('content')
     <!-- Page Hero -->

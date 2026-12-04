@@ -316,8 +316,17 @@ class AdminController extends Controller
                 'missing_proofs_count' => count($project->missingProofCodes()),
             ],
             'media_summary' => [
+                'site_assessment_form_id' => $project->siteAssessmentForm?->id,
                 'site_assessment_pdf_r2_url' => $project->siteAssessmentForm?->assessment_pdf_r2_url,
                 'discrepancy_pdfs' => $project->discrepancies->pluck('discrepancy_pdf_r2_url')->filter()->values(),
+                'discrepancy_items' => $project->discrepancies
+                    ->filter(fn ($d) => !empty($d->discrepancy_pdf_r2_url))
+                    ->map(fn ($d) => [
+                        'id' => $d->id,
+                        'url' => $d->discrepancy_pdf_r2_url,
+                        'download_url' => $this->r2->signedDownloadUrl('discrepancy', $d->id),
+                    ])->values(),
+                'executive_selfie_visit_id' => $project->lead?->siteVisits?->last()?->id,
                 'executive_selfie_r2_url' => $project->lead?->siteVisits?->last()?->executive_selfie_r2_url,
                 'executive_selfie_map_url' => $project->lead?->siteVisits?->last()?->location_map_url,
                 'kyc_documents' => $project->kycDocuments,

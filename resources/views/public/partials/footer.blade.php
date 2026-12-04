@@ -29,10 +29,11 @@
                 <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Explore</h3>
                 <ul class="space-y-2.5 text-sm text-[#CBD5E1]">
                     <li><a href="{{ route('public.inquiry') }}" class="hover:text-white transition">Home</a></li>
-                    <li><a href="{{ route('public.inquiry') }}#calculator-section" class="hover:text-white transition">Savings Calculator</a></li>
-                    <li><a href="{{ route('public.inquiry') }}#how-it-works" class="hover:text-white transition">How It Works</a></li>
+                    <li><a href="{{ route('public.calculator') }}" class="hover:text-white transition">Savings Calculator</a></li>
+                    <li><a href="{{ route('public.subsidy') }}" class="hover:text-white transition">PM Surya Ghar Subsidy</a></li>
                     <li><a href="{{ route('public.services') }}" class="hover:text-white transition">Services</a></li>
                     <li><a href="{{ route('public.projects') }}" class="hover:text-white transition">Projects</a></li>
+                    <li><a href="{{ route('public.faq') }}" class="hover:text-white transition">FAQ</a></li>
                     <li><a href="{{ route('public.about') }}" class="hover:text-white transition">About Us</a></li>
                     <li><a href="{{ route('public.contact') }}" class="hover:text-white transition">Contact</a></li>
                 </ul>
@@ -40,14 +41,14 @@
 
             <!-- Solar Solutions -->
             <div class="lg:col-span-3 space-y-3">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Solar Solutions</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Solutions &amp; Regions</h3>
                 <ul class="space-y-2.5 text-sm text-[#CBD5E1]">
                     <li><a href="{{ route('public.services') }}#residential" class="hover:text-white transition">Residential Rooftop (1–10 kW)</a></li>
                     <li><a href="{{ route('public.services') }}#commercial" class="hover:text-white transition">Commercial &amp; Industrial Solar</a></li>
                     <li><a href="{{ route('public.services') }}#hybrid" class="hover:text-white transition">Smart Hybrid &amp; Battery Backup</a></li>
                     <li><a href="{{ route('public.services') }}#financing" class="hover:text-white transition">Bank Loan &amp; JanSamarth Desk</a></li>
-                    <li><a href="{{ route('public.services') }}#net-metering" class="hover:text-white transition">DISCOM Net-Metering &amp; Subsidy</a></li>
-                    <li><a href="{{ route('public.services') }}#maintenance" class="hover:text-white transition">Preventive O&amp;M Support</a></li>
+                    <li><a href="{{ route('public.location.sambhal') }}" class="hover:text-white transition">Solar EPC: Sambhal &amp; Moradabad</a></li>
+                    <li><a href="{{ route('public.location.delhi') }}" class="hover:text-white transition">Solar EPC: Delhi NCR</a></li>
                 </ul>
             </div>
 
@@ -89,7 +90,11 @@
     <div class="border-t border-[#1E293B] bg-[#0B1120]">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#94A3B8]">
             <div>&copy; {{ date('Y') }} ZTRACK ENERGY PRIVATE LIMITED. All rights reserved.</div>
-            <div>Serving Delhi NCR, Sambhal, Moradabad, Amroha, Rampur, Ghaziabad, Noida &amp; Western UP</div>
+            <div class="flex flex-wrap items-center gap-4">
+                <a href="{{ route('public.privacy') }}" class="hover:text-white transition">Privacy Policy</a>
+                <a href="{{ route('public.terms') }}" class="hover:text-white transition">Terms &amp; Conditions</a>
+                <span class="hidden md:inline text-[#64748B]">Serving Delhi NCR, Sambhal, Moradabad &amp; Western UP</span>
+            </div>
         </div>
     </div>
 </footer>

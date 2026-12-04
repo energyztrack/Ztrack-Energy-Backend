@@ -164,7 +164,7 @@
                                 <span x-show="!docDetailPage.project.security_cheques?.state_subsidy_security_cheque?.photo_r2_url" class="text-slate-400">Not uploaded</span>
                             </div>
                             <template x-if="docDetailPage.project.security_cheques?.state_subsidy_security_cheque?.photo_r2_url">
-                                <img :src="resolveMediaUrl(docDetailPage.project.security_cheques.state_subsidy_security_cheque.photo_r2_url)" alt="State Security Cheque" loading="lazy" decoding="async" class="w-full h-28 object-cover rounded-lg border border-slate-200 bg-slate-200">
+                                <img :src="portalMediaUrl('proof', docDetailPage.project.security_cheques.state_subsidy_security_cheque.id)" alt="State Security Cheque" loading="lazy" decoding="async" class="w-full h-28 object-cover rounded-lg border border-slate-200 bg-slate-200">
                             </template>
                         </div>
                         <div class="p-2.5 rounded-xl bg-slate-50 border space-y-2">
@@ -179,7 +179,7 @@
                                 <span x-show="!docDetailPage.project.security_cheques?.central_subsidy_security_cheque?.photo_r2_url" class="text-slate-400">Not uploaded</span>
                             </div>
                             <template x-if="docDetailPage.project.security_cheques?.central_subsidy_security_cheque?.photo_r2_url">
-                                <img :src="resolveMediaUrl(docDetailPage.project.security_cheques.central_subsidy_security_cheque.photo_r2_url)" alt="Central Security Cheque" loading="lazy" decoding="async" class="w-full h-28 object-cover rounded-lg border border-slate-200 bg-slate-200">
+                                <img :src="portalMediaUrl('proof', docDetailPage.project.security_cheques.central_subsidy_security_cheque.id)" alt="Central Security Cheque" loading="lazy" decoding="async" class="w-full h-28 object-cover rounded-lg border border-slate-200 bg-slate-200">
                             </template>
                         </div>
                     </div>
@@ -190,8 +190,8 @@
                     <div class="grid grid-cols-2 gap-2.5 max-h-64 overflow-y-auto">
                         <template x-for="ep in (docDetailPage.project.earthing_pit_connection_photos || [])" :key="ep.id">
                             <div class="p-1.5 rounded-xl bg-slate-50 border space-y-1">
-                                <a :href="ep.download_url || resolveMediaUrl(ep.photo_r2_url)" target="_blank" class="block hover:opacity-90 transition">
-                                    <img :src="resolveMediaUrl(ep.photo_r2_url)" :alt="ep.proof_code" loading="lazy" decoding="async" class="w-full h-20 object-cover rounded-lg bg-slate-200">
+                                <a :href="portalMediaUrl('proof', ep.id)" target="_blank" class="block hover:opacity-90 transition">
+                                    <img :src="portalMediaUrl('proof', ep.id)" :alt="ep.proof_code" loading="lazy" decoding="async" class="w-full h-20 object-cover rounded-lg bg-slate-200">
                                 </a>
                                 <div class="font-mono font-semibold text-[10px] text-blue-700 truncate" x-text="ep.proof_code"></div>
                             </div>
@@ -211,10 +211,10 @@
                                 </p>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
-                                <a :href="docDetailPage.project.wiring_video_download_url || resolveMediaUrl(docDetailPage.project.wiring_video_r2_url)" target="_blank" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
+                                <a :href="portalMediaUrl('wiring_video', docDetailPage.project.id, false)" target="_blank" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
                             </div>
                         </div>
-                        <video controls playsinline preload="metadata" class="w-full max-h-72 rounded-xl bg-black border border-slate-200" :src="resolveMediaUrl(docDetailPage.project.wiring_video_r2_url)"></video>
+                        <video controls playsinline preload="metadata" class="w-full max-h-72 rounded-xl bg-black border border-slate-200" :src="portalMediaUrl('wiring_video', docDetailPage.project.id)"></video>
                     </div>
                 </template>
             </div>
@@ -244,7 +244,7 @@
                                     <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <template x-if="item.equipment_photo_r2_url">
-                                                <img :src="resolveMediaUrl(item.equipment_photo_r2_url)" :alt="item.serial_number" loading="lazy" decoding="async" class="w-10 h-10 object-cover rounded-lg border bg-slate-200 flex-shrink-0">
+                                                <img :src="portalMediaUrl('equipment_serial', item.id)" :alt="item.serial_number" loading="lazy" decoding="async" class="w-10 h-10 object-cover rounded-lg border bg-slate-200 flex-shrink-0">
                                             </template>
                                             <div class="min-w-0">
                                                 <div class="font-mono font-bold text-slate-900 truncate" x-text="item.serial_number"></div>
@@ -254,7 +254,7 @@
                                         <div class="flex items-center gap-1 flex-shrink-0">
                                             <button type="button" @click="copyText(item.serial_number, 'Serial copied')" class="px-2 py-1 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100">Copy</button>
                                             <template x-if="item.equipment_photo_r2_url">
-                                                <a :href="item.download_url || resolveMediaUrl(item.equipment_photo_r2_url)" target="_blank" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold">Photo</a>
+                                                <a :href="portalMediaUrl('equipment_serial', item.id)" target="_blank" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-bold">Photo</a>
                                             </template>
                                         </div>
                                     </div>
@@ -280,18 +280,18 @@
                         </div>
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                             <template x-for="seImg in [
-                                {k:'af', label:'Aadhaar Front', url: docDetailPage.project.sales_executive_files.aadhaar_front_r2_url, dl: docDetailPage.project.sales_executive_files.aadhaar_front_download_url},
-                                {k:'ab', label:'Aadhaar Back', url: docDetailPage.project.sales_executive_files.aadhaar_back_r2_url, dl: docDetailPage.project.sales_executive_files.aadhaar_back_download_url},
-                                {k:'pf', label:'PAN Front', url: docDetailPage.project.sales_executive_files.pan_front_r2_url, dl: docDetailPage.project.sales_executive_files.pan_front_download_url},
-                                {k:'cc', label:'Cancelled Cheque', url: docDetailPage.project.sales_executive_files.cancelled_cheque_image_r2_url, dl: docDetailPage.project.sales_executive_files.cancelled_cheque_download_url},
-                                {k:'site', label:'Site Image', url: docDetailPage.project.sales_executive_files.installation_site_image_r2_url, dl: docDetailPage.project.sales_executive_files.installation_site_download_url},
-                                {k:'csig', label:'Consumer Signature', url: docDetailPage.project.sales_executive_files.consumer_signature_image_r2_url, dl: docDetailPage.project.sales_executive_files.consumer_signature_download_url},
-                                {k:'selfie', label:'Executive Selfie', url: docDetailPage.project.sales_executive_files.executive_selfie_r2_url, dl: docDetailPage.project.sales_executive_files.executive_selfie_download_url},
-                                {k:'dsig', label:'Dev Done By Sign', url: docDetailPage.project.sales_executive_files.dev_done_by_sign_r2_url, dl: docDetailPage.project.sales_executive_files.dev_done_by_sign_download_url}
+                                {k:'af', type:'kyc_aadhaar_front', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'Aadhaar Front', url: docDetailPage.project.sales_executive_files.aadhaar_front_r2_url, dl: docDetailPage.project.sales_executive_files.aadhaar_front_download_url},
+                                {k:'ab', type:'kyc_aadhaar_back', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'Aadhaar Back', url: docDetailPage.project.sales_executive_files.aadhaar_back_r2_url, dl: docDetailPage.project.sales_executive_files.aadhaar_back_download_url},
+                                {k:'pf', type:'kyc_pan_front', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'PAN Front', url: docDetailPage.project.sales_executive_files.pan_front_r2_url, dl: docDetailPage.project.sales_executive_files.pan_front_download_url},
+                                {k:'cc', type:'kyc_cancelled_cheque', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'Cancelled Cheque', url: docDetailPage.project.sales_executive_files.cancelled_cheque_image_r2_url, dl: docDetailPage.project.sales_executive_files.cancelled_cheque_download_url},
+                                {k:'site', type:'kyc_site_image', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'Site Image', url: docDetailPage.project.sales_executive_files.installation_site_image_r2_url, dl: docDetailPage.project.sales_executive_files.installation_site_download_url},
+                                {k:'csig', type:'kyc_signature', recId: docDetailPage.project.sales_executive_files.kyc_document_id, label:'Consumer Signature', url: docDetailPage.project.sales_executive_files.consumer_signature_image_r2_url, dl: docDetailPage.project.sales_executive_files.consumer_signature_download_url},
+                                {k:'selfie', type:'visit_selfie', recId: docDetailPage.project.sales_executive_files.site_visit_id, label:'Executive Selfie', url: docDetailPage.project.sales_executive_files.executive_selfie_r2_url, dl: docDetailPage.project.sales_executive_files.executive_selfie_download_url},
+                                {k:'dsig', type:'assessment_dev_sign', recId: docDetailPage.project.sales_executive_files.site_assessment_id, label:'Dev Done By Sign', url: docDetailPage.project.sales_executive_files.dev_done_by_sign_r2_url, dl: docDetailPage.project.sales_executive_files.dev_done_by_sign_download_url}
                             ].filter(x => Boolean(x.url))" :key="seImg.k">
                                 <div class="p-1.5 rounded-xl bg-slate-50 border space-y-1">
-                                    <a :href="seImg.dl || resolveMediaUrl(seImg.url)" target="_blank" class="block hover:opacity-90">
-                                        <img :src="resolveMediaUrl(seImg.url)" :alt="seImg.label" loading="lazy" decoding="async" class="w-full h-20 object-cover rounded-lg bg-slate-200">
+                                    <a :href="seImg.recId ? portalMediaUrl(seImg.type, seImg.recId) : (seImg.dl || resolveMediaUrl(seImg.url))" target="_blank" class="block hover:opacity-90">
+                                        <img :src="seImg.recId ? portalMediaUrl(seImg.type, seImg.recId) : (seImg.dl || resolveMediaUrl(seImg.url))" :alt="seImg.label" loading="lazy" decoding="async" class="w-full h-20 object-cover rounded-lg bg-slate-200">
                                     </a>
                                     <div class="font-semibold text-slate-700 truncate" x-text="seImg.label"></div>
                                 </div>
@@ -445,7 +445,7 @@
                 <!-- Project-Tagged Compliance PDF Banner + Installer Cheques -->
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                     <template x-if="p.tagged_compliance_pdf?.url || p.kyc_documents?.documentator_compiled_pdf_r2_url">
-                        <a :href="p.tagged_compliance_pdf?.download_url || resolveMediaUrl(p.tagged_compliance_pdf?.url || p.kyc_documents?.documentator_compiled_pdf_r2_url)"
+                        <a :href="p.kyc_documents?.id ? portalMediaUrl('documentator_compiled', p.kyc_documents.id) : (p.tagged_compliance_pdf?.download_url || resolveMediaUrl(p.tagged_compliance_pdf?.url || p.kyc_documents?.documentator_compiled_pdf_r2_url))"
                            target="_blank"
                            class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 font-bold hover:bg-amber-100">
                             <span x-text="p.tagged_compliance_pdf?.label || ('[' + p.project_code + '] ' + (p.lead?.consumer_name || 'Consumer') + ' — Compliance Document.pdf')"></span>
@@ -454,7 +454,7 @@
                     </template>
                     <template x-for="pr in (p.installer_proofs || [])" :key="pr.id">
                         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-semibold">
-                            <a :href="resolveMediaUrl(pr.photo_r2_url)" target="_blank" class="underline" x-text="pr.proof_code"></a>
+                            <a :href="portalMediaUrl('proof', pr.id)" target="_blank" class="underline" x-text="pr.proof_code"></a>
                         </div>
                     </template>
                 </div>

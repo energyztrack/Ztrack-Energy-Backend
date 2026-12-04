@@ -512,7 +512,7 @@
                         <td class="p-3 text-xs" x-text="q.generated_stage"></td>
                         <td class="p-3 text-xs font-bold" x-text="q.capacity_kw + ' kW'"></td>
                         <td class="p-3 font-semibold" x-text="'Rs. ' + q.net_payable"></td>
-                        <td class="p-3"><a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-xs text-amber-600 underline">Download PDF</a></td>
+                        <td class="p-3"><a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-xs text-amber-600 underline">Download PDF</a></td>
                         <td class="p-3">
                             <button x-show="isPortalAdmin()" @click="startEdit('adminQuote:' + q.id, '/api/quotations/' + q.id, quotationEditFields(), normalizeQuoteRecord(q), () => loadQuotations(pagination.quotations.current_page), 'PUT', 'Edit Quotation (' + q.quote_number + ')')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
                         </td>
@@ -538,15 +538,15 @@
                         <td class="p-3 text-xs font-mono" x-text="doc.project ? doc.project.project_code + ' - ' + (doc.lead?.consumer_name || '') : '-'"></td>
                         <td class="p-3 text-xs" x-text="doc.verification_status"></td>
                         <td class="p-3 text-xs space-x-2">
-                            <template x-if="doc.aadhaar_front_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_front_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar F</a></template>
-                            <template x-if="doc.aadhaar_back_r2_url"><a :href="resolveMediaUrl(doc.aadhaar_back_r2_url)" target="_blank" class="text-amber-600 underline">Aadhaar B</a></template>
-                            <template x-if="doc.pan_front_r2_url"><a :href="resolveMediaUrl(doc.pan_front_r2_url)" target="_blank" class="text-amber-600 underline">PAN</a></template>
-                            <template x-if="doc.cancelled_cheque_image_r2_url"><a :href="resolveMediaUrl(doc.cancelled_cheque_image_r2_url)" target="_blank" class="text-amber-600 underline">Cheque</a></template>
-                            <template x-if="doc.electricity_bill_pdf_r2_url"><a :href="resolveMediaUrl(doc.electricity_bill_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Bill</a></template>
-                            <template x-if="doc.vendor_customer_agreement_pdf_r2_url"><a :href="resolveMediaUrl(doc.vendor_customer_agreement_pdf_r2_url)" target="_blank" class="text-amber-600 underline">Agreement</a></template>
-                            <template x-if="doc.installation_site_image_r2_url"><a :href="resolveMediaUrl(doc.installation_site_image_r2_url)" target="_blank" class="text-amber-600 underline">Site</a></template>
-                            <template x-if="doc.consumer_signature_image_r2_url"><a :href="resolveMediaUrl(doc.consumer_signature_image_r2_url)" target="_blank" class="text-amber-600 underline">Sign</a></template>
-                            <template x-if="doc.documentator_compiled_pdf_r2_url"><a :href="resolveMediaUrl(doc.documentator_compiled_pdf_r2_url)" target="_blank" class="text-emerald-700 font-bold underline">Compiled PDF</a></template>
+                            <template x-if="doc.aadhaar_front_r2_url"><a :href="portalMediaUrl('kyc_aadhaar_front', doc.id)" target="_blank" class="text-amber-600 underline">Aadhaar F</a></template>
+                            <template x-if="doc.aadhaar_back_r2_url"><a :href="portalMediaUrl('kyc_aadhaar_back', doc.id)" target="_blank" class="text-amber-600 underline">Aadhaar B</a></template>
+                            <template x-if="doc.pan_front_r2_url"><a :href="portalMediaUrl('kyc_pan_front', doc.id)" target="_blank" class="text-amber-600 underline">PAN</a></template>
+                            <template x-if="doc.cancelled_cheque_image_r2_url"><a :href="portalMediaUrl('kyc_cancelled_cheque', doc.id)" target="_blank" class="text-amber-600 underline">Cheque</a></template>
+                            <template x-if="doc.electricity_bill_pdf_r2_url"><a :href="portalMediaUrl('kyc_electricity_bill', doc.id)" target="_blank" class="text-amber-600 underline">Bill</a></template>
+                            <template x-if="doc.vendor_customer_agreement_pdf_r2_url"><a :href="portalMediaUrl('kyc_agreement', doc.id)" target="_blank" class="text-amber-600 underline">Agreement</a></template>
+                            <template x-if="doc.installation_site_image_r2_url"><a :href="portalMediaUrl('kyc_site_image', doc.id)" target="_blank" class="text-amber-600 underline">Site</a></template>
+                            <template x-if="doc.consumer_signature_image_r2_url"><a :href="portalMediaUrl('kyc_signature', doc.id)" target="_blank" class="text-amber-600 underline">Sign</a></template>
+                            <template x-if="doc.documentator_compiled_pdf_r2_url"><a :href="portalMediaUrl('documentator_compiled', doc.id)" target="_blank" class="text-emerald-700 font-bold underline">Compiled PDF</a></template>
                             <template x-if="doc.location_map_url">
                                 <a :href="doc.location_map_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
                             </template>
@@ -862,7 +862,7 @@
                                     <span class="text-slate-600 ml-2" x-text="q.capacity_kw + ' kW • Rate Rs. ' + q.rate + ' • Net Rs. ' + q.net_payable"></span>
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    <a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="px-2 py-1 rounded bg-amber-100 text-amber-900 font-semibold">PDF</a>
+                                    <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="px-2 py-1 rounded bg-amber-100 text-amber-900 font-semibold">PDF</a>
                                     <button x-show="(projectDetailModal.perms?.quotation_ids || []).includes(q.id)" @click="startEdit('projQuote:' + q.id, '/api/quotations/' + q.id, quotationEditFields(), normalizeQuoteRecord(q), () => openAdminProject(projectDetailModal.project.id), 'PUT', 'Edit Quotation (' + q.quote_number + ')')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
                                 </div>
                             </div>
@@ -881,7 +881,7 @@
                         <div class="font-bold text-slate-800">Site Assessment Form</div>
                         <div class="flex items-center gap-2">
                             <template x-if="projectDetailModal.media?.site_assessment_pdf_r2_url">
-                                <a :href="resolveMediaUrl(projectDetailModal.media.site_assessment_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold">Assessment PDF</a>
+                                <a :href="(projectDetailModal.project?.site_assessment_form?.id || projectDetailModal.media?.site_assessment_form_id) ? portalMediaUrl('site_assessment', projectDetailModal.project?.site_assessment_form?.id || projectDetailModal.media?.site_assessment_form_id) : resolveMediaUrl(projectDetailModal.media.site_assessment_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-bold">Assessment PDF</a>
                             </template>
                             <button x-show="projectDetailModal.perms?.site_assessment" @click="startEdit('projAssessment', '/api/site-assessments/' + projectDetailModal.project.site_assessment_form.id, assessmentEditFields(), flattenAssessmentRecord(projectDetailModal.project.site_assessment_form, projectDetailModal.project.lead), () => openAdminProject(projectDetailModal.project.id), 'PUT', 'Edit Site Assessment Form')" class="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 text-xs font-semibold hover:bg-indigo-50">Edit Details</button>
                         </div>
@@ -902,28 +902,28 @@
                 <template x-if="canViewConsumerLocationLink() && projectDetailModal.project?.lead?.whatsapp_location_link">
                     <a :href="resolveLocationUrl(projectDetailModal.project.lead.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 font-bold hover:bg-blue-100">Open Location Link</a>
                 </template>
-                <template x-for="(dUrl, idx) in (projectDetailModal.media?.discrepancy_pdfs || [])" :key="idx">
-                    <a :href="resolveMediaUrl(dUrl)" target="_blank" class="px-2.5 py-1 rounded bg-red-100 text-red-800 font-bold">Discrepancy PDF</a>
+                <template x-for="(dItem, idx) in (projectDetailModal.media?.discrepancy_items || [])" :key="dItem.id || idx">
+                    <a :href="dItem.id ? portalMediaUrl('discrepancy', dItem.id) : (dItem.download_url || resolveMediaUrl(dItem.url))" target="_blank" class="px-2.5 py-1 rounded bg-red-100 text-red-800 font-bold">Discrepancy PDF</a>
                 </template>
                 <template x-if="projectDetailModal.media?.kyc_documents?.documentator_compiled_pdf_r2_url">
-                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.documentator_compiled_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-bold">Compiled Compliance PDF</a>
+                    <a :href="portalMediaUrl('documentator_compiled', projectDetailModal.media.kyc_documents.id)" target="_blank" class="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-bold">Compiled Compliance PDF</a>
                 </template>
                 <template x-if="projectDetailModal.media?.kyc_documents?.notary_document_pdf_r2_url">
-                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.notary_document_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Notary PDF</a>
+                    <a :href="portalMediaUrl('notary', projectDetailModal.media.kyc_documents.id)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Notary PDF</a>
                 </template>
                 <template x-if="projectDetailModal.media?.kyc_documents?.electricity_bill_pdf_r2_url">
-                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.electricity_bill_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Electricity Bill</a>
+                    <a :href="portalMediaUrl('kyc_electricity_bill', projectDetailModal.media.kyc_documents.id)" target="_blank" class="px-2.5 py-1 rounded bg-slate-100 text-slate-800 font-bold">Electricity Bill</a>
                 </template>
                 <template x-if="projectDetailModal.media?.kyc_documents?.vendor_customer_agreement_pdf_r2_url">
-                    <a :href="resolveMediaUrl(projectDetailModal.media.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-blue-100 text-blue-800 font-bold">Vendor Agreement</a>
+                    <a :href="portalMediaUrl('kyc_agreement', projectDetailModal.media.kyc_documents.id)" target="_blank" class="px-2.5 py-1 rounded bg-blue-100 text-blue-800 font-bold">Vendor Agreement</a>
                 </template>
             </div>
             <template x-if="projectDetailModal.media?.executive_selfie_r2_url">
                 <div>
                     <div class="font-bold text-slate-700 mb-2">Sales Executive GPS Selfie</div>
                     <div class="rounded-xl border border-slate-200 p-2 bg-slate-50 flex items-center gap-3">
-                        <a :href="resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" target="_blank" class="flex-shrink-0">
-                            <img :src="resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" alt="Executive Selfie" loading="lazy" decoding="async" class="w-24 h-20 object-cover rounded-lg bg-slate-200">
+                        <a :href="projectDetailModal.media?.executive_selfie_visit_id ? portalMediaUrl('visit_selfie', projectDetailModal.media.executive_selfie_visit_id) : resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" target="_blank" class="flex-shrink-0">
+                            <img :src="projectDetailModal.media?.executive_selfie_visit_id ? portalMediaUrl('visit_selfie', projectDetailModal.media.executive_selfie_visit_id) : resolveMediaUrl(projectDetailModal.media.executive_selfie_r2_url)" alt="Executive Selfie" loading="lazy" decoding="async" class="w-24 h-20 object-cover rounded-lg bg-slate-200">
                         </a>
                         <div class="space-y-1.5">
                             <div class="font-semibold text-slate-800">Site Visit Selfie</div>
@@ -948,16 +948,16 @@
                     @include('portal.partials.edit_form', ['kindExpr' => "'projDocs'"])
                     <div x-show="projectDetailModal.media?.kyc_documents" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-2">
                         <template x-for="item in [
-                            {key: 'aadhaar_front', label: 'Aadhaar Front', url: projectDetailModal.media?.kyc_documents?.aadhaar_front_r2_url},
-                            {key: 'aadhaar_back', label: 'Aadhaar Back', url: projectDetailModal.media?.kyc_documents?.aadhaar_back_r2_url},
-                            {key: 'pan_front', label: 'PAN Front', url: projectDetailModal.media?.kyc_documents?.pan_front_r2_url},
-                            {key: 'cancelled_cheque_image', label: 'Cancelled Cheque', url: projectDetailModal.media?.kyc_documents?.cancelled_cheque_image_r2_url},
-                            {key: 'installation_site_image', label: 'Installation Site', url: projectDetailModal.media?.kyc_documents?.installation_site_image_r2_url},
-                            {key: 'consumer_signature_image', label: 'Consumer Sign', url: projectDetailModal.media?.kyc_documents?.consumer_signature_image_r2_url}
+                            {key: 'aadhaar_front', type: 'kyc_aadhaar_front', label: 'Aadhaar Front', url: projectDetailModal.media?.kyc_documents?.aadhaar_front_r2_url},
+                            {key: 'aadhaar_back', type: 'kyc_aadhaar_back', label: 'Aadhaar Back', url: projectDetailModal.media?.kyc_documents?.aadhaar_back_r2_url},
+                            {key: 'pan_front', type: 'kyc_pan_front', label: 'PAN Front', url: projectDetailModal.media?.kyc_documents?.pan_front_r2_url},
+                            {key: 'cancelled_cheque_image', type: 'kyc_cancelled_cheque', label: 'Cancelled Cheque', url: projectDetailModal.media?.kyc_documents?.cancelled_cheque_image_r2_url},
+                            {key: 'installation_site_image', type: 'kyc_site_image', label: 'Installation Site', url: projectDetailModal.media?.kyc_documents?.installation_site_image_r2_url},
+                            {key: 'consumer_signature_image', type: 'kyc_signature', label: 'Consumer Sign', url: projectDetailModal.media?.kyc_documents?.consumer_signature_image_r2_url}
                         ].filter(i => Boolean(i.url))" :key="item.key">
                             <div class="rounded-xl border border-slate-200 p-1.5 bg-slate-50 space-y-1">
-                                <a :href="resolveMediaUrl(item.url)" target="_blank" class="block hover:opacity-90 transition">
-                                    <img :src="resolveMediaUrl(item.url)" :alt="item.label" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                                <a :href="projectDetailModal.media?.kyc_documents?.id ? portalMediaUrl(item.type, projectDetailModal.media.kyc_documents.id) : resolveMediaUrl(item.url)" target="_blank" class="block hover:opacity-90 transition">
+                                    <img :src="projectDetailModal.media?.kyc_documents?.id ? portalMediaUrl(item.type, projectDetailModal.media.kyc_documents.id) : resolveMediaUrl(item.url)" :alt="item.label" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
                                 </a>
                                 <div class="text-[10px] font-semibold text-slate-700 truncate" x-text="item.label"></div>
                                 <template x-if="projectDetailModal.media?.kyc_documents?.artifact_locations_json?.[item.key]?.location_map_url || projectDetailModal.media?.kyc_documents?.location_map_url">
@@ -984,8 +984,8 @@
                                     <template x-for="sr in group.items" :key="sr.id">
                                         <div class="rounded-xl border border-slate-200 p-2 bg-white space-y-1">
                                             <template x-if="sr.equipment_photo_r2_url">
-                                                <a :href="resolveMediaUrl(sr.equipment_photo_r2_url)" target="_blank" class="block hover:opacity-90 transition">
-                                                    <img :src="resolveMediaUrl(sr.equipment_photo_r2_url)" :alt="sr.serial_number" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                                                <a :href="portalMediaUrl('equipment_serial', sr.id)" target="_blank" class="block hover:opacity-90 transition">
+                                                    <img :src="portalMediaUrl('equipment_serial', sr.id)" :alt="sr.serial_number" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
                                                 </a>
                                             </template>
                                             <div class="flex items-center justify-between gap-1">
@@ -1038,10 +1038,10 @@
                             <template x-if="projectDetailModal.media?.wiring_video_location_map_url">
                                 <a :href="projectDetailModal.media.wiring_video_location_map_url" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100">Open Location Link</a>
                             </template>
-                            <a :href="projectDetailModal.media.wiring_video_download_url || resolveMediaUrl(projectDetailModal.media.wiring_video_r2_url)" target="_blank" class="px-2.5 py-1 rounded bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
+                            <a :href="portalMediaUrl('wiring_video', projectDetailModal.project.id, false)" target="_blank" class="px-2.5 py-1 rounded bg-slate-900 text-white font-bold hover:bg-slate-800">Download Video</a>
                         </div>
                     </div>
-                    <video controls playsinline preload="metadata" class="w-full max-h-64 rounded-xl bg-black border border-slate-300" :src="resolveMediaUrl(projectDetailModal.media.wiring_video_r2_url)"></video>
+                    <video controls playsinline preload="metadata" class="w-full max-h-64 rounded-xl bg-black border border-slate-300" :src="portalMediaUrl('wiring_video', projectDetailModal.project.id)"></video>
                     <div class="text-[11px] text-slate-600" x-show="projectDetailModal.media?.wiring_video_captured_at">
                         Captured At: <strong x-text="formatDate(projectDetailModal.media.wiring_video_captured_at)"></strong>
                         <span x-show="projectDetailModal.media?.wiring_video_lat !== null && projectDetailModal.media?.wiring_video_lng !== null"
@@ -1064,8 +1064,8 @@
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <template x-for="pr in (projectDetailModal.media?.installer_proofs || [])" :key="pr.id">
                         <div class="rounded-xl border border-slate-200 p-1.5 bg-slate-50 space-y-1">
-                            <a :href="resolveMediaUrl(pr.photo_r2_url)" target="_blank" class="block hover:opacity-90 transition">
-                                <img :src="resolveMediaUrl(pr.photo_r2_url)" :alt="pr.proof_code" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
+                            <a :href="portalMediaUrl('proof', pr.id)" target="_blank" class="block hover:opacity-90 transition">
+                                <img :src="portalMediaUrl('proof', pr.id)" :alt="pr.proof_code" loading="lazy" decoding="async" class="w-full h-24 object-cover rounded-lg bg-slate-200">
                             </a>
                             <div class="text-[10px] font-mono font-semibold text-slate-700 truncate" x-text="pr.proof_code"></div>
                             <template x-if="pr.location_map_url">

@@ -228,7 +228,7 @@
                                     <template x-for="q in (managerDetailPage.data.quotations || [])" :key="q.id">
                                         <div class="flex items-center justify-between bg-slate-50 border rounded-lg px-2.5 py-1.5">
                                             <span x-text="q.quote_number + ' • ' + q.capacity_kw + ' kW • Rs. ' + q.net_payable"></span>
-                                            <a :href="q.download_url || resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-amber-800 font-bold underline">PDF</a>
+                                            <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-amber-800 font-bold underline">PDF</a>
                                         </div>
                                     </template>
                                 </div>

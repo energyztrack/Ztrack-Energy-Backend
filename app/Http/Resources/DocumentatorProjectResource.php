@@ -168,6 +168,9 @@ class DocumentatorProjectResource extends JsonResource
             ],
 
             'sales_executive_files' => ($kyc || $assessment || $lead?->latestSiteVisit) ? [
+                'site_visit_id' => $lead?->latestSiteVisit?->id,
+                'site_assessment_id' => $assessment?->id,
+                'kyc_document_id' => $kyc?->id,
                 'executive_selfie_r2_url' => $lead?->latestSiteVisit?->executive_selfie_r2_url,
                 'executive_selfie_map_url' => $lead?->latestSiteVisit?->location_map_url,
                 'executive_selfie_download_url' => $lead?->latestSiteVisit ? $r2->signedDownloadUrl('visit_selfie', $lead->latestSiteVisit->id) : null,

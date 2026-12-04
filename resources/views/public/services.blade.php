@@ -1,6 +1,8 @@
 @extends('layouts.public')
 
 @section('title', 'Solar EPC Services — Ztrack Energy Private Limited')
+@section('meta_description', 'Turnkey residential, commercial & RWA rooftop solar EPC services by Ztrack Energy (SMB25052726): MNRE DCR bifacial modules, ACDB/DCDB protection, DISCOM net metering, and PM Surya Ghar DBT subsidy handling.')
+@section('meta_keywords', 'solar EPC services, on-grid rooftop solar, hybrid solar system, DISCOM net metering UP, BSES net metering Delhi, RWA society solar installation')
 
 @section('content')
     <!-- Page Hero -->

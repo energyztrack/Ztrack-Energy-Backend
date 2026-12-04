@@ -54,8 +54,8 @@
                                       x-text="v.has_vendor_agreement ? 'Step 2: Agreement Done' : (v.has_site_assessment ? 'Step 2: Agreement Unlocked' : 'Step 2: Locked')"></span>
                                 <template x-if="v.executive_selfie_r2_url">
                                     <span class="inline-flex items-center gap-1.5">
-                                        <a :href="resolveMediaUrl(v.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
-                                            <img :src="resolveMediaUrl(v.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-6 h-6 rounded object-cover border border-amber-300">
+                                        <a :href="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
+                                            <img :src="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-6 h-6 rounded object-cover border border-amber-300">
                                             <span>View Selfie</span>
                                         </a>
                                         <template x-if="v.location_map_url || v.executive_selfie_map_url">
@@ -72,7 +72,7 @@
                             </template>
                             <div class="flex flex-wrap gap-2 pt-1" x-show="(v.quotations || []).length > 0">
                                 <template x-for="q in (v.quotations || [])" :key="q.id">
-                                    <a :href="resolveMediaUrl(q.pdf_r2_url)" target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg"
+                                    <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg"
                                        x-text="q.quote_number + ' (R2 PDF)'"></a>
                                 </template>
                             </div>
@@ -188,8 +188,8 @@
                               :class="seVisitPage.visit.has_valid_site_selfie ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'"
                               x-text="seVisitPage.visit.has_valid_site_selfie ? 'GPS Selfie Verified' : 'Selfie Required First'"></span>
                         <template x-if="seVisitPage.visit.executive_selfie_r2_url">
-                            <a :href="resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
-                                <img :src="resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-7 h-7 rounded object-cover border">
+                            <a :href="seVisitPage.visit.site_visit_id ? portalMediaUrl('visit_selfie', seVisitPage.visit.site_visit_id) : resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
+                                <img :src="seVisitPage.visit.site_visit_id ? portalMediaUrl('visit_selfie', seVisitPage.visit.site_visit_id) : resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-7 h-7 rounded object-cover border">
                                 <span>Selfie</span>
                             </a>
                         </template>
@@ -269,7 +269,7 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <template x-if="seVisitPage.visit.site_assessment?.assessment_pdf_r2_url">
-                                <a :href="resolveMediaUrl(seVisitPage.visit.site_assessment.assessment_pdf_r2_url)" target="_blank"
+                                <a :href="seVisitPage.visit.site_assessment?.id ? portalMediaUrl('site_assessment', seVisitPage.visit.site_assessment.id) : resolveMediaUrl(seVisitPage.visit.site_assessment.assessment_pdf_r2_url)" target="_blank"
                                    class="px-3.5 py-2 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100">
                                     View Assessment PDF (R2)
                                 </a>
@@ -439,7 +439,7 @@
                     <p class="text-xs text-emerald-900">Both steps are completed and the project has been submitted for Manager review.</p>
                     <div class="flex flex-wrap items-center gap-2">
                         <template x-if="seVisitPage.visit.kyc_documents?.vendor_customer_agreement_pdf_r2_url">
-                            <a :href="resolveMediaUrl(seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank"
+                            <a :href="seVisitPage.visit.kyc_documents?.id ? portalMediaUrl('kyc_agreement', seVisitPage.visit.kyc_documents.id) : resolveMediaUrl(seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank"
                                class="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold">View Vendor Agreement PDF (R2)</a>
                         </template>
                         <template x-if="seVisitPage.visit.kyc_documents?.location_map_url">
@@ -464,7 +464,7 @@
                         <template x-for="q in (seVisitPage.visit.quotations || [])" :key="q.id">
                             <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200">
                                 <span class="font-semibold text-amber-950" x-text="q.quote_number + ' • Rs. ' + q.net_payable"></span>
-                                <a :href="q.download_url || resolveMediaUrl(q.pdf_r2_url)" target="_blank" rel="noopener noreferrer"
+                                <a :href="portalMediaUrl('quotation', q.id, false)" target="_blank" rel="noopener noreferrer"
                                    class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold hover:bg-amber-600">
                                     Download PDF
                                 </a>
