@@ -49,12 +49,16 @@ class User extends Authenticatable
         'password',
         'pin_hash',
         'remember_token',
+        'two_factor_secret',
     ];
 
     protected $casts = [
         'email_verified_at' => 'datetime',
         'is_active' => 'boolean',
         'is_supervisor' => 'boolean',
+        // Encrypted at rest (APP_KEY); never mass-assignable, set only by the 2FA controller
+        'two_factor_secret' => 'encrypted',
+        'two_factor_confirmed_at' => 'datetime',
     ];
 
     protected static function boot()
@@ -101,6 +105,11 @@ class User extends Authenticatable
         return in_array($this->role, ['super_admin', 'admin'], true);
     }
 
+    public function hasTwoFactorEnabled(): bool
+    {
+        return $this->two_factor_confirmed_at !== null && !empty($this->two_factor_secret);
+    }
+
     public function isSupervisor(): bool
     {
         return (bool) $this->is_supervisor
@@ -129,7 +138,13 @@ class User extends Authenticatable
         }
 
         if (strlen($this->pin_hash) === 4) {
-            return hash_equals($this->pin_hash, $pin);
+            // Legacy plaintext PIN: verify once, then transparently upgrade to a salted bcrypt hash
+            if (!hash_equals($this->pin_hash, $pin)) {
+                return false;
+            }
+            $this->forceFill(['pin_hash' => Hash::make($pin)])->saveQuietly();
+
+            return true;
         }
 
         return Hash::check($pin, $this->pin_hash);
@@ -202,10 +217,12 @@ class User extends Authenticatable
 
     public function dailyVisitCount(?string $date = null): int
     {
-        $targetDate = $date ?: now()->toDateString();
+        $targetDate = $date
+            ? \Carbon\Carbon::parse($date)->toDateString()
+            : now()->toDateString();
 
         return $this->salesExecutiveLeads()
-            ->whereDate('scheduled_visit_date', $targetDate)
+            ->where('scheduled_visit_date', $targetDate)
             ->whereNotIn('current_stage', array_merge(['lost'], Lead::FOLLOW_UP_STAGES))
             ->count();
     }

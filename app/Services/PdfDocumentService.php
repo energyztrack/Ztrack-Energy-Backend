@@ -7,6 +7,7 @@ use App\Models\Lead;
 use App\Models\Project;
 use App\Models\SiteAssessmentForm;
 use App\Models\User;
+use App\Support\DocumentFilenameHelper;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Str;
 
@@ -19,16 +20,16 @@ class PdfDocumentService
     /**
      * Generate Quotation PDF and store on Cloudflare R2 at quotations/{quote_number}.pdf.
      *
-     * @return array{path: string, url: string, size_kb: int, disk: string, calculations: array}
+     * @return array{path: string, url: string, size_kb: int, disk: string, filename: string, calculations: array}
      */
-    public function generateQuotationPdf(array $payload, User $creator, ?string $quoteNumber = null): array
+    public function generateQuotationPdf(array $payload, User $creator, ?string $quoteNumber = null, ?Lead $lead = null): array
     {
-        if (!empty($payload['lead_id']) && (empty($payload['address']) || empty($payload['ca_number']))) {
+        if ($lead === null && !empty($payload['lead_id'])) {
             $lead = Lead::with('siteAssessmentForm:id,lead_id,ca_number')->find($payload['lead_id']);
-            if ($lead) {
-                $payload['address'] = $payload['address'] ?? $lead->address;
-                $payload['ca_number'] = $payload['ca_number'] ?? ($lead->siteAssessmentForm?->ca_number ?: $lead->ca_number);
-            }
+        }
+        if ($lead) {
+            $payload['address'] = $payload['address'] ?? $lead->address;
+            $payload['ca_number'] = $payload['ca_number'] ?? ($lead->siteAssessmentForm?->ca_number ?: $lead->ca_number);
         }
 
         $calculations = QuotationCalculatorService::calculateSubsidies($payload);
@@ -38,7 +39,11 @@ class PdfDocumentService
             ? preg_replace('/[^A-Za-z0-9_-]/', '_', $quoteNumber)
             : ('quotation_' . now()->format('Ymd_His') . '_' . Str::random(6));
         $path = "quotations/{$safeQuote}.pdf";
-        $stored = $this->r2->storeBinary($binary, $path);
+        $cleanFilename = DocumentFilenameHelper::quotation(
+            $lead?->reference_no ?: $quoteNumber,
+            $lead?->consumer_name ?: ($payload['name'] ?? null)
+        );
+        $stored = $this->r2->storeBinary($binary, $path, $cleanFilename);
 
         return array_merge($stored, ['calculations' => $calculations]);
     }
@@ -46,7 +51,7 @@ class PdfDocumentService
     /**
      * Generate Ztrack Site Assessment Form PDF and upload to Cloudflare R2.
      *
-     * @return array{path: string, url: string, size_kb: int, disk: string}
+     * @return array{path: string, url: string, size_kb: int, disk: string, filename: string}
      */
     public function generateSiteAssessmentPdf(SiteAssessmentForm $form, Lead $lead, User $executive): array
     {
@@ -58,15 +63,16 @@ class PdfDocumentService
         ])->render();
 
         $binary = $this->renderPdf($html);
-        $path = "leads/{$lead->id}/assessments/site_assessment_{$lead->reference_no}_" . Str::uuid()->toString() . '.pdf';
+        $cleanFilename = DocumentFilenameHelper::siteAssessment($lead->reference_no, $lead->consumer_name);
+        $path = "leads/{$lead->id}/assessments/" . Str::random(10) . "/{$cleanFilename}";
 
-        return $this->r2->storeBinary($binary, $path);
+        return $this->r2->storeBinary($binary, $path, $cleanFilename);
     }
 
     /**
      * Generate Consumer Detail Discrepancy PDF (Tele-Sales vs On-Site) for Documentation Team and store on R2.
      *
-     * @return array{path: string, url: string, size_kb: int, disk: string}
+     * @return array{path: string, url: string, size_kb: int, disk: string, filename: string}
      */
     public function generateConsumerDiscrepancyPdf(
         Lead $lead,
@@ -87,15 +93,16 @@ class PdfDocumentService
         ])->render();
 
         $binary = $this->renderPdf($html);
-        $path = "leads/{$lead->id}/discrepancies/consumer_mismatch_{$lead->reference_no}_" . Str::uuid()->toString() . '.pdf';
+        $cleanFilename = DocumentFilenameHelper::consumerDiscrepancy($lead->reference_no, $lead->consumer_name);
+        $path = "leads/{$lead->id}/discrepancies/" . Str::random(10) . "/{$cleanFilename}";
 
-        return $this->r2->storeBinary($binary, $path);
+        return $this->r2->storeBinary($binary, $path, $cleanFilename);
     }
 
     /**
      * Generate Documentator Compiled Compliance Package PDF and upload to Cloudflare R2.
      *
-     * @return array{path: string, url: string, size_kb: int, disk: string}
+     * @return array{path: string, url: string, size_kb: int, disk: string, filename: string}
      */
     public function generateDocumentatorCompiledPdf(Project $project, User $documentator, ?string $remarks = null): array
     {
@@ -117,9 +124,13 @@ class PdfDocumentService
         ])->render();
 
         $binary = $this->renderPdf($html);
-        $path = "projects/{$project->id}/documents/compiled_compliance_{$project->project_code}_" . Str::uuid()->toString() . '.pdf';
+        $cleanFilename = DocumentFilenameHelper::compliancePacket(
+            $project->project_code,
+            $project->lead?->consumer_name
+        );
+        $path = "projects/{$project->id}/documents/" . Str::random(10) . "/{$cleanFilename}";
 
-        return $this->r2->storeBinary($binary, $path);
+        return $this->r2->storeBinary($binary, $path, $cleanFilename);
     }
 
     /**
@@ -146,7 +157,7 @@ class PdfDocumentService
         $pdf->setPaper('a4', 'portrait');
         $pdf->setOptions([
             'isHtml5ParserEnabled' => true,
-            'isRemoteEnabled' => true,
+            'isRemoteEnabled' => false,
             'dpi' => 96,
             'defaultFont' => 'dejavu sans',
         ]);

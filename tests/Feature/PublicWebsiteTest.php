@@ -125,6 +125,10 @@ class PublicWebsiteTest extends TestCase
         }
 
         Sanctum::actingAs($teleSales);
+        $this->getJson('/api/telesales/website-data')->assertStatus(403);
+
+        $teleSup = User::factory()->supervisor('tele_sales')->create();
+        Sanctum::actingAs($teleSup);
         $websitePool = $this->getJson('/api/telesales/website-data')->assertOk();
         $rwaLead = collect($websitePool->json('data.leads.data'))->firstWhere('connection_type', 'rwa_society');
         $this->assertNotNull($rwaLead);
@@ -179,7 +183,7 @@ class PublicWebsiteTest extends TestCase
         ]);
     }
 
-    public function test_regular_telesales_member_sees_unassigned_website_leads_when_no_supervisor_exists_and_supervisor_assigns_when_present(): void
+    public function test_regular_telesales_member_never_sees_unassigned_website_leads_even_without_supervisor_until_assigned(): void
     {
         $regularMember = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
         $this->assertFalse($regularMember->isSupervisor());
@@ -201,12 +205,12 @@ class PublicWebsiteTest extends TestCase
         $this->assertSame('tele_sales', $fallbackLead->active_team);
         $this->assertNull($fallbackLead->tele_sales_id);
 
-        // Regular member sees unassigned website lead because no active Tele-Sales Supervisor exists
+        // Regular member MUST NOT see unassigned leads or open their detail endpoint (403 Forbidden)
         Sanctum::actingAs($regularMember);
         $queueNoSup = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
-        $this->assertContains($fallbackLead->id, collect($queueNoSup->json('data.leads.data'))->pluck('id')->all());
-        $this->assertGreaterThanOrEqual(1, $queueNoSup->json('data.counts.current'));
-        $this->getJson("/api/telesales/leads/{$fallbackLead->id}")->assertOk();
+        $this->assertNotContains($fallbackLead->id, collect($queueNoSup->json('data.leads.data'))->pluck('id')->all());
+        $this->assertSame(0, $queueNoSup->json('data.counts.current'));
+        $this->getJson("/api/telesales/leads/{$fallbackLead->id}")->assertStatus(403);
 
         // 2. Once an active Tele-Sales Supervisor exists, Supervisor owns unassigned incoming leads
         $supervisor = User::factory()->supervisor('tele_sales')->create([
@@ -303,5 +307,75 @@ class PublicWebsiteTest extends TestCase
         $this->assertStringContainsString('Disallow: /media-fallback/', $robotsTxt);
         $this->assertStringContainsString('Disallow: /architecture-map.html', $robotsTxt);
         $this->assertStringContainsString('Sitemap: https://ztrackenergy.in/sitemap.xml', $robotsTxt);
+    }
+
+    public function test_legal_pages_cookie_banner_form_consent_and_privacy_safe_map_facade(): void
+    {
+        $legalRoutes = [
+            '/privacy-policy' => ['Privacy Policy', 'Digital Personal Data Protection Act, 2023', 'Cloudflare R2', 'admin@ztrackenergy.com'],
+            '/terms-and-conditions' => ['Terms &amp; Conditions', '15 calendar days', 'Pay After Connection', 'Sambhal / Moradabad / Lucknow'],
+            '/cookie-policy' => ['Cookie Policy', 'Manage Cookie Preferences', 'ztrack_session', 'XSRF-TOKEN'],
+            '/refund-and-cancellation-policy' => ['Refund &amp; Cancellation Policy', '7 to 14 business days', 'original payment source', 'non-refundable'],
+        ];
+
+        foreach ($legalRoutes as $uri => $snippets) {
+            $html = $this->get($uri)->assertOk()->getContent();
+            foreach ($snippets as $snippet) {
+                $this->assertStringContainsString($snippet, $html);
+            }
+            $this->assertStringContainsString('09AACCZ6168K1ZN', $html);
+            $this->assertStringContainsString('SMB25052726', $html);
+            $this->assertStringContainsString('244302', $html);
+        }
+
+        // Home page includes all 4 footer legal links, cookie banner, and inquiry form DPDP notice + consent
+        $homeHtml = $this->get('/')->assertOk()->getContent();
+        $this->assertStringContainsString('/privacy-policy', $homeHtml);
+        $this->assertStringContainsString('/terms-and-conditions', $homeHtml);
+        $this->assertStringContainsString('/cookie-policy', $homeHtml);
+        $this->assertStringContainsString('/refund-and-cancellation-policy', $homeHtml);
+        $this->assertStringContainsString('Cookie &amp; Privacy Preferences', $homeHtml);
+        $this->assertStringContainsString('Accept All', $homeHtml);
+        $this->assertStringContainsString('Essential Only', $homeHtml);
+        $this->assertStringContainsString('Data Collection Notice:', $homeHtml);
+        $this->assertStringContainsString('name="dpdp_consent"', $homeHtml);
+
+        // Contact page uses click-to-load facade so Google Maps iframe is not eagerly rendered in initial DOM
+        $contactHtml = $this->get('/contact')->assertOk()->getContent();
+        $this->assertStringContainsString('Load Interactive Map', $contactHtml);
+        $this->assertStringContainsString('ztrackMapEmbed()', $contactHtml);
+        $this->assertStringNotContainsString('<iframe', str_replace('</template>', '', preg_replace('/<template\b[^>]*>.*?<\/template>/s', '', $contactHtml)));
+    }
+
+    public function test_delhi_free_3kw_hero_dual_subsidy_discom_pills_and_seo_render_on_home(): void
+    {
+        $html = $this->get('/')->assertOk()->getContent();
+
+        $this->assertStringContainsString('<title>FREE 3kW Solar Installation in Delhi | Central &amp; State Subsidy</title>', $html);
+        $this->assertStringContainsString('Get FREE 3kW Rooftop Solar Installation in Delhi under PM Surya Ghar &amp; Delhi Solar Policy.', $html);
+        $this->assertStringContainsString('PM SURYA GHAR + DELHI SOLAR POLICY APPROVED VENDOR', $html);
+        $this->assertStringContainsString('FREE 3 kW Rooftop Solar Installation in Delhi', $html);
+        $this->assertStringContainsString('How FREE 3 kW Solar Works in Delhi', $html);
+        $this->assertStringContainsString('BSES Rajdhani (BRPL)', $html);
+        $this->assertStringContainsString('BSES Yamuna (BYPL)', $html);
+        $this->assertStringContainsString('Tata Power-DDL (TPDDL)', $html);
+        $this->assertStringContainsString('NDMC / UP DISCOM / Other', $html);
+        $this->assertStringContainsString('"@type":"FAQPage"', $html);
+        $this->assertStringContainsString('How is 3 kW solar installation free in Delhi?', $html);
+
+        $res = $this->postJson('/api/public/inquiry', [
+            'consumer_name' => 'Delhi Homeowner',
+            'phone' => '9811001122',
+            'address' => 'Pocket B, Dwarka Sector 12, New Delhi',
+            'pincode' => '110078',
+            'state' => 'Delhi',
+            'capacity_kw' => 3,
+            'connection_type' => 'residential',
+            'remark' => '[DISCOM: Tata Power-DDL (TPDDL)] Interested in 3 kW FREE Delhi solar',
+            'dpdp_consent' => true,
+            'dpdp_consent_required' => 1,
+        ])->assertCreated();
+
+        $this->assertStringContainsString('[DISCOM: Tata Power-DDL (TPDDL)]', (string) $res->json('data.lead.remark'));
     }
 }

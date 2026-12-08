@@ -54,7 +54,23 @@ mv -Tf "${CURRENT_LINK}.tmp" "$CURRENT_LINK"
 sudo systemctl reload php8.3-fpm
 php "${CURRENT_LINK}/artisan" queue:restart
 if command -v supervisorctl >/dev/null 2>&1; then
-    sudo supervisorctl restart ztrack-queue-worker:* || true
+    sudo supervisorctl restart ztrack-queue-worker:* ztrack-scheduler || true
+fi
+
+# 5b. Post-deploy deep health check (MySQL, Redis, queue, R2) with automatic rollback on 503
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1/api/v1/health}"
+PREVIOUS_RELEASE="$(ls -1dt "${RELEASES_DIR}"/*/ 2>/dev/null | sed -n '2p')"
+sleep 3
+if ! curl -fsS -m 10 -H 'Host: localhost' "$HEALTH_URL" >/dev/null; then
+    echo "==> Health check FAILED for ${TIMESTAMP}" >&2
+    if [ -n "$PREVIOUS_RELEASE" ]; then
+        ln -sfn "${PREVIOUS_RELEASE%/}" "${CURRENT_LINK}.tmp"
+        mv -Tf "${CURRENT_LINK}.tmp" "$CURRENT_LINK"
+        sudo systemctl reload php8.3-fpm
+        php "${CURRENT_LINK}/artisan" queue:restart
+        echo "==> Rolled back to ${PREVIOUS_RELEASE}" >&2
+    fi
+    exit 1
 fi
 
 # 6. Prune old releases, retaining last 5

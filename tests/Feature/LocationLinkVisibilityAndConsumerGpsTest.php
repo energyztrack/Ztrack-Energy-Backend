@@ -330,9 +330,9 @@ class LocationLinkVisibilityAndConsumerGpsTest extends TestCase
 
         // 9. Web Blade views strictly enforce role visibility and remove Open Location from Documentator & Subsidy sections.
         $opsHtml = view('portal.partials.operations')->render();
-        $docStart = strpos($opsHtml, '<!-- Documentator Incoming Queue');
-        $subStart = strpos($opsHtml, '<!-- Subsidy Acquisition Team Dual Tracker -->');
-        $colStart = strpos($opsHtml, '<!-- Collection Team Subsidy Reconciliation -->');
+        $docStart = strpos($opsHtml, '<section x-show="tab === \'doc_incoming\'');
+        $subStart = strpos($opsHtml, '<section x-show="tab === \'subsidy_queue\'');
+        $colStart = strpos($opsHtml, '<section x-show="tab === \'collection_queue\'');
         $this->assertNotFalse($docStart);
         $this->assertNotFalse($subStart);
         $this->assertNotFalse($colStart);

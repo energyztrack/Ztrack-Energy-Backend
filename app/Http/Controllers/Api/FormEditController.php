@@ -18,6 +18,7 @@ use App\Services\AuditLogService;
 use App\Services\PdfDocumentService;
 use App\Services\ProjectWorkflowService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
 use App\Support\InventoryStockGuard;
 use Illuminate\Http\Request;
@@ -166,13 +167,13 @@ class FormEditController extends Controller
                     $lockedLead->fresh(),
                     $lockedForm->filledBy ?? $user
                 );
-                $lockedForm->update(['assessment_pdf_r2_url' => $pdfResult['url']]);
+                $lockedForm->update(['assessment_pdf_r2_url' => $pdfResult['path']]);
 
                 AuditLogService::record($user, 'EDITED_SITE_ASSESSMENT', 'site_assessment_forms', $lockedForm->id, [
                     'lead_id' => $lockedLead->id,
                     'before' => $before,
                     'changes' => $validated,
-                    'assessment_pdf_r2_url' => $pdfResult['url'],
+                    'assessment_pdf_r2_key' => $pdfResult['path'],
                     'discrepancy_detected' => $discrepancy !== null,
                 ]);
 
@@ -191,17 +192,21 @@ class FormEditController extends Controller
             throw $e;
         }
 
-        if ($oldPdfUrl && $oldPdfUrl !== $pdfResult['url']) {
+        if ($oldPdfUrl && $oldPdfUrl !== $pdfResult['path']) {
             $this->r2->delete($oldPdfUrl);
         }
 
         Cache::forget('ztrack:admin:overview:v1');
 
         return $this->apiSuccess([
-            'site_assessment_form' => $freshForm,
-            'assessment_pdf_r2_url' => $freshForm->assessment_pdf_r2_url,
+            'site_assessment_form' => $this->r2->signPayloadColumns($freshForm->toArray(), [
+                'assessment_pdf_r2_url',
+                'dev_done_by_sign_url',
+                'client_signature_url',
+            ]),
+            'assessment_pdf_r2_url' => $this->r2->getSignedUrl($freshForm->assessment_pdf_r2_url),
             'discrepancy_detected' => $discrepancy !== null,
-            'discrepancy_pdf_r2_url' => $discrepancy?->discrepancy_pdf_r2_url,
+            'discrepancy_pdf_r2_url' => $this->r2->getSignedUrl($discrepancy?->discrepancy_pdf_r2_url),
             'edit_permissions' => EditPermissions::forLead($user, $freshLead),
         ], 'Site Assessment Form updated and PDF regenerated.');
     }
@@ -272,6 +277,8 @@ class FormEditController extends Controller
             'cancelled_cheque_image' => "leads/{$leadId}/kyc/cancelled_cheque",
             'installation_site_image' => "leads/{$leadId}/site",
             'consumer_signature_image' => "leads/{$leadId}/kyc/signature",
+            'state_subsidy_security_cheque' => "leads/{$leadId}/kyc/state_security_cheque",
+            'central_subsidy_security_cheque' => "leads/{$leadId}/kyc/central_security_cheque",
             'electricity_bill_pdf' => "leads/{$leadId}/kyc/electricity_bill",
             'vendor_customer_agreement_pdf' => "leads/{$leadId}/kyc/agreement",
             'documentator_compiled_pdf' => "projects/{$project->id}/documents/compiled",
@@ -286,13 +293,18 @@ class FormEditController extends Controller
                 $file = $request->file($slot);
                 $dir = $dirMap[$slot] ?? "projects/{$project->id}/documents/{$slot}";
                 $kind = $allSlots[$slot]['kind'];
+                $cleanFilename = DocumentFilenameHelper::forKycSlot($slot, $lead, $project, $file->getClientOriginalExtension());
+
+                $isCleanDoc = R2MediaService::isCleanDocumentSlot($slot);
 
                 if ($kind === 'image') {
-                    $stored = $this->r2->stampAndUpload($file, $dir, $lat, $lng, $capturedAt, null, $lead ?? $project, $capturedAtFormatted);
+                    $stored = $isCleanDoc
+                        ? $this->r2->uploadCleanDocument($file, $dir, null, $cleanFilename)
+                        : $this->r2->stampAndUpload($file, $dir, $lat, $lng, $capturedAt, null, $lead ?? $project, $capturedAtFormatted, $cleanFilename);
                 } elseif ($kind === 'image_or_pdf') {
-                    $stored = $this->r2->uploadPhotoOrPdf($file, $dir, $lat, $lng, $capturedAt, $lead ?? $project, $capturedAtFormatted);
+                    $stored = $this->r2->uploadPhotoOrPdf($file, $dir, $lat, $lng, $capturedAt, $lead ?? $project, $capturedAtFormatted, $cleanFilename);
                 } else {
-                    $stored = $this->r2->uploadRawFile($file, $dir);
+                    $stored = $this->r2->uploadRawFile($file, $dir, null, $cleanFilename);
                 }
 
                 $storedFiles[$slot] = $stored;
@@ -323,18 +335,29 @@ class FormEditController extends Controller
                     $col = $allSlots[$slot]['column'];
                     $auditDiff[$slot] = [
                         'old' => $kyc->{$col},
-                        'new' => $stored['url'],
+                        'new' => $stored['path'],
                     ];
-                    $updateData[$col] = $stored['url'];
+                    $updateData[$col] = $stored['path'];
 
                     if ($allSlots[$slot]['kind'] === 'image') {
-                        $locations[$slot] = [
-                            'url' => $stored['url'],
-                            'latitude' => $lat,
-                            'longitude' => $lng,
-                            'location_map_url' => $stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng),
-                            'stamped_at' => $stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String(),
-                        ];
+                        $isCleanDoc = R2MediaService::isCleanDocumentSlot($slot);
+                        $locations[$slot] = $isCleanDoc
+                            ? [
+                                'url' => $stored['path'],
+                                'latitude' => null,
+                                'longitude' => null,
+                                'location_map_url' => null,
+                                'stamped_at' => null,
+                                'geotagged' => false,
+                            ]
+                            : [
+                                'url' => $stored['path'],
+                                'latitude' => $lat,
+                                'longitude' => $lng,
+                                'location_map_url' => $stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng),
+                                'stamped_at' => $stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String(),
+                                'geotagged' => true,
+                            ];
                     }
                 }
                 $updateData['artifact_locations_json'] = $locations;
@@ -406,7 +429,7 @@ class FormEditController extends Controller
         ])->findOrFail($project->id);
 
         return $this->apiSuccess([
-            'kyc_documents' => $kyc,
+            'kyc_documents' => $this->r2->signPayloadColumns($kyc->toArray(), R2MediaService::KYC_URL_COLUMNS),
             'replaced_slots' => $requested,
             'project' => (new ProjectResource($freshProject))->toArray($request),
             'edit_permissions' => EditPermissions::forProject($user, $freshProject),

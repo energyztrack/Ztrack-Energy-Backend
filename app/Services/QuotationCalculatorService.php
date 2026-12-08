@@ -194,7 +194,7 @@ class QuotationCalculatorService
         $pdf->setPaper('a4', 'portrait');
         $pdf->setOptions([
             'isHtml5ParserEnabled' => true,
-            'isRemoteEnabled' => true,
+            'isRemoteEnabled' => false,
             'dpi' => 96,
             'defaultFont' => 'dejavu sans',
         ]);

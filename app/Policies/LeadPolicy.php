@@ -45,6 +45,6 @@ class LeadPolicy
             return true;
         }
 
-        return $lead->tele_sales_id === null && !Lead::hasActiveTeleSalesSupervisor();
+        return false;
     }
 }

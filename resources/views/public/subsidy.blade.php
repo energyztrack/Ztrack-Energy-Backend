@@ -41,7 +41,7 @@
 @endpush
 
 @section('content')
-    <!-- Hero -->
+    {{-- Hero --}}
     <section class="bg-[#FAF9F6] border-b border-[#E2E8F0] py-14 lg:py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-3xl space-y-4">
@@ -70,7 +70,7 @@
         </div>
     </section>
 
-    <!-- Subsidy Comparison Table -->
+    {{-- Subsidy Comparison Table --}}
     <section class="bg-white py-14 lg:py-16 border-b border-[#E2E8F0]">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div class="max-w-2xl space-y-2">
@@ -130,7 +130,7 @@
                 </table>
             </div>
 
-            <!-- 4-Step DBT Process -->
+            {{-- 4-Step DBT Process --}}
             <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-5 pt-4">
                 @foreach ([
                     ['01', 'National Portal Registration', 'Ztrack submits your DISCOM consumer account, electricity bill, and feasibility approval on pmsuryaghar.gov.in under Vendor SMB25052726.'],
@@ -139,7 +139,7 @@
                     ['04', 'Direct Bank DBT Credit', 'DCR certificate + serialized hardware photos trigger Central and State subsidy transfer straight into your bank account.'],
                 ] as [$step, $heading, $detail])
                     <div class="rounded-2xl bg-[#FAF9F6] border border-[#E2E8F0] p-6 space-y-2.5">
-                        <span class="inline-block text-xs font-mono font-bold text-[#D97706] bg-[#FEF3C7] px-2.5 py-1 rounded-full">STEP {{ $step }}</span>
+                        <span class="inline-block text-xs font-mono font-bold text-[#92400E] bg-[#FEF3C7] px-2.5 py-1 rounded-full">STEP {{ $step }}</span>
                         <h3 class="font-display text-base font-bold text-[#0F172A]">{{ $heading }}</h3>
                         <p class="text-xs sm:text-sm text-[#475569] leading-relaxed">{{ $detail }}</p>
                     </div>
@@ -148,7 +148,7 @@
         </div>
     </section>
 
-    <!-- Required Documents & Regional Links -->
+    {{-- Required Documents & Regional Links --}}
     <section class="bg-[#FAF9F6] py-14 lg:py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-8 items-start">
             <div class="lg:col-span-6 rounded-3xl bg-white border border-[#E2E8F0] p-7 space-y-4">

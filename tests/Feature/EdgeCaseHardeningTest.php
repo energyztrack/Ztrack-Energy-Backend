@@ -104,8 +104,8 @@ class EdgeCaseHardeningTest extends TestCase
     {
         $sharedIp = '203.0.113.50';
 
-        // 10 failed attempts for tele_sales from shared office IP -> 401
-        for ($i = 0; $i < 10; $i++) {
+        // 5 failed attempts for tele_sales from shared office IP -> 401
+        for ($i = 0; $i < 5; $i++) {
             $this->withServerVariables(['REMOTE_ADDR' => $sharedIp])
                 ->postJson('/api/login', [
                     'email' => 'telesales@ztrackenergy.com',
@@ -114,14 +114,15 @@ class EdgeCaseHardeningTest extends TestCase
                 ->assertStatus(401);
         }
 
-        // 11th attempt for same account on same IP (even mixed case) -> 429
+        // 6th attempt for same account (even mixed case, even correct password) -> 15-minute account lockout
         $this->withServerVariables(['REMOTE_ADDR' => $sharedIp])
             ->postJson('/api/login', [
                 'email' => 'TeleSales@ZtrackEnergy.com',
                 'password' => 'Ztrack@123',
             ])
             ->assertStatus(429)
-            ->assertJsonPath('message', 'Too many login attempts. Please wait a minute and try again.');
+            ->assertHeader('Retry-After')
+            ->assertJsonPath('message', 'Too many failed login attempts. This account is locked for 15 minutes.');
 
         // Legitimate sibling employee on the EXACT SAME shared office IP is NEVER locked out
         $this->withServerVariables(['REMOTE_ADDR' => $sharedIp])
@@ -144,7 +145,7 @@ class EdgeCaseHardeningTest extends TestCase
             'is_active' => true,
         ]);
 
-        for ($i = 0; $i < 10; $i++) {
+        for ($i = 0; $i < 5; $i++) {
             $this->withServerVariables(['REMOTE_ADDR' => $sharedIp])
                 ->postJson('/api/installer/pin-login', [
                     'phone' => '9999000005',

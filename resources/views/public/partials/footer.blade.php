@@ -1,10 +1,18 @@
 <footer class="bg-[#0F172A] text-[#E2E8F0] border-t border-[#1E293B]">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10">
-            <!-- Corporate Identity & Statutory Credentials -->
+            {{-- Corporate Identity & Statutory Credentials --}}
             <div class="lg:col-span-4 space-y-4">
                 <div class="flex items-center gap-3">
-                    <img src="{{ asset('images/ztrack_logo.png') }}" alt="Ztrack Energy Logo" class="w-11 h-11 rounded-xl bg-white p-1 object-contain shrink-0">
+                    @include('public.partials.picture', [
+                        'src' => 'images/ztrack_logo.png',
+                        'alt' => 'Ztrack Energy Private Limited Logo',
+                        'width' => 44,
+                        'height' => 44,
+                        'loading' => 'lazy',
+                        'decoding' => 'async',
+                        'class' => 'w-11 h-11 rounded-xl bg-white p-1 object-contain shrink-0',
+                    ])
                     <div>
                         <div class="font-display text-sm font-extrabold tracking-wide text-white uppercase">ZTRACK ENERGY PRIVATE LIMITED</div>
                         <div class="text-xs text-[#FBBF24] font-semibold mt-0.5">PM Surya Ghar Registered Solar EPC</div>
@@ -24,7 +32,7 @@
                 </div>
             </div>
 
-            <!-- Public Navigation -->
+            {{-- Public Navigation --}}
             <div class="lg:col-span-2 space-y-3">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Explore</h3>
                 <ul class="space-y-2.5 text-sm text-[#CBD5E1]">
@@ -39,7 +47,7 @@
                 </ul>
             </div>
 
-            <!-- Solar Solutions -->
+            {{-- Solar Solutions --}}
             <div class="lg:col-span-3 space-y-3">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Solutions &amp; Regions</h3>
                 <ul class="space-y-2.5 text-sm text-[#CBD5E1]">
@@ -52,7 +60,7 @@
                 </ul>
             </div>
 
-            <!-- Registered Office & Direct Contact -->
+            {{-- Registered Office & Direct Contact --}}
             <div class="lg:col-span-3 space-y-3">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-[#FBBF24]">Registered Office</h3>
                 <div class="space-y-3 text-sm text-[#CBD5E1]">
@@ -88,13 +96,15 @@
     </div>
 
     <div class="border-t border-[#1E293B] bg-[#0B1120]">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#94A3B8]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col lg:flex-row items-center justify-between gap-4 text-xs text-[#CBD5E1]">
             <div>&copy; {{ date('Y') }} ZTRACK ENERGY PRIVATE LIMITED. All rights reserved.</div>
-            <div class="flex flex-wrap items-center gap-4">
-                <a href="{{ route('public.privacy') }}" class="hover:text-white transition">Privacy Policy</a>
-                <a href="{{ route('public.terms') }}" class="hover:text-white transition">Terms &amp; Conditions</a>
-                <span class="hidden md:inline text-[#64748B]">Serving Delhi NCR, Sambhal, Moradabad &amp; Western UP</span>
-            </div>
+            <nav aria-label="Legal and Compliance Policies" class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                <a href="{{ route('public.privacy') }}" class="text-[#E2E8F0] hover:text-white underline decoration-[#475569] underline-offset-4 transition">Privacy Policy</a>
+                <a href="{{ route('public.terms') }}" class="text-[#E2E8F0] hover:text-white underline decoration-[#475569] underline-offset-4 transition">Terms &amp; Conditions</a>
+                <a href="{{ route('public.cookie_policy') }}" class="text-[#E2E8F0] hover:text-white underline decoration-[#475569] underline-offset-4 transition">Cookie Policy</a>
+                <a href="{{ route('public.refund_policy') }}" class="text-[#E2E8F0] hover:text-white underline decoration-[#475569] underline-offset-4 transition">Refund &amp; Cancellation Policy</a>
+                <span class="hidden xl:inline text-[#94A3B8]">Serving Delhi NCR, Sambhal, Moradabad &amp; Western UP</span>
+            </nav>
         </div>
     </div>
 </footer>

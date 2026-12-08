@@ -5,7 +5,7 @@
 @section('meta_keywords', 'contact Ztrack Energy, free solar site survey, book rooftop solar inspection Sambhal Moradabad Delhi NCR')
 
 @section('content')
-    <!-- Page Hero -->
+    {{-- Page Hero --}}
     <section class="bg-[#FAF9F6] border-b border-[#E5E7EB] py-12 lg:py-14">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-3xl space-y-3">
@@ -22,11 +22,11 @@
         </div>
     </section>
 
-    <!-- Contact Details + Map + Inquiry Form -->
+    {{-- Contact Details + Map + Inquiry Form --}}
     <section class="bg-white py-14 lg:py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="grid lg:grid-cols-12 gap-10 items-start">
-                <!-- Left Column: Office Identity & Google Map -->
+                {{-- Left Column: Office Identity & Google Map --}}
                 <div class="lg:col-span-5 space-y-6">
                     <div class="rounded-3xl border border-[#E5E7EB] bg-[#FAF9F6] p-6 space-y-5 shadow-sm">
                         <div>
@@ -97,8 +97,8 @@
                         </div>
                     </div>
 
-                    <!-- Embedded Google Map for Sambhal / Moradabad -->
-                    <div class="rounded-3xl border border-[#E5E7EB] bg-white overflow-hidden shadow-sm">
+                    {{-- Privacy-Safe Click-to-Load Google Map for Sambhal / Moradabad --}}
+                    <div class="rounded-3xl border border-[#E5E7EB] bg-white overflow-hidden shadow-sm" x-data="ztrackMapEmbed()">
                         <div class="px-4 py-3 border-b border-[#E5E7EB] flex items-center justify-between bg-[#FAF9F6]">
                             <span class="text-xs font-bold text-[#111827]">Sambhal / Moradabad Office Map</span>
                             <a href="https://maps.google.com/?q=Turtipur+Ilha+Sambhal+Moradabad+Uttar+Pradesh+244302"
@@ -109,16 +109,38 @@
                                 @include('public.partials.icon', ['name' => 'external-link', 'class' => 'w-3.5 h-3.5'])
                             </a>
                         </div>
-                        <iframe
-                            title="Ztrack Energy Private Limited Office Map - Sambhal, Moradabad, UP 244302"
-                            src="https://maps.google.com/maps?q=Turtipur%20Ilha%20Sambhal%20Moradabad%20Uttar%20Pradesh%20244302&t=&z=13&ie=UTF8&iwloc=&output=embed"
-                            class="w-full h-64 border-0"
-                            loading="lazy"
-                            referrerpolicy="no-referrer-when-downgrade"></iframe>
+
+                        <div x-show="!loaded" class="p-6 h-64 bg-[#FAF9F6] flex flex-col items-center justify-center text-center space-y-3">
+                            <span class="w-11 h-11 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] flex items-center justify-center">
+                                @include('public.partials.icon', ['name' => 'map-pin', 'class' => 'w-5 h-5'])
+                            </span>
+                            <div class="space-y-1 max-w-xs">
+                                <div class="text-sm font-bold text-[#0F172A]">Privacy-Safe Interactive Map</div>
+                                <p class="text-xs text-[#475569] leading-relaxed">
+                                    Third-party Google Maps scripts are blocked until you choose to load the map.
+                                </p>
+                            </div>
+                            <button type="button"
+                                    @click="loadMap()"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#065F46] hover:bg-[#047857] text-white text-xs font-bold shadow-sm transition">
+                                @include('public.partials.icon', ['name' => 'map-pin', 'class' => 'w-3.5 h-3.5'])
+                                <span>Load Interactive Map</span>
+                            </button>
+                        </div>
+
+                        <template x-if="loaded">
+                            <iframe
+                                title="Ztrack Energy Private Limited Office Map - Sambhal, Moradabad, UP 244302"
+                                src="https://maps.google.com/maps?q=Turtipur%20Ilha%20Sambhal%20Moradabad%20Uttar%20Pradesh%20244302&t=&z=13&ie=UTF8&iwloc=&output=embed"
+                                class="w-full h-64 border-0"
+                                loading="lazy"
+                                referrerpolicy="no-referrer-when-downgrade"
+                                sandbox="allow-scripts allow-same-origin allow-popups"></iframe>
+                        </template>
                     </div>
                 </div>
 
-                <!-- Right Column: Full Consumer Solar Inquiry Form -->
+                {{-- Right Column: Full Consumer Solar Inquiry Form --}}
                 <div class="lg:col-span-7">
                     @include('public.partials.inquiry-form', [
                         'prefillKw' => $prefillKw ?? null,

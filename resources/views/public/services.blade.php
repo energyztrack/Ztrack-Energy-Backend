@@ -5,7 +5,7 @@
 @section('meta_keywords', 'solar EPC services, on-grid rooftop solar, hybrid solar system, DISCOM net metering UP, BSES net metering Delhi, RWA society solar installation')
 
 @section('content')
-    <!-- Page Hero -->
+    {{-- Page Hero --}}
     <section class="bg-[#FAF9F6] border-b border-[#E5E7EB] py-14 lg:py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-3xl space-y-4">
@@ -35,7 +35,7 @@
         </div>
     </section>
 
-    <!-- Detailed Service Breakdown -->
+    {{-- Detailed Service Breakdown --}}
     <section class="bg-white py-16 lg:py-20">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             @php
@@ -188,13 +188,16 @@
 
                         @if ($item['image'])
                             <div class="lg:col-span-5 bg-[#FAF9F6] border-t lg:border-t-0 lg:border-l border-[#E5E7EB]">
-                                <img src="{{ asset($item['image']) }}"
-                                     alt="{{ $item['alt'] }}"
-                                     width="1280"
-                                     height="720"
-                                     loading="lazy"
-                                     decoding="async"
-                                     class="w-full h-64 lg:h-full object-cover">
+                                @include('public.partials.picture', [
+                                    'src' => $item['image'],
+                                    'alt' => $item['alt'],
+                                    'width' => 1280,
+                                    'height' => 720,
+                                    'loading' => 'lazy',
+                                    'decoding' => 'async',
+                                    'pictureClass' => 'block w-full h-full',
+                                    'class' => 'w-full h-64 lg:h-full object-cover',
+                                ])
                             </div>
                         @endif
                     </div>
@@ -203,7 +206,7 @@
         </div>
     </section>
 
-    <!-- 4-Step Execution Workflow -->
+    {{-- 4-Step Execution Workflow --}}
     <section class="bg-[#FAF9F6] border-t border-[#E5E7EB] py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-2xl mb-10">

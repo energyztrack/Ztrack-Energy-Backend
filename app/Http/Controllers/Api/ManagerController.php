@@ -10,9 +10,11 @@ use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
 use App\Models\ProjectUpdate;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
 use App\Support\InventoryStockGuard;
 use App\Support\ProjectInventorySummary;
@@ -40,8 +42,13 @@ class ManagerController extends Controller
         $baseQuery = Project::query();
         if (!$user->isAdmin()) {
             $baseQuery->where(function ($q) use ($user) {
-                $q->whereIn('current_stage', ['manager_review', 'installers_onsite'])
-                    ->orWhere('manager_id', $user->id);
+                $q->where('manager_id', $user->id)
+                    ->orWhere(function ($stageQ) use ($user) {
+                        $stageQ->whereIn('current_stage', ['manager_review', 'installers_onsite']);
+                        if (!$user->isSupervisor()) {
+                            $stageQ->whereNull('manager_id');
+                        }
+                    });
             });
         }
 
@@ -72,8 +79,8 @@ class ManagerController extends Controller
         ")->first();
 
         $query = (clone $baseQuery)->with([
-            'lead:id,reference_no,consumer_name,phone,ca_number,address,city,state,pincode,capacity_kw,panel_capacity_wp,connection_type,system_type,payment_mode',
-            'siteAssessmentForm:id,lead_id,project_id,ca_number,roof_type,structure_height,project_capacity,no_of_modules,module_wp',
+            'lead',
+            'siteAssessmentForm',
             'approvedQuote:id,quote_number,capacity_kw,base_amount,gst_amount,net_payable,pdf_r2_url',
             'salesExecutive:id,custom_id,name,phone',
             'manager:id,custom_id,name,phone',
@@ -94,8 +101,17 @@ class ManagerController extends Controller
         }
 
         $projects = $query->paginate($this->resolvePerPage($request))->withQueryString();
-        $projects->getCollection()->transform(function (Project $project) use ($request) {
-            $invSummary = ProjectInventorySummary::summarize($project->id);
+        $invSummaries = ProjectInventorySummary::summarizeMany(
+            $projects->getCollection()->pluck('id')->all()
+        );
+        $projects->getCollection()->transform(function (Project $project) use ($request, $invSummaries) {
+            $invSummary = $invSummaries[(int) $project->id] ?? [
+                'items' => [],
+                'entries' => [],
+                'solar_panel_quantity_taken' => 0,
+                'solar_inverter_quantity_taken' => 0,
+                'data_logger_quantity_taken' => 0,
+            ];
             $returnInfo = $this->resolveInstallerReturnInfo($project);
             $payload = (new ProjectResource($project))->toArray($request);
             unset($payload['updates']);
@@ -165,35 +181,56 @@ class ManagerController extends Controller
             'net_payable' => $q->net_payable,
             'central_subsidy_est' => $q->central_subsidy_est,
             'state_subsidy_est' => $q->state_subsidy_est,
-            'pdf_r2_url' => $q->pdf_r2_url ? $this->r2->resolveReachableUrl($q->pdf_r2_url) : null,
+            'pdf_r2_url' => $q->pdf_r2_url ? $this->r2->getSignedUrl($q->pdf_r2_url) : null,
             'download_url' => $q->pdf_r2_url ? $this->r2->signedDownloadUrl('quotation', $q->id) : null,
+            'download_filename' => DocumentFilenameHelper::quotation(
+                $lead?->reference_no ?: $q->quote_number,
+                $lead?->consumer_name
+            ),
             'created_at' => optional($q->created_at)->toIso8601String(),
         ])->values();
 
         $salesExecFiles = ($kyc || $assessment || $lead?->latestSiteVisit) ? [
             'executive_selfie_r2_url' => $lead?->latestSiteVisit?->executive_selfie_r2_url
-                ? $this->r2->resolveReachableUrl($lead->latestSiteVisit->executive_selfie_r2_url) : null,
+                ? $this->r2->getSignedUrl($lead->latestSiteVisit->executive_selfie_r2_url) : null,
             'executive_selfie_download_url' => $lead?->latestSiteVisit ? $this->r2->signedDownloadUrl('visit_selfie', $lead->latestSiteVisit->id) : null,
-            'aadhaar_front_r2_url' => $kyc?->aadhaar_front_r2_url ? $this->r2->resolveReachableUrl($kyc->aadhaar_front_r2_url) : null,
+            'executive_selfie_filename' => $lead?->latestSiteVisit ? DocumentFilenameHelper::forMediaType('visit_selfie', $lead, $lead->latestSiteVisit->executive_selfie_r2_url) : null,
+            'aadhaar_front_r2_url' => $kyc?->aadhaar_front_r2_url ? $this->r2->getSignedUrl($kyc->aadhaar_front_r2_url) : null,
             'aadhaar_front_download_url' => $kyc?->aadhaar_front_r2_url ? $this->r2->signedDownloadUrl('kyc_aadhaar_front', $kyc->id) : null,
-            'aadhaar_back_r2_url' => $kyc?->aadhaar_back_r2_url ? $this->r2->resolveReachableUrl($kyc->aadhaar_back_r2_url) : null,
+            'aadhaar_front_filename' => $kyc?->aadhaar_front_r2_url ? DocumentFilenameHelper::forMediaType('kyc_aadhaar_front', $kyc, $kyc->aadhaar_front_r2_url) : null,
+            'aadhaar_back_r2_url' => $kyc?->aadhaar_back_r2_url ? $this->r2->getSignedUrl($kyc->aadhaar_back_r2_url) : null,
             'aadhaar_back_download_url' => $kyc?->aadhaar_back_r2_url ? $this->r2->signedDownloadUrl('kyc_aadhaar_back', $kyc->id) : null,
-            'pan_front_r2_url' => $kyc?->pan_front_r2_url ? $this->r2->resolveReachableUrl($kyc->pan_front_r2_url) : null,
+            'aadhaar_back_filename' => $kyc?->aadhaar_back_r2_url ? DocumentFilenameHelper::forMediaType('kyc_aadhaar_back', $kyc, $kyc->aadhaar_back_r2_url) : null,
+            'pan_front_r2_url' => $kyc?->pan_front_r2_url ? $this->r2->getSignedUrl($kyc->pan_front_r2_url) : null,
             'pan_front_download_url' => $kyc?->pan_front_r2_url ? $this->r2->signedDownloadUrl('kyc_pan_front', $kyc->id) : null,
-            'cancelled_cheque_image_r2_url' => $kyc?->cancelled_cheque_image_r2_url ? $this->r2->resolveReachableUrl($kyc->cancelled_cheque_image_r2_url) : null,
+            'pan_front_filename' => $kyc?->pan_front_r2_url ? DocumentFilenameHelper::forMediaType('kyc_pan_front', $kyc, $kyc->pan_front_r2_url) : null,
+            'cancelled_cheque_image_r2_url' => $kyc?->cancelled_cheque_image_r2_url ? $this->r2->getSignedUrl($kyc->cancelled_cheque_image_r2_url) : null,
             'cancelled_cheque_download_url' => $kyc?->cancelled_cheque_image_r2_url ? $this->r2->signedDownloadUrl('kyc_cancelled_cheque', $kyc->id) : null,
-            'electricity_bill_pdf_r2_url' => $kyc?->electricity_bill_pdf_r2_url ? $this->r2->resolveReachableUrl($kyc->electricity_bill_pdf_r2_url) : null,
+            'cancelled_cheque_filename' => $kyc?->cancelled_cheque_image_r2_url ? DocumentFilenameHelper::forMediaType('kyc_cancelled_cheque', $kyc, $kyc->cancelled_cheque_image_r2_url) : null,
+            'electricity_bill_pdf_r2_url' => $kyc?->electricity_bill_pdf_r2_url ? $this->r2->getSignedUrl($kyc->electricity_bill_pdf_r2_url) : null,
             'electricity_bill_download_url' => $kyc?->electricity_bill_pdf_r2_url ? $this->r2->signedDownloadUrl('kyc_electricity_bill', $kyc->id) : null,
-            'vendor_customer_agreement_pdf_r2_url' => $kyc?->vendor_customer_agreement_pdf_r2_url ? $this->r2->resolveReachableUrl($kyc->vendor_customer_agreement_pdf_r2_url) : null,
+            'electricity_bill_filename' => $kyc?->electricity_bill_pdf_r2_url ? DocumentFilenameHelper::forMediaType('kyc_electricity_bill', $kyc, $kyc->electricity_bill_pdf_r2_url) : null,
+            'vendor_customer_agreement_pdf_r2_url' => $kyc?->vendor_customer_agreement_pdf_r2_url ? $this->r2->getSignedUrl($kyc->vendor_customer_agreement_pdf_r2_url) : null,
             'agreement_download_url' => $kyc?->vendor_customer_agreement_pdf_r2_url ? $this->r2->signedDownloadUrl('kyc_agreement', $kyc->id) : null,
-            'installation_site_image_r2_url' => $kyc?->installation_site_image_r2_url ? $this->r2->resolveReachableUrl($kyc->installation_site_image_r2_url) : null,
+            'agreement_filename' => $kyc?->vendor_customer_agreement_pdf_r2_url ? DocumentFilenameHelper::forMediaType('kyc_agreement', $kyc, $kyc->vendor_customer_agreement_pdf_r2_url) : null,
+            'installation_site_image_r2_url' => $kyc?->installation_site_image_r2_url ? $this->r2->getSignedUrl($kyc->installation_site_image_r2_url) : null,
             'installation_site_download_url' => $kyc?->installation_site_image_r2_url ? $this->r2->signedDownloadUrl('kyc_site_image', $kyc->id) : null,
-            'consumer_signature_image_r2_url' => $kyc?->consumer_signature_image_r2_url ? $this->r2->resolveReachableUrl($kyc->consumer_signature_image_r2_url) : null,
+            'installation_site_filename' => $kyc?->installation_site_image_r2_url ? DocumentFilenameHelper::forMediaType('kyc_site_image', $kyc, $kyc->installation_site_image_r2_url) : null,
+            'consumer_signature_image_r2_url' => $kyc?->consumer_signature_image_r2_url ? $this->r2->getSignedUrl($kyc->consumer_signature_image_r2_url) : null,
             'consumer_signature_download_url' => $kyc?->consumer_signature_image_r2_url ? $this->r2->signedDownloadUrl('kyc_signature', $kyc->id) : null,
-            'dev_done_by_sign_r2_url' => $assessment?->dev_done_by_sign_url ? $this->r2->resolveReachableUrl($assessment->dev_done_by_sign_url) : null,
+            'consumer_signature_filename' => $kyc?->consumer_signature_image_r2_url ? DocumentFilenameHelper::forMediaType('kyc_signature', $kyc, $kyc->consumer_signature_image_r2_url) : null,
+            'state_subsidy_security_cheque_r2_url' => $kyc?->state_subsidy_security_cheque_r2_url ? $this->r2->getSignedUrl($kyc->state_subsidy_security_cheque_r2_url) : null,
+            'state_subsidy_security_cheque_download_url' => $kyc?->state_subsidy_security_cheque_r2_url ? $this->r2->signedDownloadUrl('kyc_state_security_cheque', $kyc->id) : null,
+            'state_subsidy_security_cheque_filename' => $kyc?->state_subsidy_security_cheque_r2_url ? DocumentFilenameHelper::forMediaType('kyc_state_security_cheque', $kyc, $kyc->state_subsidy_security_cheque_r2_url) : null,
+            'central_subsidy_security_cheque_r2_url' => $kyc?->central_subsidy_security_cheque_r2_url ? $this->r2->getSignedUrl($kyc->central_subsidy_security_cheque_r2_url) : null,
+            'central_subsidy_security_cheque_download_url' => $kyc?->central_subsidy_security_cheque_r2_url ? $this->r2->signedDownloadUrl('kyc_central_security_cheque', $kyc->id) : null,
+            'central_subsidy_security_cheque_filename' => $kyc?->central_subsidy_security_cheque_r2_url ? DocumentFilenameHelper::forMediaType('kyc_central_security_cheque', $kyc, $kyc->central_subsidy_security_cheque_r2_url) : null,
+            'dev_done_by_sign_r2_url' => $assessment?->dev_done_by_sign_url ? $this->r2->getSignedUrl($assessment->dev_done_by_sign_url) : null,
             'dev_done_by_sign_download_url' => ($assessment && $assessment->dev_done_by_sign_url) ? $this->r2->signedDownloadUrl('assessment_dev_sign', $assessment->id) : null,
-            'site_assessment_pdf_r2_url' => $assessment?->assessment_pdf_r2_url ? $this->r2->resolveReachableUrl($assessment->assessment_pdf_r2_url) : null,
+            'dev_done_by_sign_filename' => ($assessment && $assessment->dev_done_by_sign_url) ? DocumentFilenameHelper::forMediaType('assessment_dev_sign', $assessment, $assessment->dev_done_by_sign_url) : null,
+            'site_assessment_pdf_r2_url' => $assessment?->assessment_pdf_r2_url ? $this->r2->getSignedUrl($assessment->assessment_pdf_r2_url) : null,
             'site_assessment_download_url' => $assessment ? $this->r2->signedDownloadUrl('site_assessment', $assessment->id) : null,
+            'site_assessment_filename' => $assessment ? DocumentFilenameHelper::siteAssessment($lead?->reference_no, $lead?->consumer_name) : null,
         ] : null;
 
         $caNumber = $assessment?->ca_number ?: $lead?->ca_number;
@@ -238,12 +275,11 @@ class ManagerController extends Controller
                 'telesales_data' => $discrepancy?->telesales_data_json,
                 'onsite_data' => $discrepancy?->onsite_data_json,
                 'discrepancy_pdf_r2_url' => $discrepancy?->discrepancy_pdf_r2_url
-                    ? $this->r2->resolveReachableUrl($discrepancy->discrepancy_pdf_r2_url) : null,
+                    ? $this->r2->getSignedUrl($discrepancy->discrepancy_pdf_r2_url) : null,
                 'download_url' => $discrepancy ? $this->r2->signedDownloadUrl('discrepancy', $discrepancy->id) : null,
+                'download_filename' => $discrepancy ? DocumentFilenameHelper::consumerDiscrepancy($lead?->reference_no, $lead?->consumer_name) : null,
             ],
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get([
-                'id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity',
-            ]),
+            'available_inventory_skus' => InventoryStockGuard::cachedDropdownItems(),
             'inventory_quantities_taken' => $invSummary['items'],
             'inventory_issue_entries' => $invSummary['entries'],
             'solar_panel_quantity_taken' => $invSummary['solar_panel_quantity_taken'],
@@ -378,9 +414,7 @@ class ManagerController extends Controller
             'solar_panel_quantity_taken' => $invSummary['solar_panel_quantity_taken'],
             'solar_inverter_quantity_taken' => $invSummary['solar_inverter_quantity_taken'],
             'data_logger_quantity_taken' => $invSummary['data_logger_quantity_taken'],
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get([
-                'id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity',
-            ]),
+            'available_inventory_skus' => InventoryStockGuard::cachedDropdownItems(),
         ], 'Materials issued and warehouse stock deducted.', 201);
     }
 
@@ -494,9 +528,7 @@ class ManagerController extends Controller
             'solar_panel_quantity_taken' => $invSummary['solar_panel_quantity_taken'],
             'solar_inverter_quantity_taken' => $invSummary['solar_inverter_quantity_taken'],
             'data_logger_quantity_taken' => $invSummary['data_logger_quantity_taken'],
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get([
-                'id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity',
-            ]),
+            'available_inventory_skus' => InventoryStockGuard::cachedDropdownItems(),
         ], 'Material allocation updated.');
     }
 
@@ -576,9 +608,7 @@ class ManagerController extends Controller
             'solar_panel_quantity_taken' => $invSummary['solar_panel_quantity_taken'],
             'solar_inverter_quantity_taken' => $invSummary['solar_inverter_quantity_taken'],
             'data_logger_quantity_taken' => $invSummary['data_logger_quantity_taken'],
-            'available_inventory_skus' => InventoryItem::orderBy('item_name')->get([
-                'id', 'sku', 'item_name', 'category', 'panel_capacity_wp', 'make_model', 'unit', 'available_quantity',
-            ]),
+            'available_inventory_skus' => InventoryStockGuard::cachedDropdownItems(),
         ], 'Material allocation removed and stock restored.');
     }
 
@@ -742,17 +772,7 @@ class ManagerController extends Controller
         });
 
         $updated = $result['project'];
-        $lead = $updated->lead;
-        $this->fcm->notifyUser(
-            $installer,
-            $result['is_reassign'] ? 'Solar Installation Reassigned to You' : 'New Solar Installation Assigned',
-            "Project {$updated->project_code} (" . ($lead?->capacity_kw ?? '') . ' kW, Pincode ' . ($lead?->pincode ?? '') . ') has been assigned to you by Manager.',
-            [
-                'project_id' => $updated->id,
-                'project_code' => $updated->project_code,
-                'type' => 'installers_onsite',
-            ]
-        );
+        $this->fcm->notifyInstallerAssigned($installer, $updated);
 
         InventoryStockGuard::flushAdminKpiCache();
 
@@ -799,11 +819,7 @@ class ManagerController extends Controller
             abort(403, 'Manager role required.');
         }
 
-        if (in_array($project->current_stage, ['manager_review', 'installers_onsite'], true)) {
-            return;
-        }
-
-        if ((int) $project->manager_id !== (int) $user->id) {
+        if (!(new ProjectPolicy())->manage($user, $project)) {
             abort(403, 'This project is not in Manager Review / Installation or assigned to you.');
         }
     }

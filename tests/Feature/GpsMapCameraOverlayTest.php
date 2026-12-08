@@ -187,27 +187,39 @@ class GpsMapCameraOverlayTest extends TestCase
             'captured_at' => '2026-12-02T14:46:00+05:30',
         ], ['Accept' => 'application/json'])->assertCreated();
 
-        // 3. Instant Direct KYC artifact uploads (plus Retake overwrite)
-        foreach (['aadhaar_front', 'aadhaar_back', 'pan_front', 'cancelled_cheque_image', 'installation_site_image'] as $field) {
-            $artRes = $this->post("/api/executive/visits/{$leadId}/upload-artifact", [
-                'field' => $field,
-                'file' => UploadedFile::fake()->image("{$field}.jpg", 900, 700),
-                'latitude' => 28.6281,
-                'longitude' => 77.3651,
-                'captured_at' => '2026-12-02T14:47:00+05:30',
+        // 3. Instant Direct KYC artifact uploads:
+        //    - Clean PII/Cheque docs (aadhaar_front/back, pan_front, cancelled_cheque_image) => NO GPS overlay / location_map_url
+        //    - installation_site_image => GPS Map Camera overlay + location_map_url active
+        foreach (['aadhaar_front', 'aadhaar_back', 'pan_front', 'cancelled_cheque_image'] as $cleanField) {
+            $cleanRes = $this->post("/api/executive/visits/{$leadId}/upload-artifact", [
+                'field' => $cleanField,
+                'file' => UploadedFile::fake()->image("{$cleanField}.jpg", 900, 700),
             ], ['Accept' => 'application/json'])->assertOk();
 
-            $artRes->assertJsonPath('data.location_map_url', 'https://maps.google.com/?q=28.628100,77.365100');
+            $cleanRes->assertJsonPath('data.geotagged', false);
+            $cleanRes->assertJsonPath('data.location_map_url', null);
         }
 
-        // Retake Aadhaar Front overwrites cleanly without prematurely completing Step 2
+        $siteRes = $this->post("/api/executive/visits/{$leadId}/upload-artifact", [
+            'field' => 'installation_site_image',
+            'file' => UploadedFile::fake()->image('installation_site_image.jpg', 900, 700),
+            'latitude' => 28.6281,
+            'longitude' => 77.3651,
+            'captured_at' => '2026-12-02T14:47:00+05:30',
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $siteRes->assertJsonPath('data.geotagged', true);
+        $siteRes->assertJsonPath('data.location_map_url', 'https://maps.google.com/?q=28.628100,77.365100');
+
+        // Retake Aadhaar Front overwrites cleanly without prematurely completing Step 2 and stays non-geotagged
         $retakeRes = $this->post("/api/executive/visits/{$leadId}/upload-artifact", [
             'field' => 'aadhaar_front',
             'file' => UploadedFile::fake()->image('aadhaar_front_retake.jpg', 900, 700),
             'latitude' => 28.6282,
             'longitude' => 77.3652,
         ], ['Accept' => 'application/json'])->assertOk();
-        $retakeRes->assertJsonPath('data.location_map_url', 'https://maps.google.com/?q=28.628200,77.365200');
+        $retakeRes->assertJsonPath('data.geotagged', false);
+        $retakeRes->assertJsonPath('data.location_map_url', null);
 
         $this->getJson("/api/executive/visits/{$leadId}")
             ->assertOk()
@@ -259,8 +271,18 @@ class GpsMapCameraOverlayTest extends TestCase
             'location_map_url' => 'https://maps.google.com/?q=28.628500,77.365500',
         ]);
 
-        $proofRes = $this->post("/api/installer/projects/{$projectId}/proofs/state_subsidy_security_cheque", [
-            'photo' => UploadedFile::fake()->image('cheque.jpg', 1000, 800),
+        // Sales Executive uploads State & Central Subsidy Security Cheques cleanly (NO GPS overlay / NO lat-lng required)
+        Sanctum::actingAs($salesExec);
+        $chequeRes = $this->post("/api/executive/visits/{$leadId}/upload-artifact", [
+            'field' => 'state_subsidy_security_cheque',
+            'file' => UploadedFile::fake()->image('state_cheque.jpg', 1000, 800),
+        ], ['Accept' => 'application/json'])->assertOk();
+        $chequeRes->assertJsonPath('data.geotagged', false);
+        $chequeRes->assertJsonPath('data.location_map_url', null);
+
+        Sanctum::actingAs($installer);
+        $proofRes = $this->post("/api/installer/projects/{$projectId}/proofs/clamp_tightness", [
+            'photo' => UploadedFile::fake()->image('clamp.jpg', 1000, 800),
             'latitude' => 28.6286,
             'longitude' => 77.3656,
             'captured_at' => '2026-12-02T14:51:00+05:30',
@@ -269,16 +291,16 @@ class GpsMapCameraOverlayTest extends TestCase
         $proofRes->assertJsonPath('data.location_map_url', 'https://maps.google.com/?q=28.628600,77.365600');
         $this->assertDatabaseHas('project_installer_proofs', [
             'project_id' => $projectId,
-            'proof_code' => 'state_subsidy_security_cheque',
+            'proof_code' => 'clamp_tightness',
             'location_map_url' => 'https://maps.google.com/?q=28.628600,77.365600',
         ]);
 
-        // 6. Documentator, Admin & Subsidy endpoints all expose location_map_url
+        // 6. Documentator, Admin & Subsidy endpoints preserve clean cheques (null location_map_url) and geotagged site/installer photos
         Project::findOrFail($projectId)->update(['documentator_id' => $documentator->id]);
         Sanctum::actingAs($documentator);
         $this->getJson("/api/documentator/projects/{$projectId}")
             ->assertOk()
-            ->assertJsonPath('data.project.security_cheques.state_subsidy_security_cheque.location_map_url', 'https://maps.google.com/?q=28.628600,77.365600')
+            ->assertJsonPath('data.project.security_cheques.state_subsidy_security_cheque.location_map_url', null)
             ->assertJsonPath('data.project.panel_serials.0.location_map_url', 'https://maps.google.com/?q=28.628500,77.365500')
             ->assertJsonPath('data.project.sales_executive_files.executive_selfie_map_url', 'https://maps.google.com/?q=28.627900,77.364900');
 
@@ -444,5 +466,65 @@ class GpsMapCameraOverlayTest extends TestCase
             'captured_at_formatted' => 'Thursday, 03/12/2026 01:36 PM GMT +05:30',
         ], ['Accept' => 'application/json'])->assertOk();
         $this->assertSame('2026-12-03T13:36:00+05:30', $proofRes->json('data.stamped_at'));
+    }
+
+    public function test_clean_document_upload_strips_overlay_and_preserves_document_pixels(): void
+    {
+        // Create a solid bright-white document image (simulating MICR/PAN text near bottom edge)
+        $tmpPath = tempnam(sys_get_temp_dir(), 'ztrack_clean_doc_') . '.jpg';
+        $im = imagecreatetruecolor(1000, 600);
+        $white = imagecolorallocate($im, 255, 255, 255);
+        imagefill($im, 0, 0, $white);
+        imagejpeg($im, $tmpPath, 95);
+
+        $file = new UploadedFile($tmpPath, 'cheque.jpg', 'image/jpeg', null, true);
+        $r2 = app(R2MediaService::class);
+
+        $clean = $r2->uploadCleanDocument($file, 'test/clean_docs', null, 'Ztrack_Cancelled_Cheque_TEST.jpg');
+        $this->assertFalse($clean['geotagged']);
+        $this->assertNull($clean['location_map_url']);
+        $this->assertNull($clean['stamp_text']);
+        $this->assertNull($clean['latitude']);
+        $this->assertNull($clean['longitude']);
+        Storage::disk('r2')->assertExists($clean['path']);
+
+        // Bottom region must remain bright white (no dark GPS card drawn over MICR/IFSC line)
+        $storedBytes = Storage::disk('r2')->get($clean['path']);
+        $decoded = imagecreatefromstring($storedBytes);
+        $this->assertNotFalse($decoded);
+        $rgb = imagecolorat($decoded, 500, imagesy($decoded) - 30);
+        $r = ($rgb >> 16) & 0xFF;
+        $g = ($rgb >> 8) & 0xFF;
+        $b = $rgb & 0xFF;
+        $this->assertGreaterThan(240, $r);
+        $this->assertGreaterThan(240, $g);
+        $this->assertGreaterThan(240, $b);
+
+        // Contrast: geotagged photo on same white canvas MUST draw the dark GPS card at bottom
+        $stamped = $r2->stampAndUpload(
+            new UploadedFile($tmpPath, 'site.jpg', 'image/jpeg', null, true),
+            'test/stamped_docs',
+            28.6281,
+            77.3651,
+            '2026-12-03T13:36:00+05:30',
+            null,
+            null,
+            null,
+            'Ztrack_Site_Photo_TEST.jpg',
+            true
+        );
+        $this->assertTrue($stamped['geotagged']);
+        $this->assertSame('https://maps.google.com/?q=28.628100,77.365100', $stamped['location_map_url']);
+        $stampedDecoded = imagecreatefromstring(Storage::disk('r2')->get($stamped['path']));
+        $this->assertNotFalse($stampedDecoded);
+        $sRgb = imagecolorat($stampedDecoded, 500, imagesy($stampedDecoded) - 40);
+        $sr = ($sRgb >> 16) & 0xFF;
+        $sg = ($sRgb >> 8) & 0xFF;
+        $sb = $sRgb & 0xFF;
+        $this->assertLessThan(80, $sr);
+        $this->assertLessThan(80, $sg);
+        $this->assertLessThan(100, $sb);
+
+        @unlink($tmpPath);
     }
 }

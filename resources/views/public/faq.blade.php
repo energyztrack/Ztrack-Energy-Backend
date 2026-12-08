@@ -104,13 +104,18 @@
                                         :aria-expanded="(openIndex === {{ $idx }}).toString()"
                                         class="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 text-left">
                                     <span class="text-sm sm:text-base font-bold text-[#0F172A]">{{ $question }}</span>
-                                    <span class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition"
+                                    <span class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 icon-blur-crossfade"
                                           :class="openIndex === {{ $idx }} ? 'bg-[#065F46] text-white rotate-180' : 'bg-white text-[#475569]'">
                                         @include('public.partials.icon', ['name' => 'chevron-down', 'class' => 'w-4 h-4'])
                                     </span>
                                 </button>
-                                <div x-show="openIndex === {{ $idx }}" x-cloak class="px-5 sm:px-6 pb-5 text-sm text-[#475569] leading-relaxed">
-                                    {{ $answer }}
+                                <div class="in-place-morph" :class="openIndex === {{ $idx }} ? 'is-open' : ''">
+                                    <div class="in-place-morph-inner">
+                                        <div class="px-5 sm:px-6 pb-5 text-sm text-[#475569] leading-relaxed"
+                                             :class="openIndex === {{ $idx }} ? 'mask-reveal' : ''">
+                                            {{ $answer }}
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         @endforeach

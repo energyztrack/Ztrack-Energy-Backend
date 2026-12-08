@@ -24,6 +24,8 @@ final class EditPermissions
         'cancelled_cheque_image' => ['column' => 'cancelled_cheque_image_r2_url', 'kind' => 'image'],
         'installation_site_image' => ['column' => 'installation_site_image_r2_url', 'kind' => 'image'],
         'consumer_signature_image' => ['column' => 'consumer_signature_image_r2_url', 'kind' => 'image'],
+        'state_subsidy_security_cheque' => ['column' => 'state_subsidy_security_cheque_r2_url', 'kind' => 'image'],
+        'central_subsidy_security_cheque' => ['column' => 'central_subsidy_security_cheque_r2_url', 'kind' => 'image'],
         'electricity_bill_pdf' => ['column' => 'electricity_bill_pdf_r2_url', 'kind' => 'image_or_pdf'],
         'vendor_customer_agreement_pdf' => ['column' => 'vendor_customer_agreement_pdf_r2_url', 'kind' => 'image_or_pdf'],
     ];
@@ -122,8 +124,7 @@ final class EditPermissions
 
         if (
             self::sub($user, 'documentator')
-            && ((int) $project->documentator_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->documentator_id || $project->current_stage === 'documentation')))
+            && ((int) $project->documentator_id === (int) $user->id || $user->isSupervisor())
             && $project->current_stage === 'documentation'
         ) {
             return array_keys(self::DOCUMENTATOR_SLOTS);
@@ -159,7 +160,7 @@ final class EditPermissions
         if (
             self::sub($user, 'subsidy_team')
             && ((int) $project->subsidy_team_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing')))
+                || ($user->isSupervisor() && in_array((string) $project->current_stage, ['subsidy_processing', 'subsidy_collection'], true)))
         ) {
             return self::SUBSIDY_FIELDS;
         }
@@ -167,7 +168,7 @@ final class EditPermissions
         if (
             self::sub($user, 'collection_team')
             && ((int) $project->collection_team_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->collection_team_id || $project->current_stage === 'subsidy_collection')))
+                || ($user->isSupervisor() && $project->current_stage === 'subsidy_collection'))
         ) {
             return self::COLLECTION_FIELDS;
         }

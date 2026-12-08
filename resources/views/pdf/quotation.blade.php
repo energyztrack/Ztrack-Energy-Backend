@@ -295,7 +295,7 @@ $bomRows = [
 ];
 ?>
 <div class="sheet">
-    <!-- 1. Top Company Letterhead Header -->
+    {{-- 1. Top Company Letterhead Header --}}
     <table class="top-meta-table">
         <tr>
             <td style="width: 34%;" class="gst-text">GSTNO.09AACCZ6168K1ZN</td>
@@ -325,7 +325,7 @@ $bomRows = [
         </tr>
     </table>
 
-    <!-- 2. Client Details Block -->
+    {{-- 2. Client Details Block --}}
     <table class="client-table">
         <tr>
             <td class="client-label">Client Details</td>
@@ -350,7 +350,7 @@ $bomRows = [
         </tr>
     </table>
 
-    <!-- 3. Bill of Materials (BOM) 14-Row Specification Table -->
+    {{-- 3. Bill of Materials (BOM) 14-Row Specification Table --}}
     <table class="bom-table">
         <thead>
             <tr>
@@ -374,7 +374,7 @@ $bomRows = [
         </tbody>
     </table>
 
-    <!-- 4. Work Charge & Pricing Summary Table -->
+    {{-- 4. Work Charge & Pricing Summary Table --}}
     <table class="pricing-table">
         <thead>
             <tr>
@@ -420,7 +420,7 @@ $bomRows = [
         </tbody>
     </table>
 
-    <!-- 5. Payment Terms, Bank Details & Statutory DCR Terms Block -->
+    {{-- 5. Payment Terms, Bank Details & Statutory DCR Terms Block --}}
     <table class="terms-grid">
         <tr>
             <td style="width: 50%;">
@@ -448,7 +448,7 @@ $bomRows = [
         DCR Declaration: "I, ZTRACK ENERGY PRIVATE LIMITED, hereby declare and confirm that all solar loan applications submitted through Bank for the customers will strictly utilize DCR (Domestic Content Requirement) panels, in full compliance with the updated government guidelines effective from June 1, 2026."
     </div>
 
-    <!-- Signatory & Footer -->
+    {{-- Signatory & Footer --}}
     <table class="sign-table">
         <tr>
             <td style="width: 60%; font-size: 7.4px; color: #475569;">

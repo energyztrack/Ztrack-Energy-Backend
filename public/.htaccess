@@ -5,6 +5,10 @@
 
     RewriteEngine On
 
+    # Block direct browser access to .env, .git, storage/, and source maps (*.map)
+    RewriteRule (?:^|/)(?:\.env(?:\..*)?|\.git(?:/.*)?|storage(?:/.*)?)$ - [F,L,NC]
+    RewriteRule \.map$ - [F,L,NC]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
@@ -19,3 +23,13 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+<FilesMatch "(?:^\.env|\.map$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

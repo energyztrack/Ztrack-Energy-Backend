@@ -521,5 +521,164 @@ class WorkflowBugsFixTest extends TestCase
             ->assertJsonPath('data.projects.data.0.collection_alert_summary.whatsapp_location_link', 'https://maps.google.com/?q=28.5700,77.3200')
             ->assertJsonPath('data.projects.data.0.collection_alert_summary.pincode', '201301')
             ->assertJsonPath('data.projects.data.0.collection_alert_summary.total_reimbursed_amount', 78000);
+
+        $this->getJson("/api/collection/projects/{$project->id}")
+            ->assertOk()
+            ->assertJsonPath('data.project.whatsapp_location_link', 'https://maps.google.com/?q=28.5700,77.3200')
+            ->assertJsonPath('data.project.ca_number', 'CA-ZPL-4455');
+    }
+
+    public function test_documentator_subsidy_and_collection_show_endpoints_serialize_normalized_fields_and_location_fallbacks(): void
+    {
+        $docUser = User::where('sub_role', 'documentator')->firstOrFail();
+        $subUser = User::where('sub_role', 'subsidy_team')->firstOrFail();
+        $colUser = User::where('sub_role', 'collection_team')->firstOrFail();
+        $admin = User::where('role', 'admin')->firstOrFail();
+
+        $lead = Lead::create([
+            'source' => 'tele_sales_call',
+            'consumer_name' => 'Normalized Detail Consumer',
+            'phone' => '9812340001',
+            'ca_number' => 'CA-NORM-7788',
+            'address' => 'Plot 9, Sector 62, Noida',
+            'city' => 'Noida',
+            'state' => 'UP',
+            'pincode' => '201301',
+            'whatsapp_location_link' => null,
+            'capacity_kw' => 3.00,
+            'current_stage' => 'documentation',
+            'active_team' => 'documentator',
+        ]);
+
+        \App\Models\SiteVisit::create([
+            'lead_id' => $lead->id,
+            'sales_executive_id' => $admin->id,
+            'executive_selfie_r2_url' => 'https://r2.test/selfie.jpg',
+            'visit_lat' => 28.6270,
+            'visit_lng' => 77.3650,
+            'latitude' => 28.6270,
+            'longitude' => 77.3650,
+            'location_map_url' => 'https://maps.google.com/?q=28.6270,77.3650',
+            'visited_at' => now(),
+        ]);
+
+        $project = Project::create([
+            'project_code' => 'SRP-NORM-01',
+            'lead_id' => $lead->id,
+            'documentator_id' => $docUser->id,
+            'subsidy_team_id' => $subUser->id,
+            'collection_team_id' => $colUser->id,
+            'current_stage' => 'documentation',
+            'active_team' => 'documentator',
+            'status' => 'undergoing',
+            'wiring_video_r2_url' => 'https://r2.test/projects/1/wiring.mp4',
+        ]);
+
+        \App\Models\SiteAssessmentForm::create([
+            'lead_id' => $lead->id,
+            'project_id' => $project->id,
+            'filled_by_user_id' => $admin->id,
+            'date_of_dev_done' => now()->toDateString(),
+            'client_name' => 'Normalized Detail Consumer',
+            'ca_number' => 'CA-NORM-7788',
+            'project_capacity' => 3.00,
+            'roof_type' => 'rcc_flat',
+            'no_of_floors' => 2,
+            'assessment_pdf_r2_url' => 'https://r2.test/assessment.pdf',
+            'location_map_url' => 'https://maps.google.com/?q=28.6270,77.3650',
+        ]);
+
+        \App\Models\ProjectKycDocument::create([
+            'lead_id' => $lead->id,
+            'project_id' => $project->id,
+            'uploaded_by_user_id' => $admin->id,
+            'aadhaar_front_r2_url' => 'https://r2.test/af.jpg',
+            'aadhaar_back_r2_url' => 'https://r2.test/ab.jpg',
+            'pan_front_r2_url' => 'https://r2.test/pan.jpg',
+            'cancelled_cheque_image_r2_url' => 'https://r2.test/cheque.jpg',
+            'electricity_bill_pdf_r2_url' => 'https://r2.test/bill.pdf',
+            'vendor_customer_agreement_pdf_r2_url' => 'https://r2.test/agr.pdf',
+            'installation_site_image_r2_url' => 'https://r2.test/site.jpg',
+            'consumer_signature_image_r2_url' => 'https://r2.test/sig.png',
+            'documentator_compiled_pdf_r2_url' => 'https://r2.test/compiled.pdf',
+        ]);
+
+        \App\Models\ConsumerDetailDiscrepancy::create([
+            'lead_id' => $lead->id,
+            'project_id' => $project->id,
+            'reported_by_user_id' => $admin->id,
+            'mismatched_fields' => ['address'],
+            'telesales_data_json' => ['address' => 'Plot 9'],
+            'onsite_data_json' => ['address' => 'Plot 9A'],
+            'discrepancy_pdf_r2_url' => 'https://r2.test/discrepancy.pdf',
+        ]);
+
+        $panelSku = \App\Models\InventoryItem::where('category', 'solar_panel')->firstOrFail();
+        \App\Models\ProjectEquipmentSerial::create([
+            'project_id' => $project->id,
+            'inventory_item_id' => $panelSku->id,
+            'installer_id' => $admin->id,
+            'equipment_type' => 'solar_panel',
+            'serial_number' => 'PNL-NORM-01',
+            'quantity_used' => 1,
+            'equipment_photo_r2_url' => 'https://r2.test/panel.jpg',
+            'scanned_at' => now(),
+        ]);
+
+        \App\Models\ProjectInstallerProof::create([
+            'project_id' => $project->id,
+            'installer_id' => $admin->id,
+            'proof_code' => 'earthing_pit_connection',
+            'photo_r2_url' => 'https://r2.test/earthing.jpg',
+            'latitude' => 28.6270,
+            'longitude' => 77.3650,
+            'captured_at' => now(),
+        ]);
+        \App\Models\ProjectInstallerProof::create([
+            'project_id' => $project->id,
+            'installer_id' => $admin->id,
+            'proof_code' => 'state_subsidy_security_cheque',
+            'photo_r2_url' => 'https://r2.test/state-cheque.jpg',
+            'latitude' => 28.6270,
+            'longitude' => 77.3650,
+            'captured_at' => now(),
+        ]);
+
+        ProjectSubsidyAndCollection::create([
+            'project_id' => $project->id,
+            'central_subsidy_status' => 'subsidy_reimbursed',
+            'central_disbursed_amount' => 78000,
+        ]);
+
+        Sanctum::actingAs($docUser);
+        $docShow = $this->getJson("/api/documentator/projects/{$project->id}")
+            ->assertOk()
+            ->assertJsonPath('data.project.equipment_serials.solar_panel.0.serial_number', 'PNL-NORM-01')
+            ->assertJsonPath('data.project.earthing_pit_photos.0.proof_code', 'earthing_pit_connection')
+            ->assertJsonPath('data.project.security_cheques.state_subsidy_security_cheque.photo_r2_url', 'https://r2.test/state-cheque.jpg')
+            ->assertJsonPath('data.project.kyc_and_assessment_files.assessment_pdf_r2_url', 'https://r2.test/assessment.pdf')
+            ->assertJsonPath('data.project.kyc_and_assessment_files.discrepancy_pdf_r2_url', 'https://r2.test/discrepancy.pdf')
+            ->assertJsonPath('data.project.kyc_and_assessment_files.ca_number', 'CA-NORM-7788')
+            ->assertJsonPath('data.project.kyc_and_assessment_files.site_assessment.roof_type', 'rcc_flat');
+        $this->assertArrayNotHasKey('whatsapp_location_link', $docShow->json('data.project'));
+        $this->assertArrayNotHasKey('whatsapp_location_link', $docShow->json('data.project.consumer_details'));
+
+        $project->update(['current_stage' => 'subsidy_processing', 'active_team' => 'subsidy_team']);
+        Sanctum::actingAs($subUser);
+        $subShow = $this->getJson("/api/subsidy/projects/{$project->id}")
+            ->assertOk()
+            ->assertJsonPath('data.project.ca_number', 'CA-NORM-7788')
+            ->assertJsonPath('data.project.tagged_compliance_pdf.label', '[SRP-NORM-01] Normalized Detail Consumer — Compliance Document.pdf');
+        $this->assertArrayNotHasKey('whatsapp_location_link', $subShow->json('data.project'));
+        $this->assertArrayNotHasKey('whatsapp_location_link', $subShow->json('data.project.lead'));
+
+        $project->update(['current_stage' => 'subsidy_collection', 'active_team' => 'collection_team']);
+        Sanctum::actingAs($colUser);
+        $this->getJson("/api/collection/projects/{$project->id}")
+            ->assertOk()
+            ->assertJsonPath('data.project.whatsapp_location_link', null)
+            ->assertJsonPath('data.project.location_map_url', 'https://maps.google.com/?q=28.6270,77.3650')
+            ->assertJsonPath('data.project.collection_alert_summary.location_map_url', 'https://maps.google.com/?q=28.6270,77.3650')
+            ->assertJsonPath('data.project.ca_number', 'CA-NORM-7788');
     }
 }

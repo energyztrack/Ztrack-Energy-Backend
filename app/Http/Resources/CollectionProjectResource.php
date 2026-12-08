@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\LocationLinkVisibility;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -32,10 +33,29 @@ class CollectionProjectResource extends JsonResource
         $statePending = round((float) ($sub?->state_pending_amount ?? 0), 2);
         $totalPending = round($centralPending + $statePending, 2);
 
+        $r2 = app(R2MediaService::class);
         $canViewLocation = LocationLinkVisibility::canView($user, $lead, $project, false);
-        $locationLink = ($canViewLocation && !empty($lead?->whatsapp_location_link))
-            ? $lead->whatsapp_location_link
+        $whatsappLocationLink = ($canViewLocation && !empty($lead?->whatsapp_location_link))
+            ? (string) $lead->whatsapp_location_link
             : null;
+        $fallbackMapUrl = null;
+        if ($canViewLocation) {
+            $visitMapUrl = ($lead && $lead->relationLoaded('latestSiteVisit'))
+                ? $lead->latestSiteVisit?->location_map_url
+                : null;
+            $assessMapUrl = $assessment?->location_map_url;
+            $kycMapUrl = $kyc?->location_map_url;
+            $wiringMapUrl = $r2->buildGoogleMapsUrl(
+                $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
+                $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null
+            );
+            foreach ([$visitMapUrl, $assessMapUrl, $kycMapUrl, $wiringMapUrl] as $candidate) {
+                if (is_string($candidate) && trim($candidate) !== '') {
+                    $fallbackMapUrl = trim($candidate);
+                    break;
+                }
+            }
+        }
 
         $summary = [
             'project_code' => $project->project_code,
@@ -59,8 +79,9 @@ class CollectionProjectResource extends JsonResource
             'total_pending_amount' => $totalPending,
         ];
 
-        if ($locationLink !== null) {
-            $summary['whatsapp_location_link'] = $locationLink;
+        if ($canViewLocation) {
+            $summary['whatsapp_location_link'] = $whatsappLocationLink;
+            $summary['location_map_url'] = $fallbackMapUrl;
         }
 
         $project->setAttribute('collection_alert_summary', $summary);
@@ -69,21 +90,31 @@ class CollectionProjectResource extends JsonResource
         $data['ca_number'] = $caNumber;
         $data['collection_alert_summary'] = $summary;
 
-        if ($locationLink !== null) {
-            $data['whatsapp_location_link'] = $locationLink;
+        if ($canViewLocation) {
+            $data['whatsapp_location_link'] = $whatsappLocationLink;
+            $data['location_map_url'] = $fallbackMapUrl;
             if (isset($data['lead']) && is_array($data['lead'])) {
-                $data['lead']['whatsapp_location_link'] = $locationLink;
+                $data['lead']['whatsapp_location_link'] = $whatsappLocationLink;
+                $data['lead']['location_map_url'] = $fallbackMapUrl;
             }
         } else {
-            unset($data['whatsapp_location_link']);
+            unset($data['whatsapp_location_link'], $data['location_map_url']);
             if (isset($data['lead']) && is_array($data['lead'])) {
-                unset($data['lead']['whatsapp_location_link']);
+                unset($data['lead']['whatsapp_location_link'], $data['lead']['location_map_url']);
             }
         }
 
         if ($kyc && !empty($kyc->documentator_compiled_pdf_r2_url)) {
-            $r2 = app(R2MediaService::class);
             $data['compiled_pdf_download_url'] = $r2->signedDownloadUrl('documentator_compiled', $kyc->id);
+            $data['compiled_pdf_download_filename'] = DocumentFilenameHelper::compliancePacket(
+                $project->project_code,
+                $lead?->consumer_name
+            );
+            if (isset($data['kyc_documents']) && is_array($data['kyc_documents'])) {
+                $data['kyc_documents']['documentator_compiled_pdf_r2_url'] = $r2->getSignedUrl(
+                    (string) $kyc->documentator_compiled_pdf_r2_url
+                );
+            }
         }
 
         return $data;

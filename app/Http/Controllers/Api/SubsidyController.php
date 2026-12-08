@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\SubsidyProjectResource;
 use App\Models\Project;
+use App\Models\ProjectKycDocument;
 use App\Models\ProjectSubsidyAndCollection;
+use App\Models\SiteAssessmentForm;
 use App\Services\AuditLogService;
 use App\Services\ProjectWorkflowService;
 use App\Services\R2MediaService;
@@ -29,18 +31,7 @@ class SubsidyController extends Controller
         $query = Project::select([
             'id', 'project_code', 'lead_id', 'subsidy_team_id', 'collection_team_id',
             'current_stage', 'active_team', 'status', 'created_at', 'updated_at',
-        ])->with([
-            'lead:id,reference_no,consumer_name,phone,ca_number,address,city,pincode,state,capacity_kw,payment_mode',
-            'siteAssessmentForm:id,lead_id,project_id,ca_number',
-            'kycDocuments:id,project_id,lead_id,documentator_compiled_pdf_r2_url,notary_document_pdf_r2_url',
-            'subsidyAndCollection',
-            'subsidyTeam:id,custom_id,name',
-            'installerProofs' => fn ($q) => $q->select(['id', 'project_id', 'proof_code', 'photo_r2_url', 'latitude', 'longitude', 'location_map_url', 'stamped_at', 'captured_at'])
-                ->whereIn('proof_code', [
-                    'state_subsidy_security_cheque',
-                    'central_subsidy_security_cheque',
-                ]),
-        ])->whereIn('current_stage', [
+        ])->with($this->subsidyRelations())->whereIn('current_stage', [
             'subsidy_processing',
             'subsidy_collection',
             'closed',
@@ -50,8 +41,11 @@ class SubsidyController extends Controller
             if ($user->isSupervisor() && $user->sub_role === 'subsidy_team') {
                 $query->where(function ($q) use ($user) {
                     $q->where('subsidy_team_id', $user->id)
-                        ->orWhereNull('subsidy_team_id')
-                        ->orWhere('current_stage', 'subsidy_processing');
+                        ->orWhereIn('current_stage', [
+                            'subsidy_processing',
+                            'subsidy_collection',
+                            'closed',
+                        ]);
                 });
             } else {
                 $query->where('subsidy_team_id', $user->id);
@@ -62,12 +56,102 @@ class SubsidyController extends Controller
             $query->where('current_stage', $request->current_stage);
         }
 
+        $applySubsidyPortalStatus = static function ($q, string $column, string $rawStatus): void {
+            $norm = ProjectSubsidyAndCollection::normalizeStatus(trim($rawStatus)) ?? trim($rawStatus);
+            $statuses = $norm === 'disbursed' ? ['disbursed', 'subsidy_disbursed'] : [$norm];
+            if ($norm === 'not_processed') {
+                $q->where(function ($subQ) use ($column) {
+                    $subQ->whereDoesntHave('subsidyAndCollection')
+                        ->orWhereHas('subsidyAndCollection', fn ($sq) => $sq->whereIn($column, ['not_processed', ''])->orWhereNull($column));
+                });
+            } else {
+                $q->whereHas('subsidyAndCollection', fn ($sq) => $sq->whereIn($column, $statuses));
+            }
+        };
+
+        if ($request->filled('central_status') || $request->filled('central_subsidy_status')) {
+            $val = (string) ($request->input('central_status') ?? $request->input('central_subsidy_status'));
+            $applySubsidyPortalStatus($query, 'central_subsidy_status', $val);
+        }
+
+        if ($request->filled('state_status') || $request->filled('state_subsidy_status')) {
+            $val = (string) ($request->input('state_status') ?? $request->input('state_subsidy_status'));
+            $applySubsidyPortalStatus($query, 'state_subsidy_status', $val);
+        }
+
+        if ($request->filled('status')) {
+            $statusVal = trim((string) $request->input('status'));
+            $portalType = strtolower(trim((string) $request->input('portal_type', '')));
+
+            if (str_starts_with($statusVal, 'central:')) {
+                $applySubsidyPortalStatus($query, 'central_subsidy_status', substr($statusVal, 8));
+            } elseif (str_starts_with($statusVal, 'state:')) {
+                $applySubsidyPortalStatus($query, 'state_subsidy_status', substr($statusVal, 6));
+            } elseif ($portalType === 'central') {
+                $applySubsidyPortalStatus($query, 'central_subsidy_status', $statusVal);
+            } elseif ($portalType === 'state') {
+                $applySubsidyPortalStatus($query, 'state_subsidy_status', $statusVal);
+            } elseif (in_array($statusVal, Project::STAGES, true)) {
+                $query->where('current_stage', $statusVal);
+            } elseif (in_array($statusVal, ProjectSubsidyAndCollection::SUBSIDY_STATUSES, true)) {
+                $norm = ProjectSubsidyAndCollection::normalizeStatus($statusVal) ?? $statusVal;
+                $statuses = $norm === 'disbursed' ? ['disbursed', 'subsidy_disbursed'] : [$norm];
+                if ($norm === 'not_processed') {
+                    $query->where(function ($subQ) {
+                        $subQ->whereDoesntHave('subsidyAndCollection')
+                            ->orWhereHas('subsidyAndCollection', fn ($sq) => $sq
+                                ->where('central_subsidy_status', 'not_processed')
+                                ->orWhere('state_subsidy_status', 'not_processed'));
+                    });
+                } else {
+                    $query->whereHas('subsidyAndCollection', fn ($sq) => $sq
+                        ->whereIn('central_subsidy_status', $statuses)
+                        ->orWhereIn('state_subsidy_status', $statuses));
+                }
+            }
+        }
+
+        $query->filterByQueueParams($request);
+
         $projects = $query->paginate($this->resolvePerPage($request))->withQueryString();
         $projects->getCollection()->transform(fn (Project $project) => (new SubsidyProjectResource($project))->toArray($request));
 
         return $this->apiSuccess([
             'projects' => $projects,
         ], 'Subsidy queue fetched.');
+    }
+
+    /**
+     * GET /api/subsidy/projects/{id}
+     */
+    public function showProject(Request $request, int $id)
+    {
+        $project = Project::with($this->subsidyRelations())->findOrFail($id);
+        if (!$this->isAuthorizedForSubsidy($request->user(), $project)) {
+            return $this->apiError('This project is not assigned to you.', 403);
+        }
+
+        if (!$project->kycDocuments && $project->lead_id) {
+            $kyc = ProjectKycDocument::where('lead_id', $project->lead_id)->first();
+            if ($kyc) {
+                $project->setRelation('kycDocuments', $kyc);
+            }
+        }
+        if (!$project->siteAssessmentForm && $project->lead_id) {
+            $assessment = SiteAssessmentForm::where('lead_id', $project->lead_id)->first();
+            if ($assessment) {
+                $project->setRelation('siteAssessmentForm', $assessment);
+            }
+        }
+
+        return $this->apiSuccess([
+            'project' => (new SubsidyProjectResource($project))->toArray($request),
+        ], 'Subsidy project details fetched.');
+    }
+
+    public function show(Request $request, int $id)
+    {
+        return $this->showProject($request, $id);
     }
 
     /**
@@ -78,16 +162,8 @@ class SubsidyController extends Controller
     public function updateStatus(Request $request, int $id)
     {
         $project = Project::findOrFail($id);
-        $user = $request->user();
-
-        if (!$user->isAdmin()) {
-            $authorized = ($user->isSupervisor() && $user->sub_role === 'subsidy_team'
-                && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing' || (int) $project->subsidy_team_id === (int) $user->id))
-                || ($project->subsidy_team_id !== null && (int) $project->subsidy_team_id === (int) $user->id);
-
-            if (!$authorized) {
-                return $this->apiError('This project is not assigned to you.', 403);
-            }
+        if (!$this->isAuthorizedForSubsidy($request->user(), $project)) {
+            return $this->apiError('This project is not assigned to you.', 403);
         }
 
         $validated = $request->validate([
@@ -219,9 +295,38 @@ class SubsidyController extends Controller
         return $this->apiSuccess([
             'subsidy' => $result['subsidy'],
             'collection_alert_triggered' => $result['alert_triggered'],
-            'project' => (new SubsidyProjectResource($project->fresh(['lead', 'siteAssessmentForm', 'kycDocuments', 'subsidyAndCollection', 'subsidyTeam:id,custom_id,name', 'collectionTeam:id,custom_id,name'])))->toArray($request),
+            'project' => (new SubsidyProjectResource($project->fresh($this->subsidyRelations())))->toArray($request),
         ], $result['alert_triggered']
             ? 'Subsidy marked Reimbursed / Disbursed. Project forwarded and Collection Team alerted with consumer details.'
             : 'Subsidy status updated in tracker.');
+    }
+
+    private function subsidyRelations(): array
+    {
+        return [
+            'lead:id,reference_no,consumer_name,phone,ca_number,address,city,pincode,state,capacity_kw,payment_mode',
+            'siteAssessmentForm:id,lead_id,project_id,ca_number',
+            'kycDocuments:id,project_id,lead_id,documentator_compiled_pdf_r2_url,notary_document_pdf_r2_url',
+            'subsidyAndCollection',
+            'subsidyTeam:id,custom_id,name',
+            'collectionTeam:id,custom_id,name',
+            'installerProofs' => fn ($q) => $q->select(['id', 'project_id', 'proof_code', 'photo_r2_url', 'latitude', 'longitude', 'stamped_at', 'captured_at'])
+                ->whereIn('proof_code', [
+                    'state_subsidy_security_cheque',
+                    'central_subsidy_security_cheque',
+                ]),
+        ];
+    }
+
+    private function isAuthorizedForSubsidy($user, Project $project): bool
+    {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        return ($user->isSupervisor() && $user->sub_role === 'subsidy_team'
+            && (in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection', 'closed'], true)
+                || (int) $project->subsidy_team_id === (int) $user->id))
+            || ($project->subsidy_team_id !== null && (int) $project->subsidy_team_id === (int) $user->id);
     }
 }

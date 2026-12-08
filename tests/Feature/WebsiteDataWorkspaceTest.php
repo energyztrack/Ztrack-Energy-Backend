@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendFcmPushJob;
+use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -98,8 +101,23 @@ class WebsiteDataWorkspaceTest extends TestCase
             'tele_sales_id' => $agent1->id,
         ]);
 
-        // Both agents see website_form leads in Data from Website (not direct call leads)
+        // Non-supervisor Tele-Sales agents receive 403 Forbidden on Data from Website (strict supervisor-only rule)
         Sanctum::actingAs($agent1);
+        $this->getJson('/api/telesales/website-data')->assertStatus(403);
+        $this->postJson("/api/telesales/website-data/{$websiteLead->id}/claim")->assertStatus(403);
+
+        // Agent 1's Current queue is strictly scoped to their assigned leads only (unassigned website lead excluded)
+        $agent1OnlyQueue = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
+        $agent1OnlyIds = collect($agent1OnlyQueue->json('data.leads.data'))->pluck('id')->all();
+        $this->assertContains($directLead->id, $agent1OnlyIds);
+        $this->assertNotContains($websiteLead->id, $agent1OnlyIds);
+
+        // Tele-Sales Supervisor sees website_form leads in Data from Website (not direct call leads)
+        $supervisor2 = User::factory()->supervisor('tele_sales')->create([
+            'name' => 'Rohan TS Supervisor 2',
+            'email' => 'rohan.ts.sup2@ztrackenergy.com',
+        ]);
+        Sanctum::actingAs($supervisor);
         $poolRes = $this->getJson('/api/telesales/website-data')->assertOk();
         $poolIds = collect($poolRes->json('data.leads.data'))->pluck('id')->all();
         $this->assertContains($websiteLead->id, $poolIds);
@@ -107,30 +125,36 @@ class WebsiteDataWorkspaceTest extends TestCase
         $this->assertSame('Needs 3 kW with subsidy', $poolRes->json('data.leads.data.0.remark'));
         $this->assertFalse((bool) $poolRes->json('data.leads.data.0.is_occupied'));
 
-        // Agent 1 claims the lead atomically
+        // Supervisor 1 claims the lead atomically
         $claimRes = $this->postJson("/api/telesales/website-data/{$websiteLead->id}/claim")->assertOk();
         $claimRes->assertJsonPath('status', true)
-            ->assertJsonPath('data.lead.tele_sales_id', $agent1->id)
-            ->assertJsonPath('data.lead.occupied_by_name', $agent1->name)
+            ->assertJsonPath('data.lead.tele_sales_id', $supervisor->id)
+            ->assertJsonPath('data.lead.occupied_by_name', $supervisor->name)
             ->assertJsonPath('data.lead.is_occupied', true);
 
         $websiteLead->refresh();
-        $this->assertSame($agent1->id, (int) $websiteLead->tele_sales_id);
+        $this->assertSame($supervisor->id, (int) $websiteLead->tele_sales_id);
         $this->assertNotNull($websiteLead->claimed_at);
 
-        // Claimed lead is now immediately in Agent 1's Current / My Leads workspace (even with active supervisor!)
-        $myQueue = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
-        $myIds = collect($myQueue->json('data.leads.data'))->pluck('id')->all();
-        $this->assertContains($websiteLead->id, $myIds);
-
-        // Agent 2 tries to claim the exact same lead -> blocked with 409 Conflict
-        Sanctum::actingAs($agent2);
+        // Second Supervisor tries to claim the exact same lead -> blocked with 409 Conflict
+        Sanctum::actingAs($supervisor2);
         $conflictRes = $this->postJson("/api/telesales/website-data/{$websiteLead->id}/claim");
         $conflictRes->assertStatus(409)
             ->assertJsonPath('status', false)
-            ->assertJsonPath('message', "Already occupied by {$agent1->name}");
+            ->assertJsonPath('message', "Already occupied by {$supervisor->name}");
 
-        // Agent 2's Current queue must NOT contain Agent 1's claimed lead
+        // Supervisor assigns the website lead to Agent 1 via supervisor assignment endpoint
+        Sanctum::actingAs($supervisor);
+        $this->postJson("/api/supervisor/leads/{$websiteLead->id}/assign-member", [
+            'member_id' => $agent1->id,
+        ])->assertOk();
+
+        Sanctum::actingAs($agent1);
+        $myQueue = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
+        $this->assertContains($websiteLead->id, collect($myQueue->json('data.leads.data'))->pluck('id')->all());
+
+        // Agent 2's Current queue must NOT contain Agent 1's assigned lead
+        Sanctum::actingAs($agent2);
         $agent2Queue = $this->getJson('/api/telesales/leads?tab=current')->assertOk();
         $this->assertNotContains($websiteLead->id, collect($agent2Queue->json('data.leads.data'))->pluck('id')->all());
 
@@ -242,11 +266,24 @@ class WebsiteDataWorkspaceTest extends TestCase
         $teleSales = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
         $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
 
+        $teleSupervisor = User::factory()->supervisor('tele_sales')->create([
+            'name' => 'Web Supervisor',
+            'email' => 'web.ts.supervisor@ztrackenergy.com',
+        ]);
+
+        // Regular Tele-Sales agent blocked from Data from Website web route
         $this->actingAs($teleSales);
+        $this->get('/telesales/website-data')->assertStatus(403);
+        $this->get('/admin/website-data')->assertStatus(403);
+
+        // Tele-Sales Supervisor allowed on Data from Website web route
+        $this->actingAs($teleSupervisor);
         $this->get('/telesales/website-data')
             ->assertOk()
             ->assertSee('Data from Website')
-            ->assertSee('Select / Claim Lead');
+            ->assertSee('Select / Claim Lead')
+            ->assertSee('Select All Visible')
+            ->assertSee('bulkAssignTsWebsiteLeads');
         $this->get('/admin/website-data')->assertStatus(403);
 
         $this->actingAs($admin);
@@ -258,6 +295,141 @@ class WebsiteDataWorkspaceTest extends TestCase
         $this->actingAs($salesExec);
         $this->get('/telesales/website-data')->assertStatus(403);
         $this->get('/admin/website-data')->assertStatus(403);
+    }
+
+    public function test_telesales_supervisor_bulk_assign_is_atomic_logs_audit_and_sends_consolidated_notification(): void
+    {
+        Queue::fake([SendFcmPushJob::class]);
+
+        $admin = User::where('email', 'admin@ztrackenergy.com')->firstOrFail();
+        $superAdmin = User::where('role', 'super_admin')->firstOrFail();
+        $agent = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
+        $agent->update(['fcm_token' => 'test-fcm-token-ts-agent']);
+
+        $inactiveAgent = User::factory()->employee('tele_sales')->create([
+            'is_active' => false,
+        ]);
+        $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+        $seSupervisor = User::factory()->supervisor('sales_executive')->create();
+        $teleSupervisor = User::factory()->supervisor('tele_sales')->create([
+            'name' => 'Bulk TS Supervisor',
+            'email' => 'bulk.ts.sup@ztrackenergy.com',
+        ]);
+
+        $lead1 = Lead::create([
+            'source' => 'website_form',
+            'consumer_name' => 'Bulk Lead One',
+            'phone' => '9811001101',
+            'address' => 'Sector 18, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => null,
+        ]);
+        $lead2 = Lead::create([
+            'source' => 'website_form',
+            'consumer_name' => 'Bulk Lead Two',
+            'phone' => '9811001102',
+            'address' => 'Sector 62, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 5.0,
+            'connection_type' => 'commercial',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => null,
+        ]);
+        $lead3 = Lead::create([
+            'source' => 'website_form',
+            'consumer_name' => 'Bulk Lead Three',
+            'phone' => '9811001103',
+            'address' => 'Indirapuram',
+            'pincode' => '201014',
+            'capacity_kw' => 4.0,
+            'connection_type' => 'residential',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => null,
+        ]);
+
+        // Regular Tele-Sales agent and other department supervisor are forbidden
+        Sanctum::actingAs($agent);
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead1->id],
+            'tele_sales_id' => $agent->id,
+        ])->assertStatus(403);
+
+        Sanctum::actingAs($seSupervisor);
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead1->id],
+            'tele_sales_id' => $agent->id,
+        ])->assertStatus(403);
+
+        // Validation guards
+        Sanctum::actingAs($teleSupervisor);
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [],
+            'tele_sales_id' => $agent->id,
+        ])->assertStatus(422);
+
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead1->id],
+            'tele_sales_id' => $inactiveAgent->id,
+        ])->assertStatus(422);
+
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead1->id],
+            'tele_sales_id' => $salesExec->id,
+        ])->assertStatus(422);
+
+        // Tele-Sales Supervisor bulk assigns 2 leads atomically
+        $res = $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead1->id, $lead2->id],
+            'tele_sales_id' => $agent->id,
+        ])->assertOk()
+            ->assertJsonPath('status', true)
+            ->assertJsonPath('data.updated_count', 2)
+            ->assertJsonPath('data.tele_sales_id', $agent->id)
+            ->assertJsonPath('data.assigned_member.name', $agent->name);
+
+        $this->assertEqualsCanonicalizing([$lead1->id, $lead2->id], $res->json('data.lead_ids'));
+
+        foreach ([$lead1, $lead2] as $lead) {
+            $lead->refresh();
+            $this->assertSame($agent->id, (int) $lead->tele_sales_id);
+            $this->assertNotNull($lead->claimed_at);
+            $this->assertSame('lead', $lead->current_stage);
+            $this->assertSame('tele_sales', $lead->active_team);
+        }
+
+        // Single consolidated in-app DB notification + single FCM job
+        $notifications = $agent->notifications()->get();
+        $this->assertCount(1, $notifications);
+        $this->assertSame(
+            '2 new website leads have been assigned to you by your Supervisor',
+            $notifications->first()->data['body'] ?? null
+        );
+        Queue::assertPushed(SendFcmPushJob::class, 1);
+
+        // Audit log recorded
+        $audit = AuditLog::where('action', 'SUPERVISOR_BULK_ASSIGNED_WEBSITE_LEADS')->latest('id')->first();
+        $this->assertNotNull($audit);
+        $this->assertSame($teleSupervisor->id, (int) $audit->user_id);
+        $this->assertSame(2, (int) ($audit->changes_json['updated_count'] ?? 0));
+
+        // Admin and Super Admin are also authorized
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead3->id],
+            'tele_sales_id' => $agent->id,
+        ])->assertOk()->assertJsonPath('data.updated_count', 1);
+
+        Sanctum::actingAs($superAdmin);
+        $this->postJson('/api/telesales/supervisor/bulk-assign', [
+            'lead_ids' => [$lead3->id],
+            'tele_sales_id' => $agent->id,
+        ])->assertOk()->assertJsonPath('data.updated_count', 1);
     }
 
     private function extractZipEntry(string $zipBinary, string $targetName): ?string

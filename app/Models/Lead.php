@@ -14,7 +14,7 @@ class Lead extends Model
     public const PAYMENT_POST_CONNECTION = 'post_connection';
     public const PAYMENT_PRE_PAYMENT = 'pre_payment';
 
-    public const SOURCES = ['website_form', 'tele_sales_call'];
+    public const SOURCES = ['website_form', 'tele_sales_call', 'excel_import'];
 
     public const CONNECTION_TYPES = [
         'residential',
@@ -87,6 +87,7 @@ class Lead extends Model
         'claimed_at',
         'sales_executive_id',
         'scheduled_visit_date',
+        'scheduled_visit_time',
         'visit_slot',
         'next_follow_up_at',
         'follow_up_remarks',
@@ -113,15 +114,7 @@ class Lead extends Model
 
         static::creating(function (Lead $lead) {
             if (empty($lead->reference_no)) {
-                $prefix = 'ZTL';
-                $lastLead = static::withTrashed()
-                    ->where('reference_no', 'like', $prefix . '%')
-                    ->orderBy('id', 'desc')
-                    ->first();
-                $nextNumber = ($lastLead && $lastLead->reference_no)
-                    ? ((int) substr($lastLead->reference_no, 3)) + 1
-                    : 1;
-                $lead->reference_no = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+                $lead->reference_no = static::generateUniqueReferenceNo();
             }
         });
 
@@ -130,6 +123,32 @@ class Lead extends Model
                 $lead->payment_mode = static::determinePaymentMode((float) $lead->capacity_kw);
             }
         });
+    }
+
+    /**
+     * Generate the next unique numeric ZTL reference_no safely, ignoring dashed/custom prefixes.
+     */
+    public static function generateUniqueReferenceNo(int $offset = 0): string
+    {
+        $prefix = 'ZTL';
+        $lastNumeric = static::withTrashed()
+            ->where('reference_no', 'like', $prefix . '%')
+            ->where('reference_no', 'not like', $prefix . '-%')
+            ->orderByRaw('LENGTH(reference_no) DESC, reference_no DESC')
+            ->value('reference_no');
+
+        $baseNum = ($lastNumeric && preg_match('/^ZTL(\d+)$/', (string) $lastNumeric, $matches))
+            ? (int) $matches[1]
+            : 0;
+
+        $nextNumber = $baseNum + 1 + max(0, $offset);
+        $candidate = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+        while (static::withTrashed()->where('reference_no', $candidate)->exists()) {
+            $nextNumber++;
+            $candidate = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
     }
 
     public static function determinePaymentMode(float $capacityKw): string
@@ -258,13 +277,6 @@ class Lead extends Model
                         'reverted_follow_up',
                         'visit_assigned',
                     ]);
-            });
-        }
-
-        if (!static::hasActiveTeleSalesSupervisor()) {
-            return $query->where(function ($q) use ($userId) {
-                $q->where('tele_sales_id', $userId)
-                    ->orWhereNull('tele_sales_id');
             });
         }
 

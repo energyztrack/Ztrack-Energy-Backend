@@ -20,7 +20,9 @@ use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
+use App\Support\InventoryStockGuard;
 use App\Support\SimpleXlsxWriter;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -189,6 +191,7 @@ class AdminController extends Controller
         return $this->apiSuccess([
             'overview' => $kpis,
             'kpis' => $kpis,
+            'sidebar_counts' => \App\Http\Controllers\Web\PortalController::sidebarCountsFor($request->user()),
         ], 'Admin overview KPIs fetched.');
     }
 
@@ -297,14 +300,71 @@ class AdminController extends Controller
         $uploadedByCode = $project->installerProofs->keyBy('proof_code');
         $proofChecklist = collect(ProjectInstallerProof::PROOF_DEFINITIONS)->map(function ($labels, $code) use ($uploadedByCode) {
             $record = $uploadedByCode->get($code);
+            $proofArr = $record ? $this->r2->signPayloadColumns($record->toArray(), ['photo_r2_url']) : null;
             return [
                 'proof_code' => $code,
                 'label_en' => $labels['en'],
                 'label_hi' => $labels['hi'],
                 'uploaded' => $record !== null,
-                'proof' => $record,
+                'proof' => $proofArr,
             ];
         })->values();
+
+        $kyc = $project->kycDocuments;
+        $artifactLocs = is_array($kyc?->artifact_locations_json) ? $kyc->artifact_locations_json : [];
+        $legacyStateCheque = $uploadedByCode->get('state_subsidy_security_cheque');
+        $legacyCentralCheque = $uploadedByCode->get('central_subsidy_security_cheque');
+
+        $buildSecurityCheque = function (?string $kycRawUrl, string $mediaType, $legacyProof, string $code) use ($kyc, $artifactLocs, $project): ?array {
+            if (!empty($kycRawUrl) && $kyc) {
+                $loc = is_array($artifactLocs[$code] ?? null) ? $artifactLocs[$code] : [];
+                $isClean = R2MediaService::isCleanDocumentSlot($code) || (($loc['geotagged'] ?? null) === false);
+                $url = $this->r2->getSignedUrl($kycRawUrl);
+                return [
+                    'id' => $kyc->id,
+                    'source' => 'sales_executive_kyc',
+                    'proof_code' => $code,
+                    'photo_r2_url' => $url,
+                    'url' => $url,
+                    'location_map_url' => $isClean ? null : ($loc['location_map_url'] ?? $kyc->location_map_url),
+                    'stamped_at' => $isClean ? null : ($loc['stamped_at'] ?? optional($kyc->stamped_at)->toIso8601String()),
+                    'download_url' => $this->r2->signedDownloadUrl($mediaType, $kyc->id),
+                    'download_filename' => DocumentFilenameHelper::forMediaType($mediaType, $kyc, $kycRawUrl),
+                ];
+            }
+            if (!$legacyProof) {
+                return null;
+            }
+            $url = $this->r2->getSignedUrl((string) $legacyProof->photo_r2_url);
+            return [
+                'id' => $legacyProof->id,
+                'source' => 'legacy_installer_proof',
+                'proof_code' => $code,
+                'photo_r2_url' => $url,
+                'url' => $url,
+                'location_map_url' => $legacyProof->location_map_url,
+                'stamped_at' => optional($legacyProof->stamped_at)->toIso8601String(),
+                'download_url' => $this->r2->signedDownloadUrl('proof', $legacyProof->id),
+                'download_filename' => DocumentFilenameHelper::installerProof($code, $project->project_code),
+            ];
+        };
+
+        $signedInstallerProofs = $project->installerProofs
+            ->map(fn ($p) => $this->r2->signPayloadColumns($p->toArray(), ['photo_r2_url']))
+            ->values();
+        $signedEquipmentSerials = $project->equipmentSerials
+            ->map(fn ($s) => $this->r2->signPayloadColumns($s->toArray(), ['equipment_photo_r2_url']))
+            ->values();
+
+        if ($kyc || $legacyStateCheque || $legacyCentralCheque) {
+            AuditLogService::recordKycAccess(
+                $request->user(),
+                $project->id,
+                $kyc?->id,
+                'admin.projects.show',
+                ['project_code' => $project->project_code]
+            );
+        }
 
         return $this->apiSuccess([
             'project' => (new ProjectResource($project))->toArray($request),
@@ -317,24 +377,61 @@ class AdminController extends Controller
             ],
             'media_summary' => [
                 'site_assessment_form_id' => $project->siteAssessmentForm?->id,
-                'site_assessment_pdf_r2_url' => $project->siteAssessmentForm?->assessment_pdf_r2_url,
-                'discrepancy_pdfs' => $project->discrepancies->pluck('discrepancy_pdf_r2_url')->filter()->values(),
+                'site_assessment_pdf_r2_url' => $this->r2->getSignedUrl($project->siteAssessmentForm?->assessment_pdf_r2_url),
+                'site_assessment_download_url' => $project->siteAssessmentForm?->assessment_pdf_r2_url
+                    ? $this->r2->signedDownloadUrl('site_assessment', $project->siteAssessmentForm->id)
+                    : null,
+                'site_assessment_filename' => $project->siteAssessmentForm?->assessment_pdf_r2_url
+                    ? DocumentFilenameHelper::siteAssessment($project->lead?->reference_no, $project->lead?->consumer_name)
+                    : null,
+                'discrepancy_pdfs' => $project->discrepancies
+                    ->pluck('discrepancy_pdf_r2_url')
+                    ->filter()
+                    ->map(fn ($u) => $this->r2->getSignedUrl((string) $u))
+                    ->values(),
                 'discrepancy_items' => $project->discrepancies
                     ->filter(fn ($d) => !empty($d->discrepancy_pdf_r2_url))
                     ->map(fn ($d) => [
                         'id' => $d->id,
-                        'url' => $d->discrepancy_pdf_r2_url,
+                        'url' => $this->r2->getSignedUrl((string) $d->discrepancy_pdf_r2_url),
                         'download_url' => $this->r2->signedDownloadUrl('discrepancy', $d->id),
+                        'download_filename' => DocumentFilenameHelper::consumerDiscrepancy(
+                            $project->lead?->reference_no,
+                            $project->lead?->consumer_name
+                        ),
                     ])->values(),
                 'executive_selfie_visit_id' => $project->lead?->siteVisits?->last()?->id,
-                'executive_selfie_r2_url' => $project->lead?->siteVisits?->last()?->executive_selfie_r2_url,
+                'executive_selfie_r2_url' => $this->r2->getSignedUrl($project->lead?->siteVisits?->last()?->executive_selfie_r2_url),
                 'executive_selfie_map_url' => $project->lead?->siteVisits?->last()?->location_map_url,
-                'kyc_documents' => $project->kycDocuments,
-                'installer_proofs' => $project->installerProofs,
+                'kyc_documents' => $kyc
+                    ? $this->r2->signPayloadColumns($kyc->toArray(), R2MediaService::KYC_URL_COLUMNS)
+                    : null,
+                'security_cheques' => [
+                    'state_subsidy_security_cheque' => $buildSecurityCheque(
+                        $kyc?->state_subsidy_security_cheque_r2_url,
+                        'kyc_state_security_cheque',
+                        $legacyStateCheque,
+                        'state_subsidy_security_cheque'
+                    ),
+                    'central_subsidy_security_cheque' => $buildSecurityCheque(
+                        $kyc?->central_subsidy_security_cheque_r2_url,
+                        'kyc_central_security_cheque',
+                        $legacyCentralCheque,
+                        'central_subsidy_security_cheque'
+                    ),
+                ],
+                'installer_proofs' => $signedInstallerProofs,
                 'proof_checklist' => $proofChecklist,
-                'equipment_serials' => $project->equipmentSerials,
-                'wiring_video_r2_url' => $project->wiring_video_r2_url ? $this->r2->resolveReachableUrl((string) $project->wiring_video_r2_url) : null,
+                'equipment_serials' => $signedEquipmentSerials,
+                'wiring_video_r2_url' => $project->wiring_video_r2_url ? $this->r2->getSignedUrl((string) $project->wiring_video_r2_url) : null,
                 'wiring_video_download_url' => $project->wiring_video_r2_url ? $this->r2->signedDownloadUrl('wiring_video', $project->id) : null,
+                'wiring_video_download_filename' => $project->wiring_video_r2_url
+                    ? DocumentFilenameHelper::labeledDocument(
+                        'Wiring_Video',
+                        $project->project_code,
+                        DocumentFilenameHelper::normalizeExtension($project->wiring_video_r2_url, 'mp4')
+                    )
+                    : null,
                 'wiring_video_lat' => $project->wiring_video_lat !== null ? (float) $project->wiring_video_lat : null,
                 'wiring_video_lng' => $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null,
                 'wiring_video_location_map_url' => $this->r2->buildGoogleMapsUrl(
@@ -342,6 +439,7 @@ class AdminController extends Controller
                     $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null
                 ),
                 'wiring_video_captured_at' => optional($project->wiring_video_captured_at)->toIso8601String(),
+                'wiring_video_watermark_text' => $project->wiring_video_watermark_text,
             ],
             'edit_permissions' => EditPermissions::forProject($request->user(), $project),
         ], 'Project details fetched.');
@@ -535,12 +633,20 @@ class AdminController extends Controller
 
             foreach ($changes as $field => $newUserId) {
                 if ($newUserId && ($newUserId !== ($before[$field] ?? null)) && ($assignee = User::find($newUserId))) {
-                    $this->fcm->notifyUser(
-                        $assignee,
-                        'Project Assigned to You',
-                        "You have been assigned to Project {$locked->project_code} as " . str_replace('_id', '', $field) . '.',
-                        ['project_id' => $locked->id, 'project_code' => $locked->project_code, 'type' => 'project_assignment']
-                    );
+                    if ($field === 'sales_executive_id' && $locked->lead) {
+                        $this->fcm->notifySalesExecutiveAssigned($assignee, $locked->lead);
+                    } elseif ($field === 'installer_id') {
+                        $this->fcm->notifyInstallerAssigned($assignee, $locked);
+                    } elseif ($field === 'documentator_id') {
+                        $this->fcm->notifyDocumentatorAssigned($assignee, $locked);
+                    } else {
+                        $this->fcm->notifyUser(
+                            $assignee,
+                            'Project Assigned to You',
+                            "You have been assigned to Project {$locked->project_code} as " . str_replace('_id', '', $field) . '.',
+                            ['project_id' => $locked->id, 'project_code' => $locked->project_code, 'type' => 'project_assignment']
+                        );
+                    }
                 }
             }
 
@@ -567,7 +673,11 @@ class AdminController extends Controller
      */
     public function indexInventory(Request $request)
     {
-        $query = InventoryItem::with('updatedBy:id,custom_id,name')->orderBy('item_name');
+        $query = InventoryItem::select([
+            'id', 'sku', 'item_name', 'category', 'panel_capacity_wp',
+            'make_model', 'unit', 'available_quantity', 'low_stock_threshold',
+            'updated_by', 'created_at', 'updated_at',
+        ])->with('updatedBy:id,custom_id,name')->orderBy('item_name');
 
         if ($request->filled('category')) {
             $query->where('category', $request->category);
@@ -638,7 +748,7 @@ class AdminController extends Controller
             return $item;
         });
 
-        Cache::forget('ztrack:admin:overview:v1');
+        InventoryStockGuard::flushAdminKpiCache();
 
         return $this->apiSuccess([
             'item' => $item,
@@ -700,7 +810,7 @@ class AdminController extends Controller
             return $locked->fresh();
         });
 
-        Cache::forget('ztrack:admin:overview:v1');
+        InventoryStockGuard::flushAdminKpiCache();
 
         return $this->apiSuccess([
             'item' => $updated,
@@ -747,7 +857,7 @@ class AdminController extends Controller
             return ['item' => $item->fresh(), 'transaction' => $tx];
         });
 
-        Cache::forget('ztrack:admin:overview:v1');
+        InventoryStockGuard::flushAdminKpiCache();
 
         return $this->apiSuccess([
             'item' => $result['item'],
@@ -864,7 +974,11 @@ class AdminController extends Controller
     {
         $today = now()->toDateString();
 
-        $query = User::with('employeeProfile')
+        $query = User::select([
+            'id', 'custom_id', 'name', 'email', 'phone',
+            'role', 'sub_role', 'is_supervisor', 'is_active',
+            'preferred_language', 'created_at', 'updated_at',
+        ])->with('employeeProfile')
             ->withCount([
                 'salesExecutiveLeads as total_visits_assigned',
                 'salesExecutiveLeads as today_visits_assigned' => fn ($q) => $q
@@ -1367,7 +1481,7 @@ class AdminController extends Controller
      */
     public function exportWebsiteData(Request $request)
     {
-        return $this->buildWebsiteDataExportResponse($request);
+        return $this->buildWebsiteDataExportResponse($request, $request->user());
     }
 
     /**
@@ -1417,7 +1531,7 @@ class AdminController extends Controller
             abort(403, 'Admin access required.');
         }
 
-        return $this->buildWebsiteDataExportResponse($request);
+        return $this->buildWebsiteDataExportResponse($request, $actor);
     }
 
     private function buildWebsiteDataQuery(Request $request)
@@ -1516,7 +1630,7 @@ class AdminController extends Controller
         ];
     }
 
-    private function buildWebsiteDataExportResponse(Request $request)
+    private function buildWebsiteDataExportResponse(Request $request, ?User $actor = null)
     {
         $range = $this->resolveWebsiteDataRange($request);
         $format = strtolower(trim((string) $request->input('format', 'xlsx')));
@@ -1574,6 +1688,19 @@ class AdminController extends Controller
         $rangeTag = $range['has_range'] ? "rows_{$range['from']}_to_{$range['to']}" : 'all';
         $dateTag = now()->format('Ymd_His');
 
+        AuditLogService::record(
+            $actor ?? $request->user(),
+            'EXPORTED_WEBSITE_EXCEL',
+            'leads',
+            null,
+            [
+                'format' => $format,
+                'row_count' => $leads->count(),
+                'range' => $rangeTag,
+                'signed' => $request->routeIs('admin.website_data.export.signed'),
+            ]
+        );
+
         if ($format === 'csv') {
             $content = SimpleXlsxWriter::buildCsv($headers, $rows);
             $filename = "ztrack_website_data_{$rangeTag}_{$dateTag}.csv";
@@ -1605,7 +1732,16 @@ class AdminController extends Controller
 
     public function kycVault(Request $request)
     {
-        $query = ProjectKycDocument::with([
+        $query = ProjectKycDocument::select([
+            'id', 'lead_id', 'project_id', 'uploaded_by_user_id',
+            'aadhaar_front_r2_url', 'aadhaar_back_r2_url', 'pan_front_r2_url',
+            'cancelled_cheque_image_r2_url', 'electricity_bill_pdf_r2_url',
+            'vendor_customer_agreement_pdf_r2_url', 'installation_site_image_r2_url',
+            'consumer_signature_image_r2_url', 'documentator_compiled_pdf_r2_url',
+            'notary_document_pdf_r2_url', 'latitude', 'longitude', 'location_map_url',
+            'stamped_at', 'verification_status', 'rejection_reason',
+            'verified_by', 'verified_at', 'created_at', 'updated_at',
+        ])->with([
             'lead:id,reference_no,consumer_name,phone,pincode',
             'lead.siteAssessmentForm:id,lead_id,project_id,assessment_pdf_r2_url,dev_done_by_sign_url,location_map_url',
             'lead.discrepancies:id,lead_id,project_id,mismatched_fields,discrepancy_pdf_r2_url',
@@ -1637,8 +1773,36 @@ class AdminController extends Controller
             });
         }
 
+        $paginator = $query->paginate($this->resolvePerPage($request))->withQueryString();
+        $paginator->getCollection()->transform(function (ProjectKycDocument $doc) {
+            $arr = $this->r2->signPayloadColumns($doc->toArray(), R2MediaService::KYC_URL_COLUMNS);
+            foreach (['lead', 'project'] as $rel) {
+                if (isset($arr[$rel]['site_assessment_form']) && is_array($arr[$rel]['site_assessment_form'])) {
+                    $arr[$rel]['site_assessment_form'] = $this->r2->signPayloadColumns(
+                        $arr[$rel]['site_assessment_form'],
+                        ['assessment_pdf_r2_url', 'dev_done_by_sign_url']
+                    );
+                }
+                if (isset($arr[$rel]['discrepancies']) && is_array($arr[$rel]['discrepancies'])) {
+                    $arr[$rel]['discrepancies'] = array_map(
+                        fn ($d) => is_array($d) ? $this->r2->signPayloadColumns($d, ['discrepancy_pdf_r2_url']) : $d,
+                        $arr[$rel]['discrepancies']
+                    );
+                }
+            }
+            return $arr;
+        });
+
+        AuditLogService::recordKycAccess(
+            $request->user(),
+            $request->filled('project_id') ? (int) $request->project_id : null,
+            null,
+            'admin.kyc_vault',
+            ['result_count' => $paginator->count()]
+        );
+
         return $this->apiSuccess([
-            'kyc_documents' => $query->paginate($this->resolvePerPage($request))->withQueryString(),
+            'kyc_documents' => $paginator,
         ], 'KYC vault fetched.');
     }
 

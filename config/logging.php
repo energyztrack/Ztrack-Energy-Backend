@@ -1,5 +1,7 @@
 <?php
 
+use App\Logging\AlertWebhookHandler;
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -55,6 +57,32 @@ return [
             'driver' => 'stack',
             'channels' => ['single'],
             'ignore_exceptions' => false,
+        ],
+
+        // Production: LOG_CHANNEL=production => structured JSON (request_id on every line) + webhook alerts
+        'production' => [
+            'driver' => 'stack',
+            'channels' => ['json', 'alerts'],
+            'ignore_exceptions' => false,
+        ],
+
+        'json' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/laravel.json.log'),
+            'level' => env('LOG_LEVEL', 'info'),
+            'days' => 14,
+            'formatter' => JsonFormatter::class,
+            'formatter_with' => [
+                'batchMode' => JsonFormatter::BATCH_MODE_NEWLINES,
+                'appendNewline' => true,
+            ],
+        ],
+
+        // Slack / Telegram push for unhandled 500s and failed queue jobs (ALERT_* env vars)
+        'alerts' => [
+            'driver' => 'monolog',
+            'handler' => AlertWebhookHandler::class,
+            'level' => env('LOG_ALERT_LEVEL', 'error'),
         ],
 
         'single' => [
@@ -116,6 +144,13 @@ return [
 
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
+        ],
+
+        'telemetry' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/telemetry.log'),
+            'level' => 'info',
+            'days' => 14,
         ],
     ],
 

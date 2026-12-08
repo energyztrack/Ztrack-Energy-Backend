@@ -26,7 +26,11 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
-        // $schedule->command('inspire')->hourly();
+        // Queue liveness for GET /api/health (requires `* * * * * php artisan schedule:run`)
+        $schedule->job(new \App\Jobs\QueueHeartbeatJob())->everyMinute();
+
+        // Purge Sanctum tokens that expired more than 24h ago (7-day bearer lifetime)
+        $schedule->command('sanctum:prune-expired --hours=24')->daily();
     }
 
     /**

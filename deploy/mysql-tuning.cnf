@@ -24,3 +24,10 @@ slow_query_log = 1
 slow_query_log_file = /var/log/mysql/mysql-slow.log
 long_query_time = 0.2
 log_queries_not_using_indexes = 0
+
+# Point-in-time recovery: ROW binlogs retained 7 days, shipped hourly to R2 by ztrack-backup.sh binlogs
+server_id = 1
+log_bin = /var/lib/mysql/binlog
+binlog_format = ROW
+binlog_expire_logs_seconds = 604800
+sync_binlog = 1

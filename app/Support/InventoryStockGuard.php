@@ -11,16 +11,38 @@ class InventoryStockGuard
     public const ADMIN_KPI_CACHE_KEYS = [
         'ztrack:admin:overview:v1',
         'admin_overview_kpis',
+        'ztrack:inventory:dropdown:v1',
     ];
 
+    public const INVENTORY_DROPDOWN_CACHE_KEY = 'ztrack:inventory:dropdown:v1';
+
     /**
-     * Invalidate all admin KPI overview cache keys after inventory stock changes.
+     * Invalidate all admin KPI overview & inventory dropdown cache keys after stock changes.
      */
     public static function flushAdminKpiCache(): void
     {
         foreach (self::ADMIN_KPI_CACHE_KEYS as $key) {
             Cache::forget($key);
         }
+    }
+
+    /**
+     * Cached inventory items dropdown list (60s Redis/Cache TTL, invalidated on stock writes).
+     */
+    public static function cachedDropdownItems(): \Illuminate\Support\Collection
+    {
+        return Cache::remember(self::INVENTORY_DROPDOWN_CACHE_KEY, 60, static function () {
+            return InventoryItem::orderBy('item_name')->get([
+                'id',
+                'sku',
+                'item_name',
+                'category',
+                'panel_capacity_wp',
+                'make_model',
+                'unit',
+                'available_quantity',
+            ]);
+        });
     }
 
     /**

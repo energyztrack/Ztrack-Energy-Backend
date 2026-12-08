@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
 use App\Models\ProjectUpdate;
+use App\Policies\ProjectPolicy;
+use App\Services\AuditLogService;
 use App\Support\EditPermissions;
 use Illuminate\Http\Request;
 
@@ -43,18 +45,24 @@ class ProjectController extends Controller
                     ->orWhere('subsidy_team_id', $user->id)
                     ->orWhere('collection_team_id', $user->id);
 
-                if ($user->isSupervisor()) {
-                    $stage = match ($user->sub_role) {
-                        'sales_executive' => 'visit_assigned',
-                        'manager' => 'manager_review',
-                        'installer' => 'installers_onsite',
-                        'documentator' => 'documentation',
-                        'subsidy_team' => 'subsidy_processing',
-                        'collection_team' => 'subsidy_collection',
-                        default => null,
+                if ($user->sub_role === 'manager') {
+                    $q->orWhere(function ($stageQ) use ($user) {
+                        $stageQ->whereIn('current_stage', ProjectPolicy::MANAGER_STAGES);
+                        if (!$user->isSupervisor()) {
+                            $stageQ->whereNull('manager_id');
+                        }
+                    });
+                } elseif ($user->isSupervisor()) {
+                    $stages = match ($user->sub_role) {
+                        'tele_sales' => ['lead', 'new', 'follow_up', 'tele_follow_up', 'reverted_follow_up', 'visit_assigned'],
+                        'sales_executive' => ['visit_assigned', 'follow_up', 'tele_follow_up', 'reverted_follow_up'],
+                        'documentator' => ['documentation', 'subsidy_processing', 'subsidy_collection', 'closed'],
+                        'subsidy_team' => ['subsidy_processing', 'subsidy_collection', 'closed'],
+                        'collection_team' => ['subsidy_collection', 'closed'],
+                        default => [],
                     };
-                    if ($stage !== null) {
-                        $q->orWhere('current_stage', $stage);
+                    if (!empty($stages)) {
+                        $q->orWhereIn('current_stage', $stages);
                     }
                 }
             });
@@ -79,29 +87,8 @@ class ProjectController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->isAdmin()) {
-            $isAssigned = in_array((int) $user->id, array_filter([
-                (int) $project->tele_sales_id,
-                (int) $project->sales_executive_id,
-                (int) $project->manager_id,
-                (int) $project->installer_id,
-                (int) $project->documentator_id,
-                (int) $project->subsidy_team_id,
-                (int) $project->collection_team_id,
-            ]), true);
-
-            $rolePoolMatch = $user->isSupervisor() && (
-                ($user->sub_role === 'sales_executive' && $project->current_stage === 'visit_assigned')
-                || ($user->sub_role === 'manager' && $project->current_stage === 'manager_review')
-                || ($user->sub_role === 'installer' && $project->current_stage === 'installers_onsite')
-                || ($user->sub_role === 'documentator' && $project->current_stage === 'documentation')
-                || ($user->sub_role === 'subsidy_team' && $project->current_stage === 'subsidy_processing')
-                || ($user->sub_role === 'collection_team' && $project->current_stage === 'subsidy_collection')
-            );
-
-            if (!$isAssigned && !$rolePoolMatch) {
-                return $this->apiError('Unauthorized access to this project.', 403);
-            }
+        if (!$this->canAccessProject($user, $project)) {
+            return $this->apiError('Unauthorized access to this project.', 403);
         }
 
         $project->load([
@@ -123,6 +110,16 @@ class ProjectController extends Controller
             'updates.user:id,custom_id,name,role,sub_role',
         ]);
 
+        if ($project->kycDocuments) {
+            AuditLogService::recordKycAccess(
+                $user,
+                $project->id,
+                $project->kycDocuments->id,
+                'projects.show',
+                ['project_code' => $project->project_code]
+            );
+        }
+
         return $this->apiSuccess([
             'project' => (new ProjectResource($project))->toArray($request),
             'edit_permissions' => EditPermissions::forProject($user, $project),
@@ -131,6 +128,10 @@ class ProjectController extends Controller
 
     public function updates(Request $request, Project $project)
     {
+        if (!$this->canAccessProject($request->user(), $project)) {
+            return $this->apiError('Unauthorized access to this project.', 403);
+        }
+
         $updates = ProjectUpdate::with('user:id,custom_id,name,role,sub_role')
             ->where('project_id', $project->id)
             ->orderByDesc('created_at')
@@ -138,5 +139,43 @@ class ProjectController extends Controller
             ->withQueryString();
 
         return $this->apiSuccess(['updates' => $updates], 'Project updates fetched.');
+    }
+
+    private function canAccessProject($user, Project $project): bool
+    {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        $isAssigned = in_array((int) $user->id, array_filter([
+            (int) $project->tele_sales_id,
+            (int) $project->sales_executive_id,
+            (int) $project->manager_id,
+            (int) $project->installer_id,
+            (int) $project->documentator_id,
+            (int) $project->subsidy_team_id,
+            (int) $project->collection_team_id,
+        ]), true);
+
+        if ($isAssigned) {
+            return true;
+        }
+
+        if ($user->sub_role === 'manager') {
+            return (new ProjectPolicy())->manage($user, $project);
+        }
+
+        if (!$user->isSupervisor()) {
+            return false;
+        }
+
+        return match ($user->sub_role) {
+            'tele_sales' => in_array($project->current_stage, ['lead', 'new', 'follow_up', 'tele_follow_up', 'reverted_follow_up', 'visit_assigned'], true),
+            'sales_executive' => in_array($project->current_stage, ['visit_assigned', 'follow_up', 'tele_follow_up', 'reverted_follow_up'], true),
+            'documentator' => in_array($project->current_stage, ['documentation', 'subsidy_processing', 'subsidy_collection', 'closed'], true),
+            'subsidy_team' => in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection', 'closed'], true),
+            'collection_team' => in_array($project->current_stage, ['subsidy_collection', 'closed'], true),
+            default => false,
+        };
     }
 }

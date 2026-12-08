@@ -7,26 +7,8 @@
     <meta name="robots" content="noindex, nofollow">
     <title>@yield('title', 'Ztrack Energy — Solar Operations Platform')</title>
     <link rel="icon" type="image/png" href="{{ asset('images/ztrack_logo.png') }}">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        ztrack: {
-                            50: '#fffbeb',
-                            100: '#fef3c7',
-                            500: '#f59e0b',
-                            600: '#d97706',
-                            700: '#b45309',
-                            900: '#0f172a'
-                        }
-                    }
-                }
-            }
-        }
-    </script>
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/plus-jakarta-sans-latin.woff2" crossorigin>
+    @vite(['resources/css/app.css'])
     <style>
         [x-cloak] { display: none !important; }
     </style>

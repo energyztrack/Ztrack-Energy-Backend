@@ -3,9 +3,16 @@
 namespace App\Services;
 
 use App\Jobs\SendFcmPushJob;
+use App\Models\Lead;
+use App\Models\Project;
 use App\Models\User;
 use App\Notifications\ZtrackPushNotification;
+use App\Support\CircuitBreaker;
 use Illuminate\Support\Facades\Log;
+use Kreait\Firebase\Exception\Messaging\InvalidArgument;
+use Kreait\Firebase\Exception\Messaging\InvalidMessage;
+use Kreait\Firebase\Exception\Messaging\NotFound;
+use Kreait\Firebase\Messaging\AndroidConfig;
 use Kreait\Firebase\Messaging\CloudMessage;
 use Kreait\Firebase\Messaging\Notification as FcmNotification;
 
@@ -46,23 +53,42 @@ class FcmNotificationService
             return false;
         }
 
-        try {
-            $messaging = app('firebase.messaging');
-            $stringData = array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), $data);
+        $stringData = array_map(fn ($v) => is_scalar($v) ? (string) $v : json_encode($v), $data);
 
-            $message = CloudMessage::withTarget('token', $user->fcm_token)
-                ->withNotification(FcmNotification::create($title, $body))
-                ->withData($stringData);
+        $message = CloudMessage::withTarget('token', $user->fcm_token)
+            ->withNotification(FcmNotification::create($title, $body))
+            ->withData($stringData)
+            ->withAndroidConfig(AndroidConfig::fromArray([
+                'priority' => 'high',
+                'notification' => [
+                    'channel_id' => 'ztrack_assignments',
+                    'sound' => 'default',
+                ],
+            ]));
 
-            $messaging->send($message);
+        // Exponential backoff + circuit breaker: if FCM is down, queued pushes fail fast
+        // instead of tying up queue workers on 4s timeouts. Only transport/5xx errors are retried.
+        return CircuitBreaker::call('fcm', function () use ($message, $user) {
+            try {
+                app('firebase.messaging')->send($message);
+            } catch (NotFound|InvalidMessage|InvalidArgument $e) {
+                Log::info('FCM token rejected (stale or invalid); skipping retry', [
+                    'user_id' => $user->id,
+                    'error' => $e->getMessage(),
+                ]);
+
+                return false;
+            }
+
             return true;
-        } catch (\Throwable $e) {
+        }, function (\Throwable $e) use ($user) {
             Log::warning('FCM send failed', [
                 'user_id' => $user->id,
                 'error' => $e->getMessage(),
             ]);
+
             return false;
-        }
+        });
     }
 
     public function notifySubRole(string $subRole, string $title, string $body, array $data = []): int
@@ -94,6 +120,71 @@ class FcmNotificationService
         }
 
         return $count;
+    }
+
+    public function notifySalesExecutiveAssigned(User $assignee, Lead $lead): bool
+    {
+        $consumerName = $lead->consumer_name ?: 'Customer';
+        $capacityKw = ($lead->capacity_kw !== null && $lead->capacity_kw !== '') ? $lead->capacity_kw : '0';
+        $pincode = $lead->pincode ?: 'N/A';
+        $visitDate = $lead->scheduled_visit_date ? $lead->scheduled_visit_date->toDateString() : 'TBD';
+        $visitTime = !empty($lead->scheduled_visit_time) ? ' ' . trim((string) $lead->scheduled_visit_time) : '';
+
+        return $this->notifyUser(
+            $assignee,
+            'New Site Visit Assigned',
+            "Client: {$consumerName} ({$capacityKw} kW) • Pincode {$pincode} • Visit: {$visitDate}{$visitTime}",
+            [
+                'type' => 'assignment',
+                'role' => 'sales_executive',
+                'record_id' => (string) $lead->id,
+                'lead_id' => $lead->id,
+                'reference_no' => $lead->reference_no,
+                'sub_role' => 'sales_executive',
+            ]
+        );
+    }
+
+    public function notifyInstallerAssigned(User $assignee, Project $project): bool
+    {
+        $lead = $project->relationLoaded('lead') ? $project->lead : $project->lead()->first();
+        $consumerName = $lead?->consumer_name ?: 'Customer';
+        $capacityKw = ($lead?->capacity_kw !== null && $lead?->capacity_kw !== '') ? $lead->capacity_kw : '0';
+        $pincode = $lead?->pincode ?: 'N/A';
+
+        return $this->notifyUser(
+            $assignee,
+            'New Installation Project Assigned',
+            "Project {$project->project_code} • {$consumerName} ({$capacityKw} kW) • Pincode {$pincode}",
+            [
+                'type' => 'assignment',
+                'role' => 'installer',
+                'record_id' => (string) $project->id,
+                'project_id' => $project->id,
+                'project_code' => $project->project_code,
+                'sub_role' => 'installer',
+            ]
+        );
+    }
+
+    public function notifyDocumentatorAssigned(User $assignee, Project $project): bool
+    {
+        $lead = $project->relationLoaded('lead') ? $project->lead : $project->lead()->first();
+        $consumerName = $lead?->consumer_name ?: 'Customer';
+
+        return $this->notifyUser(
+            $assignee,
+            'New Documentation Packet Assigned',
+            "Project {$project->project_code} • {$consumerName} is ready for compliance PDF verification.",
+            [
+                'type' => 'assignment',
+                'role' => 'documentator',
+                'record_id' => (string) $project->id,
+                'project_id' => $project->id,
+                'project_code' => $project->project_code,
+                'sub_role' => 'documentator',
+            ]
+        );
     }
 
     public function notifyAdminsAndSuperAdmins(string $title, string $body, array $data = []): int

@@ -27,6 +27,31 @@ class ProjectPolicy
         'dev_done_by_sign',
     ];
 
+    public const MANAGER_STAGES = ['manager_review', 'installers_onsite'];
+
+    /**
+     * Operations Manager row-level access (IDOR guard): a project in a manager stage is visible to
+     * any manager only while unclaimed (`manager_id` null); once claimed, only the owning manager,
+     * a manager supervisor, or Admin/Super Admin may read or mutate it.
+     */
+    public function manage(User $user, Project $project): bool
+    {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        if ($user->sub_role !== 'manager') {
+            return false;
+        }
+
+        if ((int) $project->manager_id === (int) $user->id) {
+            return true;
+        }
+
+        return in_array($project->current_stage, self::MANAGER_STAGES, true)
+            && ($project->manager_id === null || $user->isSupervisor());
+    }
+
     /**
      * Assigned sales_executive (KYC/Agreement before documentation), assigned documentator
      * (Notary & Compiled PDF during documentation), or Admin/Super Admin at any stage.
@@ -44,7 +69,7 @@ class ProjectPolicy
 
         if ($user->sub_role === 'documentator') {
             $canAccess = (int) $project->documentator_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->documentator_id || $project->current_stage === 'documentation'));
+                || ($user->isSupervisor() && $project->current_stage === 'documentation');
 
             return $canAccess && $project->current_stage === 'documentation';
         }
@@ -102,14 +127,14 @@ class ProjectPolicy
 
         if ($user->sub_role === 'subsidy_team') {
             $canAccess = (int) $project->subsidy_team_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->subsidy_team_id || $project->current_stage === 'subsidy_processing'));
+                || ($user->isSupervisor() && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection'], true));
 
             return $canAccess && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection'], true);
         }
 
         if ($user->sub_role === 'collection_team') {
             $canAccess = (int) $project->collection_team_id === (int) $user->id
-                || ($user->isSupervisor() && (!$project->collection_team_id || $project->current_stage === 'subsidy_collection'));
+                || ($user->isSupervisor() && $project->current_stage === 'subsidy_collection');
 
             return $canAccess && $project->current_stage === 'subsidy_collection';
         }

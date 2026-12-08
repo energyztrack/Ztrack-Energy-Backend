@@ -1,7 +1,5 @@
 import Alpine from 'alpinejs';
 
-window.Alpine = Alpine;
-
 function formatInr(amount) {
     return new Intl.NumberFormat('en-IN', {
         maximumFractionDigits: 0,
@@ -51,6 +49,13 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
     submittedLead: config.submittedLead || null,
     quoteLockedNotice: false,
     quickCapacities: [2, 3, 5, 8, 10],
+    discomOptions: [
+        'BSES Rajdhani (BRPL)',
+        'BSES Yamuna (BYPL)',
+        'Tata Power-DDL (TPDDL)',
+        'NDMC / UP DISCOM / Other',
+    ],
+    selectedDiscom: 'BSES Rajdhani (BRPL)',
     form: {
         consumer_name: config.consumer_name || '',
         phone: config.phone || '',
@@ -68,6 +73,7 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
         property_type: config.property_type || 'RESIDENTIAL',
         source: 'website_form',
         remark: config.remark || '',
+        dpdp_consent: Boolean(config.dpdp_consent || false),
     },
 
     init() {
@@ -89,6 +95,11 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
             }
             if (detail.state) {
                 this.form.state = detail.state;
+                if (detail.state === 'UP') {
+                    this.selectedDiscom = 'NDMC / UP DISCOM / Other';
+                } else if (detail.state === 'Delhi' && this.selectedDiscom === 'NDMC / UP DISCOM / Other') {
+                    this.selectedDiscom = 'BSES Rajdhani (BRPL)';
+                }
             }
             this.quoteLockedNotice = true;
             setTimeout(() => {
@@ -144,6 +155,15 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
 
     selectCapacity(kw) {
         this.form.capacity_kw = kw;
+    },
+
+    selectDiscom(discom) {
+        this.selectedDiscom = discom;
+        if (discom.includes('UP DISCOM') && this.form.state === 'Delhi') {
+            this.form.state = 'UP';
+        } else if (!discom.includes('UP DISCOM') && !discom.includes('Other')) {
+            this.form.state = 'Delhi';
+        }
     },
 
     detectLocation() {
@@ -205,6 +225,17 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
             this.errorMsg = 'Please enter your full installation address.';
             return;
         }
+        if (!this.form.dpdp_consent) {
+            this.errorMsg = 'Please agree to the Terms & Conditions and consent to Ztrack Energy processing your details under the Privacy Policy.';
+            this.$nextTick(() => this.$refs.dpdpConsentInput?.focus());
+            return;
+        }
+
+        const cleanRemark = String(this.form.remark || '').trim();
+        const discomTag = this.selectedDiscom ? `[DISCOM: ${this.selectedDiscom}]` : '';
+        const prefixedRemark = discomTag
+            ? (cleanRemark.startsWith('[DISCOM:') ? cleanRemark : (cleanRemark ? `${discomTag} ${cleanRemark}` : discomTag))
+            : cleanRemark;
 
         const payload = {
             ...this.form,
@@ -214,7 +245,10 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
             pincode: cleanPincode,
             capacity_kw: this.numericCapacity,
             panel_capacity_wp: cleanWp,
+            remark: prefixedRemark.slice(0, 2000),
             source: 'website_form',
+            dpdp_consent: true,
+            dpdp_consent_required: 1,
         };
 
         this.submitting = true;
@@ -262,6 +296,8 @@ Alpine.data('ztrackInquiryForm', (config = {}) => ({
         this.form.latitude = null;
         this.form.longitude = null;
         this.form.remark = '';
+        this.selectedDiscom = 'BSES Rajdhani (BRPL)';
+        this.form.dpdp_consent = false;
     },
 }));
 
@@ -269,18 +305,18 @@ Alpine.data('ztrackSubsidyCalculator', () => ({
     monthlyBill: 3000,
     region: 'delhi',
     segment: 'residential',
-    quickBillPresets: [1500, 3000, 5000, 8000, 15000],
+    quickBillPresets: [1000, 2000, 3000, 5000, 8000, 15000],
 
     get recommendedKw() {
-        const bill = Number(this.monthlyBill) || 1500;
+        const bill = Number(this.monthlyBill) || 1000;
         if (this.segment === 'commercial') {
             return Math.max(2, Math.round(bill / 1080));
         }
-        return Math.max(2, Math.round(bill / 900));
+        return Math.max(1, Math.round(bill / 1000));
     },
 
     get sliderPercent() {
-        const min = 1500;
+        const min = 1000;
         const max = 15000;
         return Math.max(0, Math.min(100, ((Number(this.monthlyBill) - min) / (max - min)) * 100));
     },
@@ -324,6 +360,10 @@ Alpine.data('ztrackSubsidyCalculator', () => ({
         return this.centralSubsidy + this.stateSubsidy;
     },
 
+    get isFreeDelhi3Kw() {
+        return this.segment === 'residential' && this.region === 'delhi' && Number(this.recommendedKw) === 3;
+    },
+
     get grossSystemCost() {
         const kw = Number(this.recommendedKw);
         if (this.segment === 'commercial') {
@@ -337,11 +377,14 @@ Alpine.data('ztrackSubsidyCalculator', () => ({
     },
 
     get netEffectiveCost() {
+        if (this.segment === 'residential' && this.region === 'delhi' && Number(this.recommendedKw) <= 3) {
+            return 0;
+        }
         return Math.max(0, this.grossSystemCost - this.totalSubsidy);
     },
 
     get paybackYears() {
-        if (this.annualSavings <= 0) return '0.0';
+        if (this.netEffectiveCost <= 0 || this.annualSavings <= 0) return '0.0';
         return (this.netEffectiveCost / this.annualSavings).toFixed(1);
     },
 
@@ -393,4 +436,108 @@ Alpine.data('ztrackProjectsFilter', () => ({
     },
 }));
 
+const COOKIE_CONSENT_KEY = 'ztrack_cookie_consent';
+
+function readCookie(name) {
+    try {
+        const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+function getCookieConsent() {
+    try {
+        const stored = window.localStorage.getItem(COOKIE_CONSENT_KEY);
+        if (stored === 'all' || stored === 'essential') {
+            return stored;
+        }
+    } catch (_) {
+        // Ignore storage restrictions
+    }
+    const cookieVal = readCookie(COOKIE_CONSENT_KEY);
+    return cookieVal === 'all' || cookieVal === 'essential' ? cookieVal : null;
+}
+
+function saveCookieConsent(value) {
+    try {
+        window.localStorage.setItem(COOKIE_CONSENT_KEY, value);
+    } catch (_) {
+        // Ignore storage restrictions
+    }
+    try {
+        const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = `${COOKIE_CONSENT_KEY}=${encodeURIComponent(value)}; path=/; max-age=15552000; SameSite=Lax${secureFlag}`;
+    } catch (_) {
+        // Ignore cookie write errors
+    }
+}
+
+function clearCookieConsent() {
+    try {
+        window.localStorage.removeItem(COOKIE_CONSENT_KEY);
+    } catch (_) {
+        // Ignore storage restrictions
+    }
+    try {
+        document.cookie = `${COOKIE_CONSENT_KEY}=; path=/; max-age=0; SameSite=Lax`;
+    } catch (_) {
+        // Ignore cookie write errors
+    }
+}
+
+Alpine.data('ztrackCookieConsent', () => ({
+    visible: false,
+    init() {
+        this.visible = getCookieConsent() === null;
+        window.addEventListener('ztrack-open-cookie-banner', () => {
+            this.visible = true;
+        });
+    },
+    acceptAll() {
+        saveCookieConsent('all');
+        this.visible = false;
+        window.dispatchEvent(new CustomEvent('ztrack-cookie-updated', { detail: 'all' }));
+        import('./portal/rum.js').then(m => m.scheduleWebVitalsRum()).catch(() => {});
+    },
+    acceptEssential() {
+        saveCookieConsent('essential');
+        this.visible = false;
+        window.dispatchEvent(new CustomEvent('ztrack-cookie-updated', { detail: 'essential' }));
+    },
+}));
+
+Alpine.data('ztrackCookiePreferences', () => ({
+    currentPref: getCookieConsent(),
+    resetConfirmed: false,
+    init() {
+        window.addEventListener('ztrack-cookie-updated', (e) => {
+            this.currentPref = e.detail || getCookieConsent();
+            this.resetConfirmed = false;
+        });
+    },
+    get preferenceLabel() {
+        if (this.currentPref === 'all') return 'Accept All (Essential + Performance Telemetry)';
+        if (this.currentPref === 'essential') return 'Essential Only';
+        return 'Not yet selected';
+    },
+    resetPreferences() {
+        clearCookieConsent();
+        this.currentPref = null;
+        this.resetConfirmed = true;
+        window.dispatchEvent(new CustomEvent('ztrack-open-cookie-banner'));
+    },
+}));
+
+Alpine.data('ztrackMapEmbed', () => ({
+    loaded: false,
+    loadMap() {
+        this.loaded = true;
+    },
+}));
+
 Alpine.start();
+if (getCookieConsent() === 'all') {
+    import('./portal/rum.js').then(m => m.scheduleWebVitalsRum()).catch(() => {});
+}

@@ -473,11 +473,11 @@ class ZtrackEndToEndWorkflowTest extends TestCase
             $this->assertFalse($res->json('auto_advanced_to_documentation'));
         }
 
-        // Attempting to forward before all 21 proofs are submitted MUST fail with 422
+        // Attempting to forward before all 19 proofs are submitted MUST fail with 422
         $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation")
             ->assertStatus(422);
 
-        // 21st proof completes checklist (21/21) and unlocks explicit forward action
+        // 19th proof completes checklist (19/19) and unlocks explicit forward action
         $finalProofRes = $this->post("/api/installer/projects/{$projectId}/proofs/{$lastCode}", [
             'photo' => UploadedFile::fake()->image("{$lastCode}.jpg", 900, 700),
             'latitude' => 28.6280,
@@ -486,11 +486,11 @@ class ZtrackEndToEndWorkflowTest extends TestCase
 
         $finalProofRes->assertJsonPath('auto_advanced_to_documentation', false)
             ->assertJsonPath('all_proofs_uploaded', true)
-            ->assertJsonPath('uploaded_proofs_count', 21)
-            ->assertJsonPath('total_required_proofs_count', 21)
+            ->assertJsonPath('uploaded_proofs_count', 19)
+            ->assertJsonPath('total_required_proofs_count', 19)
             ->assertJsonPath('project.current_stage', 'installers_onsite');
 
-        // Attempting to forward without wiring video or 13-point checklist at 21/21 MUST fail with 422
+        // Attempting to forward without wiring video or 13-point checklist at 19/19 MUST fail with 422
         $this->postJson("/api/installer/projects/{$projectId}/forward-to-documentation")
             ->assertStatus(422);
 

@@ -24,6 +24,7 @@
             default => 'RESIDENTIAL',
         }),
         'remark' => old('remark', old('remarks', '')),
+        'dpdp_consent' => (bool) old('dpdp_consent', false),
     ];
 @endphp
 
@@ -31,7 +32,7 @@
      class="bg-white rounded-3xl border border-[#E2E8F0] shadow-[0_20px_60px_-28px_rgba(15,23,42,0.16)] p-6 sm:p-8 scroll-mt-24"
      x-data='ztrackInquiryForm(@json($initialConfig))'>
 
-    <!-- Confirmation Card -->
+    {{-- Confirmation Card --}}
     <template x-if="submittedLead">
         <div class="py-2 space-y-5" role="status" aria-live="polite">
             <div class="flex items-start gap-4">
@@ -89,7 +90,7 @@
         </div>
     </template>
 
-    <!-- Spacious Direct Inquiry Form -->
+    {{-- Spacious Direct Inquiry Form --}}
     <form method="POST"
           action="{{ route('public.inquiry.submit') }}"
           x-show="!submittedLead"
@@ -97,8 +98,9 @@
           class="space-y-5">
         @csrf
         <input type="hidden" name="source" value="website_form">
+        <input type="hidden" name="dpdp_consent_required" value="1">
 
-        <!-- Card Header + Live Payment Callout Pill -->
+        {{-- Card Header + Live Payment Callout Pill --}}
         <div class="border-b border-[#E2E8F0] pb-4 space-y-3">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -122,7 +124,7 @@
 
         <div x-show="errorMsg" x-cloak class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium" role="alert" x-text="errorMsg"></div>
 
-        <!-- System Size Pills & Hardware Selection -->
+        {{-- System Size Pills & Hardware Selection --}}
         <div class="space-y-3">
             <div class="flex items-center justify-between">
                 <label for="capacity_kw" class="block text-xs font-bold uppercase tracking-wider text-[#0F172A]">System Size (kW) *</label>
@@ -130,15 +132,15 @@
                       x-text="(numericCapacity || 0) + ' kW Selected'"></span>
             </div>
 
-            <div class="grid grid-cols-5 gap-2">
+            <div class="flex flex-wrap gap-2">
                 <template x-for="kw in quickCapacities" :key="kw">
                     <button type="button"
                             @click="selectCapacity(kw)"
                             :class="Number(form.capacity_kw) === kw
                                 ? 'bg-[#065F46] text-white border-[#065F46] shadow-sm'
                                 : 'bg-[#FAF9F6] text-[#0F172A] border-[#E2E8F0] hover:border-[#065F46] hover:bg-[#ECFDF5]/60'"
-                            class="py-2.5 rounded-xl border text-xs font-bold transition tabular-nums"
-                            x-text="kw + ' kW'"></button>
+                            class="flex-1 min-w-[68px] py-2.5 px-3 rounded-xl border text-xs font-bold transition tabular-nums whitespace-nowrap"
+                            x-text="kw === 3 ? '3 kW (FREE in Delhi)' : (kw + ' kW')"></button>
                 </template>
             </div>
 
@@ -168,7 +170,7 @@
                                step="1"
                                inputmode="numeric"
                                placeholder="550"
-                               class="w-full px-3 py-2 text-sm font-semibold text-[#0F172A] tabular-nums placeholder:text-[#94A3B8] outline-none">
+                               class="w-full px-3 py-2 text-sm font-semibold text-[#0F172A] tabular-nums placeholder:text-[#64748B] outline-none">
                         <span class="inline-flex items-center px-2.5 bg-[#FAF9F6] border-l border-[#E2E8F0] text-[11px] font-semibold text-[#475569]">Wp</span>
                     </div>
                     <datalist id="panel_wp_presets">
@@ -204,7 +206,7 @@
             </div>
         </div>
 
-        <!-- Full Name & Phone -->
+        {{-- Full Name & Phone --}}
         <div class="grid sm:grid-cols-2 gap-4">
             <div>
                 <label for="consumer_name" class="block text-xs font-semibold text-[#0F172A] mb-1.5">Full Name *</label>
@@ -216,7 +218,7 @@
                        x-model.trim="form.consumer_name"
                        required
                        placeholder="e.g. Rajesh Kumar Sharma"
-                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
+                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
             </div>
             <div>
                 <label for="phone" class="block text-xs font-semibold text-[#0F172A] mb-1.5">Phone *</label>
@@ -231,12 +233,12 @@
                            inputmode="numeric"
                            maxlength="15"
                            placeholder="98XXXXXXXX"
-                           class="w-full px-3 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none tabular-nums">
+                           class="w-full px-3 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] outline-none tabular-nums">
                 </div>
             </div>
         </div>
 
-        <!-- Pincode, State & Address -->
+        {{-- Pincode, State & Address --}}
         <div class="grid sm:grid-cols-12 gap-4">
             <div class="sm:col-span-3">
                 <label for="pincode" class="block text-xs font-semibold text-[#0F172A] mb-1.5">Pincode *</label>
@@ -251,7 +253,7 @@
                        pattern="[0-9]{6}"
                        maxlength="6"
                        placeholder="e.g. 110001"
-                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] tabular-nums placeholder:text-[#94A3B8] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
+                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] tabular-nums placeholder:text-[#64748B] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
             </div>
             <div class="sm:col-span-3">
                 <label for="state" class="block text-xs font-semibold text-[#0F172A] mb-1.5">State *</label>
@@ -272,11 +274,34 @@
                        x-model.trim="form.address"
                        required
                        placeholder="House No, Mohalla/Colony, District (e.g. Delhi / Sambhal)"
-                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
+                       class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
             </div>
         </div>
 
-        <!-- Pin GPS Location -->
+        {{-- Delhi / NCR DISCOM Selector Pills --}}
+        <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+                <span class="block text-xs font-bold uppercase tracking-wider text-[#0F172A]">Select Your Electricity Provider (DISCOM) *</span>
+                <span class="text-[11px] font-semibold text-[#065F46]" x-text="selectedDiscom"></span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                @foreach (['BSES Rajdhani (BRPL)', 'BSES Yamuna (BYPL)', 'Tata Power-DDL (TPDDL)', 'NDMC / UP DISCOM / Other'] as $discomOption)
+                    <button type="button"
+                            @click="selectDiscom('{{ $discomOption }}')"
+                            :aria-pressed="(selectedDiscom === '{{ $discomOption }}').toString()"
+                            :class="selectedDiscom === '{{ $discomOption }}'
+                                ? 'bg-[#065F46] text-white border-[#065F46] shadow-sm'
+                                : 'bg-[#FAF9F6] text-[#0F172A] border-[#E2E8F0] hover:border-[#065F46] hover:bg-[#ECFDF5]/60'"
+                            class="px-3.5 py-2.5 rounded-xl border text-xs font-bold text-left transition flex items-center justify-between gap-2">
+                        <span>{{ $discomOption }}</span>
+                        <span class="w-2 h-2 rounded-full shrink-0"
+                              :class="selectedDiscom === '{{ $discomOption }}' ? 'bg-[#FBBF24]' : 'bg-[#CBD5E1]'"></span>
+                    </button>
+                @endforeach
+            </div>
+        </div>
+
+        {{-- Pin GPS Location --}}
         <div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label for="whatsapp_location_link" class="block text-xs font-semibold text-[#0F172A]">Site Location Link (Google Maps / WhatsApp)</label>
@@ -293,11 +318,11 @@
                    name="whatsapp_location_link"
                    x-model.trim="form.whatsapp_location_link"
                    placeholder="https://maps.google.com/?q=..."
-                   class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
+                   class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition">
             <p x-show="locationStatus" x-cloak class="text-[11px] font-medium text-[#065F46] mt-1 tabular-nums" x-text="locationStatus"></p>
         </div>
 
-        <!-- Remark -->
+        {{-- Remark --}}
         <div>
             <label for="remark" class="block text-xs font-semibold text-[#0F172A] mb-1.5">Remark / Additional Notes (Optional)</label>
             <textarea id="remark"
@@ -306,7 +331,27 @@
                       rows="2"
                       maxlength="2000"
                       placeholder="e.g. Monthly electricity bill Rs. 4,500, RCC flat terrace, preferred call timing"
-                      class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition"></textarea>
+                      class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#065F46] focus:ring-2 focus:ring-[#065F46]/15 outline-none transition"></textarea>
+        </div>
+
+        {{-- Data Collection Notice & Mandatory DPDP Consent Checkbox --}}
+        <div class="rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] p-3.5 space-y-2.5">
+            <p class="text-[11px] text-[#334155] leading-relaxed">
+                <strong class="text-[#0F172A]">Data Collection Notice:</strong> We collect your name, phone, address, pincode, optional GPS pin, and system requirement solely to prepare your solar quote and schedule a free site survey.
+            </p>
+            <label for="dpdp_consent" class="flex items-start gap-2.5 cursor-pointer select-none pt-1 border-t border-[#E2E8F0]">
+                <input id="dpdp_consent"
+                       x-ref="dpdpConsentInput"
+                       type="checkbox"
+                       name="dpdp_consent"
+                       value="1"
+                       x-model="form.dpdp_consent"
+                       required
+                       class="mt-0.5 h-4 w-4 rounded border-[#64748B] text-[#065F46] focus:ring-[#065F46]">
+                <span class="text-xs text-[#0F172A] leading-relaxed">
+                    I agree to the <a href="{{ route('public.terms') }}" class="underline font-semibold text-[#065F46] hover:text-[#047857]">Terms &amp; Conditions</a> and consent to Ztrack Energy collecting and processing my details under the <a href="{{ route('public.privacy') }}" class="underline font-semibold text-[#065F46] hover:text-[#047857]">Privacy Policy</a>.
+                </span>
+            </label>
         </div>
 
         <button type="submit"

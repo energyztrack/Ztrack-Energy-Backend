@@ -5,7 +5,7 @@
 @section('meta_keywords', 'solar panel calculator India, rooftop solar subsidy calculator Delhi UP, PM Surya Ghar bill calculator, kW solar calculator')
 
 @section('content')
-    <!-- Hero -->
+    {{-- Hero --}}
     <section class="bg-[#0F172A] text-white py-12 lg:py-14 border-b border-[#1E293B]">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
             <span class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#065F46]/60 border border-[#10B981]/30 text-xs font-bold text-[#FBBF24] uppercase tracking-wide">
@@ -23,7 +23,7 @@
 
     @include('public.partials.calculator')
 
-    <!-- Quote Form Section linked by Continue With This System Size -->
+    {{-- Quote Form Section linked by Continue With This System Size --}}
     <section id="quote-section" class="bg-white py-14 lg:py-16 scroll-mt-24">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             <div class="text-center space-y-2">

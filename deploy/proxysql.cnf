@@ -1,0 +1,78 @@
+# /etc/proxysql.cnf
+# Ztrack Energy — Co-Located MySQL 8.0 + Redis Connection Pooling (Ubuntu 26.04 KVM 8)
+# Keeps app-to-DB/Redis RTT < 0.2ms on 127.0.0.1 while multiplexing PHP-FPM workers cleanly.
+# Configure Laravel `.env`: DB_HOST=127.0.0.1 DB_PORT=6033 DB_PERSISTENT=true
+
+datadir="/var/lib/proxysql"
+
+admin_variables=
+{
+    admin_credentials="admin:admin"
+    mysql_ifaces="127.0.0.1:6032"
+}
+
+mysql_variables=
+{
+    threads=4
+    max_connections=512
+    default_query_delay=0
+    default_query_timeout=15000
+    have_compress=true
+    poll_timeout=2000
+    interfaces="127.0.0.1:6033"
+    default_schema="ztrack_solar"
+    stacksize=1048576
+    server_version="8.0.36"
+    connect_timeout_server=2000
+    connect_retries_on_failure=3
+    monitor_username="proxysql_monitor"
+    monitor_password="CHANGE_ME_MONITOR_PASS"
+    monitor_connect_interval=2000
+    monitor_ping_interval=2000
+    ping_interval_server_msec=10000
+    commands_stats=true
+    sessions_sort=true
+    connection_max_age_ms=3600000
+    wait_timeout=28800000
+}
+
+mysql_servers=
+(
+    {
+        address="127.0.0.1"
+        port=3306
+        hostgroup=10
+        max_connections=150
+        max_replication_lag=0
+        comment="Ztrack Primary MySQL 8.0 (co-located 127.0.0.1)"
+    }
+)
+
+mysql_users=
+(
+    {
+        username="ztrack_app"
+        password="CHANGE_ME_APP_PASS"
+        default_hostgroup=10
+        transaction_persistent=1
+        active=1
+    }
+)
+
+mysql_query_rules=
+(
+    {
+        rule_id=1
+        active=1
+        match_pattern="^SELECT .* FOR UPDATE"
+        destination_hostgroup=10
+        apply=1
+    },
+    {
+        rule_id=2
+        active=1
+        match_pattern=".*"
+        destination_hostgroup=10
+        apply=1
+    }
+)

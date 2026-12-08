@@ -15,6 +15,7 @@ use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use App\Services\ProjectWorkflowService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
 use App\Support\InventoryStockGuard;
 use App\Support\ProjectInventorySummary;
@@ -22,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -44,9 +46,11 @@ class InstallerController extends Controller
             'id', 'project_code', 'lead_id', 'installer_id',
             'current_stage', 'active_team', 'status',
             'wiring_video_r2_url', 'wiring_video_lat', 'wiring_video_lng', 'wiring_video_captured_at',
+            'wiring_video_watermark_text',
             'created_at', 'updated_at',
         ])->with([
-            'lead:id,reference_no,consumer_name,phone,address,city,state,pincode,whatsapp_location_link,capacity_kw,payment_mode',
+            'lead:id,reference_no,consumer_name,phone,ca_number,address,city,state,pincode,whatsapp_location_link,capacity_kw,payment_mode',
+            'siteAssessmentForm:id,lead_id,project_id,ca_number',
             'installerProofs:id,project_id,proof_code',
         ])->withCount('equipmentSerials')->latest();
 
@@ -63,8 +67,15 @@ class InstallerController extends Controller
         }
 
         if ($request->filled('status')) {
-            $query->where('status', $request->status);
+            $statusVal = trim((string) $request->input('status'));
+            if (in_array($statusVal, Project::STATUSES, true)) {
+                $query->where('status', $statusVal);
+            } elseif (in_array($statusVal, Project::STAGES, true)) {
+                $query->where('current_stage', $statusVal);
+            }
         }
+
+        $query->filterByQueueParams($request);
 
         $projects = $query->paginate($this->resolvePerPage($request))->withQueryString();
         $projects->getCollection()->transform(function (Project $project) use ($request) {
@@ -101,7 +112,7 @@ class InstallerController extends Controller
         $proofChecklist = collect(ProjectInstallerProof::PROOF_DEFINITIONS)->map(function ($labels, $code) use ($uploadedByCode) {
             $record = $uploadedByCode->get($code);
             if ($record && !empty($record->photo_r2_url)) {
-                $record->photo_r2_url = $this->r2->resolveReachableUrl($record->photo_r2_url);
+                $record->photo_r2_url = $this->r2->getSignedUrl($record->photo_r2_url);
             }
             return [
                 'proof_code' => $code,
@@ -116,7 +127,7 @@ class InstallerController extends Controller
         if (!empty($projectPayload['equipment_serials']) && is_array($projectPayload['equipment_serials'])) {
             foreach ($projectPayload['equipment_serials'] as &$serialRow) {
                 if (!empty($serialRow['equipment_photo_r2_url'])) {
-                    $serialRow['equipment_photo_r2_url'] = $this->r2->resolveReachableUrl((string) $serialRow['equipment_photo_r2_url']);
+                    $serialRow['equipment_photo_r2_url'] = $this->r2->getSignedUrl((string) $serialRow['equipment_photo_r2_url']);
                 }
             }
             unset($serialRow);
@@ -139,6 +150,7 @@ class InstallerController extends Controller
             'wiring_video_lng' => $project->wiring_video_lng !== null ? (float) $project->wiring_video_lng : null,
             'wiring_video_location_map_url' => $projectPayload['wiring_video_location_map_url'] ?? null,
             'wiring_video_captured_at' => optional($project->wiring_video_captured_at)->toIso8601String(),
+            'wiring_video_watermark_text' => $project->wiring_video_watermark_text,
             'final_checklist_items' => ProjectInstallerProof::FINAL_CHECKLIST_ITEMS,
             'installer_checklist' => $project->installerChecklistSummary(),
             'inventory_quantities_taken' => $inventorySummary['items'],
@@ -423,6 +435,12 @@ class InstallerController extends Controller
         $lng = isset($validated['longitude']) && $validated['longitude'] !== '' ? (float) $validated['longitude'] : 0.0;
         $serialNormalized = strtoupper(trim($validated['serial_number']));
 
+        $serialFilename = DocumentFilenameHelper::labeledDocument(
+            'Equipment_Serial_' . DocumentFilenameHelper::sanitizeSegment($validated['equipment_type'] ?? 'Unit', 'Unit'),
+            $project->project_code,
+            'jpg'
+        );
+
         $storedPhoto = $request->hasFile('equipment_photo')
             ? $this->r2->stampAndUpload(
                 $request->file('equipment_photo'),
@@ -432,7 +450,8 @@ class InstallerController extends Controller
                 $validated['captured_at'] ?? null,
                 null,
                 $project->lead,
-                $validated['captured_at_formatted'] ?? null
+                $validated['captured_at_formatted'] ?? null,
+                $serialFilename
             )
             : [
                 'url' => '',
@@ -460,7 +479,7 @@ class InstallerController extends Controller
                     'make_and_type' => $validated['make_and_type'] ?? null,
                     'serial_number' => $serialNormalized,
                     'quantity_used' => $qty,
-                    'equipment_photo_r2_url' => $storedPhoto['url'],
+                    'equipment_photo_r2_url' => $storedPhoto['path'],
                     'latitude' => $lat,
                     'longitude' => $lng,
                     'location_map_url' => $storedPhoto['location_map_url'],
@@ -506,9 +525,13 @@ class InstallerController extends Controller
 
         InventoryStockGuard::flushAdminKpiCache();
 
+        $signedPhotoUrl = $this->r2->getSignedUrl($storedPhoto['path']);
+        $serialPayload = $serial->toArray();
+        $serialPayload['equipment_photo_r2_url'] = $signedPhotoUrl;
+
         return $this->apiSuccess([
-            'equipment_serial' => $serial,
-            'equipment_photo_r2_url' => $storedPhoto['url'],
+            'equipment_serial' => $serialPayload,
+            'equipment_photo_r2_url' => $signedPhotoUrl,
             'location_map_url' => $storedPhoto['location_map_url'],
             'stamped_at' => $storedPhoto['stamped_at'],
             'stamp_text' => $storedPhoto['stamp_text'],
@@ -694,6 +717,8 @@ class InstallerController extends Controller
         $lat = isset($validated['latitude']) && $validated['latitude'] !== '' ? (float) $validated['latitude'] : 0.0;
         $lng = isset($validated['longitude']) && $validated['longitude'] !== '' ? (float) $validated['longitude'] : 0.0;
 
+        $proofFilename = DocumentFilenameHelper::installerProof($proofCode, $project->project_code, 'jpg');
+
         $stored = $this->r2->stampAndUpload(
             $request->file('photo'),
             "projects/{$project->id}/proofs/{$proofCode}",
@@ -702,7 +727,8 @@ class InstallerController extends Controller
             $validated['captured_at'] ?? null,
             null,
             $project->lead,
-            $validated['captured_at_formatted'] ?? null
+            $validated['captured_at_formatted'] ?? null,
+            $proofFilename
         );
 
         $proof = DB::transaction(function () use ($project, $proofCode, $stored, $lat, $lng, $validated, $request) {
@@ -712,7 +738,7 @@ class InstallerController extends Controller
                 ['project_id' => $lockedProject->id, 'proof_code' => $proofCode],
                 [
                     'installer_id' => $request->user()->id,
-                    'photo_r2_url' => $stored['url'],
+                    'photo_r2_url' => $stored['path'],
                     'latitude' => $lat,
                     'longitude' => $lng,
                     'location_map_url' => $stored['location_map_url'],
@@ -739,7 +765,7 @@ class InstallerController extends Controller
             AuditLogService::record($request->user(), 'UPLOADED_INSTALLER_PROOF', 'project_installer_proofs', $proof->id, [
                 'project_id' => $lockedProject->id,
                 'proof_code' => $proofCode,
-                'photo_r2_url' => $stored['url'],
+                'photo_r2_key' => $stored['path'],
             ]);
 
             return $proof;
@@ -752,9 +778,13 @@ class InstallerController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
+        $signedProofUrl = $this->r2->getSignedUrl($stored['path']);
+        $proofPayload = $proof->toArray();
+        $proofPayload['photo_r2_url'] = $signedPhoto = $signedProofUrl;
+
         return $this->apiSuccess([
-            'proof' => $proof,
-            'photo_r2_url' => $stored['url'],
+            'proof' => $proofPayload,
+            'photo_r2_url' => $signedPhoto,
             'location_map_url' => $stored['location_map_url'],
             'stamped_at' => $stored['stamped_at'],
             'stamp_text' => $stored['stamp_text'],
@@ -781,6 +811,10 @@ class InstallerController extends Controller
         $project = Project::with('lead')->findOrFail($id);
         $this->authorizeInstallerProject($request->user(), $project);
 
+        if (!feature('wiring_video_upload')) {
+            return $this->apiError('Wiring connection video uploads are temporarily disabled by the administrator.', 403);
+        }
+
         if ($project->current_stage !== 'installers_onsite' && !$request->user()->isAdmin()) {
             return $this->apiError(
                 "Wiring connection video can only be uploaded while project is in 'installers_onsite' stage.",
@@ -806,15 +840,25 @@ class InstallerController extends Controller
         if (!in_array($ext, ['mp4', 'mov'], true)) {
             $ext = 'mp4';
         }
-        $exactPath = "projects/{$project->id}/videos/wiring_" . uniqid('', true) . ".{$ext}";
-
-        $stored = $this->r2->uploadRawFile($videoFile, "projects/{$project->id}/videos", $exactPath);
+        $cleanFilename = DocumentFilenameHelper::labeledDocument('Wiring_Video', $project->project_code, $ext);
+        $exactPath = "projects/{$project->id}/videos/" . Str::random(8) . "/{$cleanFilename}";
 
         $lat = isset($validated['latitude']) && $validated['latitude'] !== '' ? (float) $validated['latitude'] : null;
         $lng = isset($validated['longitude']) && $validated['longitude'] !== '' ? (float) $validated['longitude'] : null;
         $capturedAt = !empty($validated['captured_at'])
             ? \Carbon\Carbon::parse($validated['captured_at'])
             : now();
+
+        $stored = $this->r2->watermarkAndUploadWiringVideo(
+            $videoFile,
+            "projects/{$project->id}/videos",
+            $lat,
+            $lng,
+            $validated['captured_at'] ?? null,
+            $validated['captured_at_formatted'] ?? null,
+            $exactPath,
+            $cleanFilename
+        );
 
         $previousVideoUrl = $project->wiring_video_r2_url;
 
@@ -823,10 +867,11 @@ class InstallerController extends Controller
             $lockedProject = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
 
             $updatePayload = [
-                'wiring_video_r2_url' => $stored['url'],
+                'wiring_video_r2_url' => $stored['path'],
                 'wiring_video_lat' => $lat,
                 'wiring_video_lng' => $lng,
                 'wiring_video_captured_at' => $capturedAt,
+                'wiring_video_watermark_text' => $stored['watermark_text'] ?? null,
             ];
 
             if ($lockedProject->status === 'upcoming') {
@@ -849,13 +894,15 @@ class InstallerController extends Controller
                 'wiring_video_lat' => $lat,
                 'wiring_video_lng' => $lng,
                 'wiring_video_captured_at' => $capturedAt->toIso8601String(),
+                'wiring_video_watermark_text' => $stored['watermark_text'] ?? null,
+                'watermark_applied' => $stored['watermark_applied'] ?? false,
                 'size_kb' => $stored['size_kb'],
             ]);
 
             return $lockedProject->fresh('installerProofs');
         });
 
-        if (!empty($previousVideoUrl) && $previousVideoUrl !== $stored['url']) {
+        if (!empty($previousVideoUrl) && $previousVideoUrl !== $stored['path']) {
             $this->r2->delete($previousVideoUrl);
         }
 
@@ -870,6 +917,8 @@ class InstallerController extends Controller
             'wiring_video_lng' => $lng,
             'wiring_video_location_map_url' => $projectPayload['wiring_video_location_map_url'],
             'wiring_video_captured_at' => $capturedAt->toIso8601String(),
+            'wiring_video_watermark_text' => $stored['watermark_text'] ?? null,
+            'wiring_video_watermark_applied' => $stored['watermark_applied'] ?? false,
             'size_kb' => $stored['size_kb'],
             'has_wiring_video' => true,
             'project' => $projectPayload,
@@ -878,7 +927,7 @@ class InstallerController extends Controller
 
     /**
      * POST /api/installer/projects/{id}/forward-to-documentation
-     * Strict 21-photo + mandatory Wiring Connection Video + 13-point final checklist gate:
+     * Strict 19-photo + mandatory Wiring Connection Video + 13-point final checklist gate:
      * transitions project from installers_onsite to documentation/documentator.
      */
     public function forwardToDocumentation(Request $request, int $id)
@@ -903,7 +952,7 @@ class InstallerController extends Controller
             $totalRequired = $project->totalRequiredProofsCount();
 
             return $this->apiError(
-                "All {$totalRequired} mandatory installation & security cheque photos must be submitted before forwarding ({$uploadedCount}/{$totalRequired} uploaded).",
+                "All {$totalRequired} mandatory installation photos must be submitted before forwarding ({$uploadedCount}/{$totalRequired} uploaded).",
                 422,
                 [
                     'uploaded_proofs_count' => $uploadedCount,
@@ -914,7 +963,7 @@ class InstallerController extends Controller
             );
         }
 
-        if (!$project->hasWiringVideo()) {
+        if (feature('wiring_video_upload') && !$project->hasWiringVideo()) {
             return $this->apiError(
                 'Mandatory 60-second Wiring Connection Video must be captured and uploaded before forwarding to Documentation Team.',
                 422,
@@ -951,7 +1000,7 @@ class InstallerController extends Controller
 
                 return [
                     'error' => true,
-                    'message' => "All {$totalRequired} mandatory installation & security cheque photos must be submitted before forwarding ({$uploadedCount}/{$totalRequired} uploaded).",
+                    'message' => "All {$totalRequired} mandatory installation photos must be submitted before forwarding ({$uploadedCount}/{$totalRequired} uploaded).",
                     'data' => [
                         'uploaded_proofs_count' => $uploadedCount,
                         'total_required_proofs_count' => $totalRequired,
@@ -961,7 +1010,7 @@ class InstallerController extends Controller
                 ];
             }
 
-            if (!$locked->hasWiringVideo()) {
+            if (feature('wiring_video_upload') && !$locked->hasWiringVideo()) {
                 return [
                     'error' => true,
                     'message' => 'Mandatory 60-second Wiring Connection Video must be captured and uploaded before forwarding to Documentation Team.',

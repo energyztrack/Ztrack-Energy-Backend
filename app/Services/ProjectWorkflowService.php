@@ -84,7 +84,7 @@ class ProjectWorkflowService
             );
 
             $assessmentPdf = $this->pdf->generateSiteAssessmentPdf($assessmentForm, $lockedLead, $salesExec);
-            $assessmentForm->update(['assessment_pdf_r2_url' => $assessmentPdf['url']]);
+            $assessmentForm->update(['assessment_pdf_r2_url' => $assessmentPdf['path']]);
 
             $leadUpdates = [];
             if (!empty($extra['custom_fields_json'])) {
@@ -164,8 +164,10 @@ class ProjectWorkflowService
 
             $managerId = $extra['manager_id'] ?? null;
             $latestQuote = $lockedLead->quotations()->latest()->first();
+            $projectCode = Project::generateUniqueProjectCode();
 
             $project = Project::create([
+                'project_code' => $projectCode,
                 'lead_id' => $lockedLead->id,
                 'approved_quote_id' => $extra['approved_quote_id'] ?? $latestQuote?->id,
                 'tele_sales_id' => $lockedLead->tele_sales_id,
@@ -250,7 +252,7 @@ class ProjectWorkflowService
                     'telesales_data_json' => $telesalesData,
                     'onsite_data_json' => $onsiteNormalized,
                     'mismatched_fields' => $mismatchedFields,
-                    'discrepancy_pdf_r2_url' => $discrepancyPdf['url'],
+                    'discrepancy_pdf_r2_url' => $discrepancyPdf['path'],
                 ]);
             }
 
@@ -359,7 +361,7 @@ class ProjectWorkflowService
             'telesales_data_json' => $telesalesData,
             'onsite_data_json' => $onsiteNormalized,
             'mismatched_fields' => $mismatchedFields,
-            'discrepancy_pdf_r2_url' => $discrepancyPdf['url'],
+            'discrepancy_pdf_r2_url' => $discrepancyPdf['path'],
         ]);
     }
 
@@ -382,8 +384,8 @@ class ProjectWorkflowService
     }
 
     /**
-     * Hand over Project from Installer to Documentation once all 21 mandatory proofs
-     * and the 13-point final verification checklist are verified.
+     * Hand over Project from Installer to Documentation once all 19 mandatory proofs
+     * (plus mandatory 60s wiring video) and the 13-point final verification checklist are verified.
      */
     public function transferToDocumentators(Project $project, User $installer, array $verifiedChecklistItems = []): Project
     {
@@ -423,7 +425,7 @@ class ProjectWorkflowService
             ProjectUpdate::create([
                 'project_id' => $locked->id,
                 'user_id' => $installer->id,
-                'update_text' => 'All 21 mandatory installation proofs, security cheques & 13-point final verification checklist verified. Submitted & forwarded to Documentation Supervisor.',
+                'update_text' => 'All 19 mandatory installation proofs, 60s wiring video & 13-point final verification checklist verified. Submitted & forwarded to Documentation Supervisor.',
                 'update_type' => 'installer_handoff',
                 'from_status' => 'installers_onsite',
                 'to_status' => 'documentation',
@@ -470,9 +472,9 @@ class ProjectWorkflowService
                 ['project_id' => $locked->id, 'uploaded_by_user_id' => $documentator->id]
             );
 
-            $kycUpdate = ['documentator_compiled_pdf_r2_url' => $compiledPdfUrl];
+            $kycUpdate = ['documentator_compiled_pdf_r2_url' => $this->r2->extractPathFromUrl($compiledPdfUrl) ?? $compiledPdfUrl];
             if ($notaryPdfUrl !== null) {
-                $kycUpdate['notary_document_pdf_r2_url'] = $notaryPdfUrl;
+                $kycUpdate['notary_document_pdf_r2_url'] = $this->r2->extractPathFromUrl($notaryPdfUrl) ?? $notaryPdfUrl;
             }
             $kyc->update($kycUpdate);
 

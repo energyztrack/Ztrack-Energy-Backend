@@ -260,7 +260,7 @@ class WorkflowIsolationAndGatesTest extends TestCase
 
         Sanctum::actingAs($installer);
 
-        // Upload 20 of 21 proofs
+        // Upload 18 of 19 proofs
         $codes = ProjectInstallerProof::PROOF_CODES;
         $lastCode = array_pop($codes);
         foreach ($codes as $code) {
@@ -271,16 +271,16 @@ class WorkflowIsolationAndGatesTest extends TestCase
             ], ['Accept' => 'application/json'])->assertOk();
         }
 
-        // Installer progress is 20/21 and forward-to-documentation MUST return 422
+        // Installer progress is 18/19 and forward-to-documentation MUST return 422
         $this->getJson("/api/installer/projects/{$project->id}")
             ->assertOk()
-            ->assertJsonPath('data.uploaded_proofs_count', 20)
-            ->assertJsonPath('data.total_required_proofs_count', 21)
+            ->assertJsonPath('data.uploaded_proofs_count', 18)
+            ->assertJsonPath('data.total_required_proofs_count', 19)
             ->assertJsonPath('data.all_proofs_uploaded', false);
 
         $this->postJson("/api/installer/projects/{$project->id}/forward-to-documentation")
             ->assertStatus(422)
-            ->assertJsonPath('uploaded_proofs_count', 20);
+            ->assertJsonPath('uploaded_proofs_count', 18);
 
         $this->assertDatabaseHas('projects', [
             'id' => $project->id,
@@ -288,15 +288,15 @@ class WorkflowIsolationAndGatesTest extends TestCase
             'active_team' => 'installer',
         ]);
 
-        // Upload 21st proof -> stays installers_onsite with 21/21 complete
+        // Upload 19th proof -> stays installers_onsite with 19/19 complete
         $this->post("/api/installer/projects/{$project->id}/proofs/{$lastCode}", [
             'photo' => UploadedFile::fake()->image("{$lastCode}.jpg", 600, 400),
             'latitude' => 28.6100,
             'longitude' => 77.3600,
         ], ['Accept' => 'application/json'])
             ->assertOk()
-            ->assertJsonPath('data.uploaded_proofs_count', 21)
-            ->assertJsonPath('data.total_required_proofs_count', 21)
+            ->assertJsonPath('data.uploaded_proofs_count', 19)
+            ->assertJsonPath('data.total_required_proofs_count', 19)
             ->assertJsonPath('data.all_proofs_uploaded', true)
             ->assertJsonPath('data.auto_advanced_to_documentation', false);
 

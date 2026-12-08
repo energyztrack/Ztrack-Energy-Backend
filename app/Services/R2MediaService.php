@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\UploadSecurityMiddleware;
 use App\Models\Lead;
 use App\Models\Project;
+use App\Support\CircuitBreaker;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -17,8 +19,52 @@ use Intervention\Image\ImageManager;
 class R2MediaService
 {
     public const MAX_IMAGE_BYTES = 300 * 1024; // 300 KB strict target
+    public const SIGNED_URL_TTL_MINUTES = 20;
     private const GEO_CACHE_TTL_HOURS = 24;
     private const STATIC_MAP_ZOOM = 16;
+
+    private ?string $cachedDisk = null;
+    private ?string $cachedDiskConfigSig = null;
+
+    /**
+     * Sensitive KYC, cheque, and compliance document columns stored as R2 object keys.
+     *
+     * @var list<string>
+     */
+    public const KYC_URL_COLUMNS = [
+        'aadhaar_front_r2_url',
+        'aadhaar_back_r2_url',
+        'pan_front_r2_url',
+        'cancelled_cheque_image_r2_url',
+        'electricity_bill_pdf_r2_url',
+        'vendor_customer_agreement_pdf_r2_url',
+        'installation_site_image_r2_url',
+        'consumer_signature_image_r2_url',
+        'state_subsidy_security_cheque_r2_url',
+        'central_subsidy_security_cheque_r2_url',
+        'documentator_compiled_pdf_r2_url',
+        'notary_document_pdf_r2_url',
+    ];
+
+    /**
+     * PII & bank cheque slots strictly excluded from GPS Map Camera stamping and lat/long metadata.
+     *
+     * @var list<string>
+     */
+    public const CLEAN_DOCUMENT_SLOTS = [
+        'aadhaar_front',
+        'aadhaar_back',
+        'pan_front',
+        'cancelled_cheque',
+        'cancelled_cheque_image',
+        'state_subsidy_security_cheque',
+        'central_subsidy_security_cheque',
+    ];
+
+    public static function isCleanDocumentSlot(string $slot): bool
+    {
+        return in_array($slot, self::CLEAN_DOCUMENT_SLOTS, true);
+    }
 
     /**
      * Resolve Cloudflare R2 disk when configured or faked in tests;
@@ -28,6 +74,11 @@ class R2MediaService
     {
         $r2Config = config('filesystems.disks.r2', []);
         $endpoint = (string) ($r2Config['endpoint'] ?? '');
+        $sig = (string) ($r2Config['key'] ?? '') . '|' . $endpoint . '|' . (string) ($r2Config['bucket'] ?? '');
+
+        if ($this->cachedDisk !== null && $this->cachedDiskConfigSig === $sig) {
+            return $this->cachedDisk;
+        }
 
         $hasR2Creds = !empty($r2Config['key'])
             && !empty($r2Config['secret'])
@@ -36,13 +87,15 @@ class R2MediaService
             && !str_contains($endpoint, '<account_id>');
 
         if ($hasR2Creds) {
-            return 'r2';
+            $this->cachedDiskConfigSig = $sig;
+            return $this->cachedDisk = 'r2';
         }
 
         // Detect Storage::fake('r2') in tests where config remains unpopulated
         try {
             if (Storage::disk('r2')->getAdapter() instanceof \League\Flysystem\Local\LocalFilesystemAdapter) {
-                return 'r2';
+                $this->cachedDiskConfigSig = $sig;
+                return $this->cachedDisk = 'r2';
             }
         } catch (\Throwable) {
             // Unconfigured R2 disk locally; fall back cleanly below
@@ -54,7 +107,8 @@ class R2MediaService
             'r2_endpoint' => $endpoint ?: null,
         ]);
 
-        return 'r2_local_fallback';
+        $this->cachedDiskConfigSig = $sig;
+        return $this->cachedDisk = 'r2_local_fallback';
     }
 
     /**
@@ -99,13 +153,250 @@ class R2MediaService
         ?string $capturedAt = null,
         ?string $exactPath = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null,
+        bool $applyGeotagOverlay = true
     ): array {
         $this->ensureSufficientImageMemory();
         $manager = ImageManager::gd();
-        $image = $manager->read($file->getRealPath());
+        try {
+            $image = $manager->read($file->getRealPath());
+        } catch (\Throwable $e) {
+            try {
+                $image = $manager->read($file->getContent());
+            } catch (\Throwable) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'photo' => 'Uploaded file is not a valid readable image.',
+                ]);
+            }
+        }
 
-        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath, $capturedAt, $consumerContext, $capturedAtFormatted);
+        $this->ensureSufficientImageMemory();
+        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath, $capturedAt, $consumerContext, $capturedAtFormatted, $cleanFilename, $applyGeotagOverlay);
+    }
+
+    /**
+     * Burn the clean GPS Location & Timestamp Tag Bar onto the bottom of the 60-second
+     * wiring connection video via ffmpeg (drawbox + drawtext) when available, falling back
+     * gracefully to uploading the original video with stored metadata if ffmpeg is unavailable.
+     *
+     * @return array{
+     *     path: string,
+     *     url: string,
+     *     size_kb: int,
+     *     mime_type: string,
+     *     disk: string,
+     *     filename: string,
+     *     watermark_applied: bool,
+     *     watermark_text: string,
+     *     location_map_url: string|null,
+     *     captured_at_formatted: string
+     * }
+     */
+    public function watermarkAndUploadWiringVideo(
+        UploadedFile $file,
+        string $directory,
+        ?float $latitude = null,
+        ?float $longitude = null,
+        ?string $capturedAt = null,
+        ?string $capturedAtFormatted = null,
+        ?string $exactPath = null,
+        ?string $cleanFilename = null
+    ): array {
+        $stampedAt = $this->resolveStampedAt($capturedAt, $capturedAtFormatted);
+        $geo = $this->reverseGeocode($latitude, $longitude);
+
+        $city = trim((string) ($geo['city'] ?? ''));
+        $state = trim((string) ($geo['state'] ?? ''));
+        $pincode = trim((string) ($geo['pincode'] ?? ''));
+        $locationParts = array_values(array_filter([$city, $state, $pincode]));
+        $locationLabel = $locationParts !== []
+            ? implode(', ', $locationParts)
+            : (string) ($geo['heading'] ?? 'Site Location, India');
+
+        $latStr = $latitude !== null ? number_format($latitude, 6, '.', '') : 'N/A';
+        $lngStr = $longitude !== null ? number_format($longitude, 6, '.', '') : 'N/A';
+        $formattedOverride = preg_replace('/\s+/', ' ', trim((string) ($capturedAtFormatted ?? '')));
+        $timeLabel = $formattedOverride !== ''
+            ? $formattedOverride
+            : ($stampedAt->format('d/m/Y h:i A') . ' IST');
+
+        $watermarkText = "{$locationLabel} | Lat {$latStr}° Long {$lngStr}° | {$timeLabel} | Captured by Ztrack GPS Camera";
+        $mapUrl = $this->buildGoogleMapsUrl($latitude, $longitude);
+
+        $realPath = $file->getRealPath();
+        $watermarkedTempPath = null;
+        $watermarkApplied = false;
+
+        if ($realPath && is_file($realPath) && !app()->runningUnitTests()) {
+            $watermarkedTempPath = $this->tryBurnVideoWatermarkWithFfmpeg($realPath, $watermarkText);
+            if ($watermarkedTempPath !== null && is_file($watermarkedTempPath) && filesize($watermarkedTempPath) > 0) {
+                $watermarkApplied = true;
+            } else {
+                $watermarkedTempPath = null;
+            }
+        }
+
+        if ($watermarkApplied && $watermarkedTempPath !== null) {
+            try {
+                $safeCleanName = $this->sanitizeDispositionFilename($cleanFilename);
+                $filename = $exactPath
+                    ? ltrim($exactPath, '/')
+                    : ($safeCleanName !== null
+                        ? trim($directory, '/') . '/' . Str::random(10) . '/' . $safeCleanName
+                        : trim($directory, '/') . '/' . Str::uuid()->toString() . '.mp4');
+                $dispositionName = $safeCleanName ?? basename($filename);
+                $disk = $this->disk();
+                $sizeBytes = (int) filesize($watermarkedTempPath);
+                $stream = @fopen($watermarkedTempPath, 'rb');
+                if (is_resource($stream)) {
+                    try {
+                        Storage::disk($disk)->put($filename, $stream, $this->putOptions($dispositionName, 'video/mp4'));
+                    } finally {
+                        fclose($stream);
+                    }
+                } else {
+                    Storage::disk($disk)->put($filename, file_get_contents($watermarkedTempPath), $this->putOptions($dispositionName, 'video/mp4'));
+                }
+
+                return [
+                    'path' => $filename,
+                    'url' => $this->url($filename, $disk),
+                    'size_kb' => (int) max(1, ceil(max(1, $sizeBytes) / 1024)),
+                    'mime_type' => 'video/mp4',
+                    'disk' => $disk,
+                    'filename' => $dispositionName,
+                    'watermark_applied' => true,
+                    'watermark_text' => $watermarkText,
+                    'location_map_url' => $mapUrl,
+                    'captured_at_formatted' => $timeLabel,
+                ];
+            } finally {
+                @unlink($watermarkedTempPath);
+            }
+        }
+
+        $stored = $this->uploadRawFile($file, $directory, $exactPath, $cleanFilename);
+
+        return $stored + [
+            'watermark_applied' => false,
+            'watermark_text' => $watermarkText,
+            'location_map_url' => $mapUrl,
+            'captured_at_formatted' => $timeLabel,
+        ];
+    }
+
+    private function tryBurnVideoWatermarkWithFfmpeg(string $inputPath, string $watermarkText): ?string
+    {
+        $ffmpegBin = $this->resolveFfmpegBinary();
+        if ($ffmpegBin === null) {
+            return null;
+        }
+
+        $outputPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ztrack_wm_' . Str::random(12) . '.mp4';
+        $asciiText = str_replace('°', ' deg', $watermarkText);
+        $escapedText = str_replace(['\\', ':', "'", '%'], ['\\\\', '\\:', "\\'", '\\%'], $asciiText);
+
+        $fontPath = $this->resolveFontPath(false);
+        $fontFilter = '';
+        if ($fontPath !== null) {
+            $escapedFont = str_replace(['\\', ':', "'"], ['/', '\\:', "\\'"], $fontPath);
+            $fontFilter = "fontfile='{$escapedFont}':";
+        }
+
+        $vf = "drawbox=y=ih-46:color=black@0.68:width=iw:height=46:t=fill,"
+            . "drawtext={$fontFilter}text='{$escapedText}':fontcolor=white:fontsize=16:x=(w-text_w)/2:y=h-31";
+
+        try {
+            $process = new \Symfony\Component\Process\Process([
+                $ffmpegBin,
+                '-y',
+                '-i',
+                $inputPath,
+                '-vf',
+                $vf,
+                '-c:v',
+                'libx264',
+                '-preset',
+                'veryfast',
+                '-crf',
+                '26',
+                '-c:a',
+                'copy',
+                '-movflags',
+                '+faststart',
+                $outputPath,
+            ]);
+            $process->setTimeout(60);
+            $process->run();
+
+            if ($process->isSuccessful() && is_file($outputPath) && filesize($outputPath) > 0) {
+                return $outputPath;
+            }
+
+            Log::info('ffmpeg wiring video watermark skipped/failed; falling back to metadata banner.', [
+                'exit_code' => $process->getExitCode(),
+                'error' => mb_substr($process->getErrorOutput(), 0, 300),
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('ffmpeg execution error; falling back to original wiring video.', [
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        @unlink($outputPath);
+
+        return null;
+    }
+
+    private function resolveFfmpegBinary(): ?string
+    {
+        $configured = trim((string) config('services.ffmpeg.binary', 'ffmpeg'));
+        $candidates = array_values(array_unique(array_filter([
+            $configured !== '' ? $configured : null,
+            'ffmpeg',
+            'C:\\ffmpeg\\bin\\ffmpeg.exe',
+            '/usr/bin/ffmpeg',
+            '/usr/local/bin/ffmpeg',
+        ])));
+
+        foreach ($candidates as $bin) {
+            try {
+                $probe = new \Symfony\Component\Process\Process([$bin, '-version']);
+                $probe->setTimeout(3);
+                $probe->run();
+                if ($probe->isSuccessful()) {
+                    return $bin;
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Upload a clean PII/cheque document (EXIF stripped, WebP compressed, ZERO GPS overlay card).
+     */
+    public function uploadCleanDocument(
+        UploadedFile $file,
+        string $directory,
+        ?string $exactPath = null,
+        ?string $cleanFilename = null
+    ): array {
+        return $this->stampAndUpload(
+            $file,
+            $directory,
+            null,
+            null,
+            null,
+            $exactPath,
+            null,
+            null,
+            $cleanFilename,
+            false
+        );
     }
 
     /**
@@ -120,9 +411,11 @@ class R2MediaService
         ?string $exactPath = null,
         ?string $capturedAt = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null,
+        bool $applyGeotagOverlay = true
     ): array {
-        return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, $exactPath, $consumerContext, $capturedAtFormatted);
+        return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, $exactPath, $consumerContext, $capturedAtFormatted, $cleanFilename, $applyGeotagOverlay);
     }
 
     /**
@@ -137,9 +430,11 @@ class R2MediaService
         ?string $exactPath = null,
         ?string $capturedAt = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null,
+        bool $applyGeotagOverlay = true
     ): array {
-        return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, $exactPath, $consumerContext, $capturedAtFormatted);
+        return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, $exactPath, $consumerContext, $capturedAtFormatted, $cleanFilename, $applyGeotagOverlay);
     }
 
     /**
@@ -153,7 +448,8 @@ class R2MediaService
         ?string $exactPath = null,
         ?string $capturedAt = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null
     ): array {
         $raw = $base64Data;
         if (str_contains($raw, ',')) {
@@ -169,18 +465,29 @@ class R2MediaService
         $manager = ImageManager::gd();
         $image = $manager->read($binary);
 
-        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath, $capturedAt, $consumerContext, $capturedAtFormatted);
+        return $this->processAndUploadImage($image, $directory, $latitude, $longitude, $exactPath, $capturedAt, $consumerContext, $capturedAtFormatted, $cleanFilename);
     }
 
     /**
      * Upload a raw PDF (or non-image document) directly to Cloudflare R2.
      *
-     * @return array{path: string, url: string, size_kb: int, mime_type: string, disk: string}
+     * @return array{path: string, url: string, size_kb: int, mime_type: string, disk: string, filename: string}
      */
-    public function uploadRawFile(UploadedFile $file, string $directory, ?string $exactPath = null): array
+    public function uploadRawFile(UploadedFile $file, string $directory, ?string $exactPath = null, ?string $cleanFilename = null): array
     {
-        $ext = strtolower($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'pdf');
-        $filename = $exactPath ? ltrim($exactPath, '/') : (trim($directory, '/') . '/' . Str::uuid()->toString() . '.' . $ext);
+        // Storage extension comes from the byte-sniffed MIME type, never the client-supplied name
+        $ext = UploadSecurityMiddleware::canonicalExtension($file, 'pdf');
+        $safeCleanName = $this->sanitizeDispositionFilename($cleanFilename);
+        if ($exactPath) {
+            $filename = ltrim($exactPath, '/');
+        } elseif ($safeCleanName !== null) {
+            $filename = trim($directory, '/') . '/' . Str::random(10) . '/' . $safeCleanName;
+        } else {
+            $filename = trim($directory, '/') . '/' . Str::uuid()->toString() . '.' . $ext;
+        }
+
+        $dispositionName = $safeCleanName ?? basename($filename);
+        $options = $this->putOptions($dispositionName);
         $disk = $this->disk();
         $realPath = $file->getRealPath();
         $sizeBytes = ($realPath && is_file($realPath)) ? (int) filesize($realPath) : (int) ($file->getSize() ?: 0);
@@ -188,14 +495,14 @@ class R2MediaService
         $stream = $realPath ? @fopen($realPath, 'rb') : false;
         if (is_resource($stream)) {
             try {
-                Storage::disk($disk)->put($filename, $stream);
+                Storage::disk($disk)->put($filename, $stream, $options);
             } finally {
                 fclose($stream);
             }
         } else {
             $contents = file_get_contents($realPath);
             $sizeBytes = $sizeBytes > 0 ? $sizeBytes : strlen((string) $contents);
-            Storage::disk($disk)->put($filename, $contents);
+            Storage::disk($disk)->put($filename, $contents, $options);
         }
 
         return [
@@ -204,33 +511,36 @@ class R2MediaService
             'size_kb' => (int) max(1, ceil(max(1, $sizeBytes) / 1024)),
             'mime_type' => $file->getMimeType() ?: 'application/pdf',
             'disk' => $disk,
+            'filename' => $dispositionName,
         ];
     }
 
     /**
      * Backward-compatible alias for uploadRawFile.
      */
-    public function storeRawFile(UploadedFile $file, string $directory, ?string $exactPath = null): array
+    public function storeRawFile(UploadedFile $file, string $directory, ?string $exactPath = null, ?string $cleanFilename = null): array
     {
-        return $this->uploadRawFile($file, $directory, $exactPath);
+        return $this->uploadRawFile($file, $directory, $exactPath, $cleanFilename);
     }
 
     /**
      * Upload generated PDF or binary payload directly to Cloudflare R2.
      *
-     * @return array{path: string, url: string, size_kb: int, disk: string}
+     * @return array{path: string, url: string, size_kb: int, disk: string, filename: string}
      */
-    public function storeBinary(string $binary, string $path): array
+    public function storeBinary(string $binary, string $path, ?string $cleanFilename = null): array
     {
         $disk = $this->disk();
         $normalizedPath = ltrim($path, '/');
-        Storage::disk($disk)->put($normalizedPath, $binary);
+        $dispositionName = $this->sanitizeDispositionFilename($cleanFilename) ?? basename($normalizedPath);
+        Storage::disk($disk)->put($normalizedPath, $binary, $this->putOptions($dispositionName));
 
         return [
             'path' => $normalizedPath,
             'url' => $this->url($normalizedPath, $disk),
             'size_kb' => (int) max(1, ceil(strlen($binary) / 1024)),
             'disk' => $disk,
+            'filename' => $dispositionName,
         ];
     }
 
@@ -244,14 +554,135 @@ class R2MediaService
         ?float $longitude = null,
         ?string $capturedAt = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null,
+        bool $applyGeotagOverlay = true
     ): array {
         $mime = strtolower((string) $file->getMimeType());
         if (str_starts_with($mime, 'image/')) {
-            return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, null, $consumerContext, $capturedAtFormatted);
+            return $this->stampAndUpload($file, $directory, $latitude, $longitude, $capturedAt, null, $consumerContext, $capturedAtFormatted, $cleanFilename, $applyGeotagOverlay);
         }
 
-        return $this->uploadRawFile($file, $directory);
+        return $this->uploadRawFile($file, $directory, null, $cleanFilename);
+    }
+
+    /**
+     * Generate a short-lived (default 20-minute) presigned URL for a private R2 object key,
+     * falling back cleanly to local /storage/... or /media-fallback/... URLs during offline Windows dev.
+     */
+    public function getSignedUrl(?string $path, int $minutes = self::SIGNED_URL_TTL_MINUTES): ?string
+    {
+        if (empty($path)) {
+            return null;
+        }
+
+        $trimmed = trim($path);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        // Preserve already-signed AWS/R2 V4 presigned URLs without double-signing
+        if (str_contains($trimmed, 'X-Amz-Signature=') || str_contains($trimmed, 'X-Amz-Credential=')) {
+            return $trimmed;
+        }
+
+        $targetDisk = $this->disk();
+        $isFullUrl = str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://');
+        $cleanPath = $this->extractPathFromUrl($trimmed);
+
+        if ($cleanPath === null || $cleanPath === '') {
+            return null;
+        }
+
+        if ($targetDisk === 'r2') {
+            $shouldSign = !$isFullUrl || $this->isR2ManagedUrl($trimmed);
+            if ($shouldSign) {
+                try {
+                    return Storage::disk('r2')->temporaryUrl($cleanPath, now()->addMinutes($minutes));
+                } catch (\Throwable $e) {
+                    // Storage::fake('r2') in unit tests uses LocalFilesystemAdapter without temporaryUrl()
+                    return $this->url($cleanPath, 'r2');
+                }
+            }
+
+            return $this->resolveReachableUrl($trimmed);
+        }
+
+        // Offline Windows dev / test fallback: serve local storage/fallback URLs cleanly
+        if ($isFullUrl) {
+            $parsedPath = ltrim((string) parse_url($trimmed, PHP_URL_PATH), '/');
+            $isLocalRoute = str_starts_with($parsedPath, 'media-fallback/') || str_starts_with($parsedPath, 'storage/');
+            if (!$isLocalRoute) {
+                if (!$this->isR2ManagedUrl($trimmed)) {
+                    return $this->resolveReachableUrl($trimmed);
+                }
+                // For legacy R2 URLs offline, only rewrite to local disk if the file actually exists locally
+                try {
+                    if (Storage::disk('public')->exists($cleanPath)) {
+                        return $this->url($cleanPath, 'public');
+                    }
+                    if (Storage::disk('r2_local_fallback')->exists($cleanPath)) {
+                        return $this->url($cleanPath, 'r2_local_fallback');
+                    }
+                } catch (\Throwable) {
+                }
+
+                return $this->resolveReachableUrl($trimmed);
+            }
+        }
+
+        try {
+            if (Storage::disk('public')->exists($cleanPath) && !Storage::disk('r2_local_fallback')->exists($cleanPath)) {
+                return $this->url($cleanPath, 'public');
+            }
+        } catch (\Throwable) {
+            // Fall through to active fallback disk URL
+        }
+
+        return $this->url($cleanPath, $targetDisk);
+    }
+
+    /**
+     * Replace stored R2 object keys in a serialized model array with 20-minute presigned URLs.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  list<string>  $columns
+     * @return array<string, mixed>
+     */
+    public function signPayloadColumns(array $payload, array $columns, int $minutes = self::SIGNED_URL_TTL_MINUTES): array
+    {
+        foreach ($columns as $column) {
+            if (!empty($payload[$column]) && is_string($payload[$column])) {
+                $payload[$column] = $this->getSignedUrl($payload[$column], $minutes);
+            }
+        }
+
+        if (isset($payload['artifact_locations_json']) && is_array($payload['artifact_locations_json'])) {
+            foreach ($payload['artifact_locations_json'] as $slot => $meta) {
+                if (is_array($meta) && !empty($meta['url']) && is_string($meta['url'])) {
+                    $payload['artifact_locations_json'][$slot]['url'] = $this->getSignedUrl($meta['url'], $minutes);
+                }
+            }
+        }
+
+        return $payload;
+    }
+
+    private function isR2ManagedUrl(string $url): bool
+    {
+        $publicBase = rtrim((string) config('filesystems.disks.r2.url', ''), '/');
+        if ($publicBase !== '' && str_starts_with($url, $publicBase . '/')) {
+            return true;
+        }
+
+        $endpointBase = rtrim((string) config('filesystems.disks.r2.endpoint', ''), '/');
+        if ($endpointBase !== '' && str_starts_with($url, $endpointBase . '/')) {
+            return true;
+        }
+
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return str_ends_with($host, '.r2.dev') || str_ends_with($host, '.r2.cloudflarestorage.com');
     }
 
     public function url(?string $path, ?string $disk = null): ?string
@@ -275,6 +706,14 @@ class R2MediaService
             }
         }
 
+        if ($targetDisk === 'r2') {
+            try {
+                return Storage::disk('r2')->temporaryUrl($cleanPath, now()->addMinutes(self::SIGNED_URL_TTL_MINUTES));
+            } catch (\Throwable) {
+                // LocalFilesystemAdapter (Storage::fake('r2')) falls back to disk url() below
+            }
+        }
+
         $resolved = Storage::disk($targetDisk)->url($cleanPath);
 
         if (str_starts_with($resolved, '/')) {
@@ -292,6 +731,10 @@ class R2MediaService
     {
         if (empty($url)) {
             return null;
+        }
+
+        if (!str_starts_with($url, 'http://') && !str_starts_with($url, 'https://') && !str_starts_with($url, '/')) {
+            return $this->getSignedUrl($url);
         }
 
         if (str_starts_with($url, 'https://')) {
@@ -450,7 +893,9 @@ class R2MediaService
         }
 
         if ($this->shouldPerformExternalGeoLookup()) {
-            try {
+            // Exponential backoff (500ms, 1000ms) + circuit breaker: when Nominatim is down the
+            // breaker opens and uploads fall back to coordinates instantly instead of stalling.
+            $parsed = CircuitBreaker::call('nominatim', function () use ($latKey, $lngKey, $latStr, $lngStr) {
                 $response = $this->geoHttpClient('application/json')
                     ->get('https://nominatim.openstreetmap.org/reverse', [
                         'format' => 'jsonv2',
@@ -460,22 +905,31 @@ class R2MediaService
                         'addressdetails' => 1,
                     ]);
 
-                if ($response->successful()) {
-                    $json = $response->json();
-                    if (is_array($json)) {
-                        $parsed = $this->parseNominatimPayload($json, $latStr, $lngStr);
-                        Cache::put($cacheKey, $parsed, now()->addHours(self::GEO_CACHE_TTL_HOURS));
-                        return $parsed;
-                    }
+                if ($response->serverError()) {
+                    throw new \RuntimeException('Nominatim HTTP ' . $response->status());
                 }
-            } catch (\Throwable $e) {
+
+                $json = $response->successful() ? $response->json() : null;
+
+                return is_array($json) ? $this->parseNominatimPayload($json, $latStr, $lngStr) : null;
+            }, function (\Throwable $e) {
                 Log::info('Nominatim reverse-geocode fallback triggered.', ['error' => $e->getMessage()]);
+
+                return null;
+            });
+
+            if (is_array($parsed)) {
+                Cache::put($cacheKey, $parsed, now()->addHours(self::GEO_CACHE_TTL_HOURS));
+                return $parsed;
             }
         }
 
         return [
             'heading' => 'Site Location, India',
             'full_address' => "Lat {$latStr}, Lng {$lngStr}",
+            'city' => null,
+            'state' => null,
+            'pincode' => null,
         ];
     }
 
@@ -523,6 +977,9 @@ class R2MediaService
         return [
             'heading' => $heading,
             'full_address' => $fullAddress,
+            'city' => $city !== '' ? $city : null,
+            'state' => $state !== '' ? $state : null,
+            'pincode' => $postcode ? trim((string) $postcode) : null,
         ];
     }
 
@@ -540,6 +997,39 @@ class R2MediaService
         return $this->reverseGeocode($latitude, $longitude);
     }
 
+    private function sanitizeDispositionFilename(?string $cleanFilename): ?string
+    {
+        if ($cleanFilename === null) {
+            return null;
+        }
+
+        $base = basename(trim($cleanFilename));
+        $base = str_replace(['"', "\r", "\n", '\\', '/'], '', $base);
+
+        return $base !== '' ? $base : null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function putOptions(?string $cleanFilename = null, ?string $contentType = null): array
+    {
+        $options = [
+            'CacheControl' => 'private, max-age=1200',
+        ];
+
+        $safe = $this->sanitizeDispositionFilename($cleanFilename);
+        if ($safe !== null) {
+            $options['ContentDisposition'] = 'inline; filename="' . $safe . '"';
+        }
+
+        if ($contentType !== null && $contentType !== '') {
+            $options['ContentType'] = $contentType;
+        }
+
+        return $options;
+    }
+
     private function processAndUploadImage(
         $image,
         string $directory,
@@ -548,7 +1038,9 @@ class R2MediaService
         ?string $exactPath = null,
         ?string $capturedAt = null,
         Lead|Project|array|null $consumerContext = null,
-        ?string $capturedAtFormatted = null
+        ?string $capturedAtFormatted = null,
+        ?string $cleanFilename = null,
+        bool $applyGeotagOverlay = true
     ): array {
         $this->ensureSufficientImageMemory();
         try {
@@ -558,38 +1050,70 @@ class R2MediaService
         }
         $image->scaleDown(width: 1440, height: 1440);
 
-        $stampedAt = $this->resolveStampedAt($capturedAt, $capturedAtFormatted);
-        $geo = $this->resolveGeoOverlayData($latitude, $longitude, $consumerContext);
-        if ($capturedAtFormatted !== null && trim($capturedAtFormatted) !== '') {
-            $geo['captured_at_formatted'] = trim($capturedAtFormatted);
-        }
-        $mapUrl = $this->buildGoogleMapsUrl($latitude, $longitude);
-        $stampText = $this->formatGeoStampText($latitude, $longitude, $stampedAt);
+        $stampedAt = null;
+        $geo = ['heading' => null, 'full_address' => null];
+        $mapUrl = null;
+        $stampText = null;
 
+        if ($applyGeotagOverlay) {
+            $stampedAt = $this->resolveStampedAt($capturedAt, $capturedAtFormatted);
+            $geo = $this->resolveGeoOverlayData($latitude, $longitude, $consumerContext);
+            if ($capturedAtFormatted !== null && trim($capturedAtFormatted) !== '') {
+                $geo['captured_at_formatted'] = trim($capturedAtFormatted);
+            }
+            $mapUrl = $this->buildGoogleMapsUrl($latitude, $longitude);
+            $stampText = $this->formatGeoStampText($latitude, $longitude, $stampedAt);
+
+            try {
+                $this->applyGpsMapCameraOverlay($image, $latitude, $longitude, $stampedAt, $geo);
+            } catch (\Throwable $e) {
+                Log::warning('GPS Map Camera overlay failed; uploading compressed photo without overlay.', [
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        } else {
+            // Clean document mode (PII / Cheques): strip coordinates and render zero overlay card
+            $latitude = null;
+            $longitude = null;
+        }
+
+        // Strip all raw camera EXIF/IPTC/XMP metadata so device serials & GPS tags are never leaked
         try {
-            $this->applyGpsMapCameraOverlay($image, $latitude, $longitude, $stampedAt, $geo);
-        } catch (\Throwable $e) {
-            Log::warning('GPS Map Camera overlay failed; uploading compressed photo without overlay.', [
-                'error' => $e->getMessage(),
-            ]);
+            $image->removeProfile();
+        } catch (\Throwable) {
+            // GD backend already drops profiles on WebP encode
         }
 
+        // GD WebP encoding writes pure pixel data without EXIF/IPTC/XMP metadata
         $binary = $this->encodeUnderLimit($image);
-        $filename = $exactPath ? ltrim($exactPath, '/') : (trim($directory, '/') . '/' . Str::uuid()->toString() . '.jpg');
+        $safeCleanName = $this->sanitizeDispositionFilename($cleanFilename);
+        if ($safeCleanName !== null && !str_contains($safeCleanName, '.')) {
+            $safeCleanName .= '.webp';
+        }
+        if ($exactPath) {
+            $filename = ltrim($exactPath, '/');
+        } elseif ($safeCleanName !== null) {
+            $filename = trim($directory, '/') . '/' . Str::random(10) . '/' . $safeCleanName;
+        } else {
+            $filename = trim($directory, '/') . '/' . Str::uuid()->toString() . '.webp';
+        }
+        $dispositionName = $safeCleanName ?? basename($filename);
         $disk = $this->disk();
 
-        Storage::disk($disk)->put($filename, $binary);
+        Storage::disk($disk)->put($filename, $binary, $this->putOptions($dispositionName, 'image/webp'));
 
         return [
             'path' => $filename,
             'url' => $this->url($filename, $disk),
             'size_kb' => (int) max(1, ceil(strlen($binary) / 1024)),
             'disk' => $disk,
+            'filename' => $dispositionName,
+            'geotagged' => $applyGeotagOverlay,
             'stamp_text' => $stampText,
             'latitude' => $latitude,
             'longitude' => $longitude,
             'location_map_url' => $mapUrl,
-            'stamped_at' => $stampedAt->toIso8601String(),
+            'stamped_at' => $stampedAt?->toIso8601String(),
             'address_summary' => $geo['heading'],
             'full_address' => $geo['full_address'],
         ];
@@ -833,19 +1357,19 @@ class R2MediaService
             return null;
         }
 
-        try {
-            $url = "https://tile.openstreetmap.org/{$z}/{$xTile}/{$yTile}.png";
+        $url = "https://tile.openstreetmap.org/{$z}/{$xTile}/{$yTile}.png";
+        $body = CircuitBreaker::call('osm_tiles', function () use ($url) {
             $response = $this->geoHttpClient('image/png,image/*;q=0.8')->get($url);
-
-            if ($response->successful()) {
-                $body = $response->body();
-                if ($body !== '' && str_starts_with($body, "\x89PNG")) {
-                    Cache::put($cacheKey, base64_encode($body), now()->addHours(self::GEO_CACHE_TTL_HOURS));
-                    return ['binary' => $body, 'frac_x' => $fracX, 'frac_y' => $fracY];
-                }
+            if ($response->serverError()) {
+                throw new \RuntimeException('OSM tile HTTP ' . $response->status());
             }
-        } catch (\Throwable) {
-            // Fall back cleanly to crisp vector map graphic
+
+            return $response->successful() ? $response->body() : null;
+        }, fn () => null, 2); // Fall back cleanly to crisp vector map graphic
+
+        if (is_string($body) && $body !== '' && str_starts_with($body, "\x89PNG")) {
+            Cache::put($cacheKey, base64_encode($body), now()->addHours(self::GEO_CACHE_TTL_HOURS));
+            return ['binary' => $body, 'frac_x' => $fracX, 'frac_y' => $fracY];
         }
 
         return null;
@@ -1142,7 +1666,7 @@ class R2MediaService
             'User-Agent' => 'ZtrackSolarApp/1.0',
             'Accept' => $accept,
             'Accept-Language' => 'en',
-        ])->connectTimeout(2)->timeout(3);
+        ])->timeout(4)->connectTimeout(2);
 
         if (empty(ini_get('curl.cainfo')) && empty(ini_get('openssl.cafile'))) {
             $fallbackRoots = base_path('vendor/grpc/grpc/etc/roots.pem');
@@ -1172,19 +1696,20 @@ class R2MediaService
 
     private function encodeUnderLimit($image): string
     {
-        $qualities = [82, 70, 58, 46, 36];
+        // Encode GPS-stamped photos as optimized WebP (starting at quality 80) to cut bandwidth ~60%
+        $qualities = [80, 68, 56, 44, 34];
         $encoded = '';
 
         foreach ($qualities as $quality) {
-            $encoded = (string) $image->toJpeg(quality: $quality);
+            $encoded = (string) $image->toWebp(quality: $quality, strip: true);
             if (strlen($encoded) <= self::MAX_IMAGE_BYTES) {
                 return $encoded;
             }
         }
 
         $image->scaleDown(width: 960, height: 960);
-        foreach ([55, 42, 32] as $quality) {
-            $encoded = (string) $image->toJpeg(quality: $quality);
+        foreach ([52, 40, 30] as $quality) {
+            $encoded = (string) $image->toWebp(quality: $quality, strip: true);
             if (strlen($encoded) <= self::MAX_IMAGE_BYTES) {
                 return $encoded;
             }

@@ -115,7 +115,7 @@ class SuperAdminController extends Controller
 
     public function activeFormDefinitions(Request $request)
     {
-        $allActive = Cache::remember('ztrack:form_definitions:active:v1', 300, function () {
+        $allActive = Cache::remember('ztrack:form_definitions:active:v1', 600, function () {
             return DynamicFormDefinition::active()
                 ->orderBy('form_name')
                 ->orderBy('sort_order')

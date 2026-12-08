@@ -10,6 +10,7 @@ use App\Services\PdfDocumentService;
 use App\Services\QuotationCalculatorService;
 use App\Services\R2MediaService;
 use App\Support\EditPermissions;
+use App\Support\DocumentFilenameHelper;
 use App\Support\LocationLinkVisibility;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -81,9 +82,9 @@ class QuotationController extends Controller
         $generatedStage = $validated['generated_stage']
             ?? ($user->sub_role === 'sales_executive' ? 'on_site_executive' : 'tele_sales');
 
-        [$quotation, $pdfResult, $calculations] = DB::transaction(function () use ($validated, $payload, $user, $generatedStage) {
+        [$quotation, $pdfResult, $calculations] = DB::transaction(function () use ($validated, $payload, $user, $generatedStage, $lead) {
             $quoteNumber = Quotation::nextQuoteNumber();
-            $pdfResult = $this->pdf->generateQuotationPdf($payload, $user, $quoteNumber);
+            $pdfResult = $this->pdf->generateQuotationPdf($payload, $user, $quoteNumber, $lead);
             $calculations = $pdfResult['calculations'];
 
             $quotation = Quotation::create([
@@ -105,7 +106,7 @@ class QuotationController extends Controller
                 'central_subsidy_est' => $calculations['central_subsidy_amount'],
                 'state_subsidy_est' => $calculations['state_subsidy_amount'],
                 'net_payable' => $calculations['net_payable'],
-                'pdf_r2_url' => $pdfResult['url'],
+                'pdf_r2_url' => $pdfResult['path'],
                 'calculations_json' => $calculations,
             ]);
 
@@ -114,16 +115,24 @@ class QuotationController extends Controller
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $pdfResult['url']);
+        $signedPdfUrl = $this->r2->getSignedUrl($pdfResult['path']);
+        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $signedPdfUrl);
         LocationLinkVisibility::redactLead($quotation->lead, $request->user(), null, true);
 
+        $quotationPayload = $quotation->toArray();
+        $quotationPayload['pdf_r2_url'] = $signedPdfUrl;
+
         return $this->apiSuccess([
-            'quotation' => $quotation,
+            'quotation' => $quotationPayload,
             'quotation_id' => $quotation->id,
             'quote_number' => $quotation->quote_number,
-            'pdf_r2_url' => $pdfResult['url'],
-            'pdf_url' => $pdfResult['url'],
+            'pdf_r2_url' => $signedPdfUrl,
+            'pdf_url' => $signedPdfUrl,
             'download_url' => $this->r2->signedDownloadUrl('quotation', $quotation->id),
+            'download_filename' => $pdfResult['filename'] ?? DocumentFilenameHelper::quotation(
+                $quotation->lead?->reference_no ?: $quotation->quote_number,
+                $quotation->lead?->consumer_name ?: ($payload['name'] ?? null)
+            ),
             'whatsapp_share_url' => $whatsappUrl,
             'calculations' => $calculations,
         ], 'Quotation generated and uploaded to R2 successfully.', 201);
@@ -131,17 +140,24 @@ class QuotationController extends Controller
 
     public function shareViaWhatsapp(Request $request, Quotation $quotation)
     {
+        $quotation->loadMissing('lead');
+        $this->authorize('view', $quotation);
+
         $quotation->update([
             'shared_via_whatsapp' => true,
             'whatsapp_shared_at' => now(),
         ]);
 
         $freshQuotation = $quotation->fresh();
-        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $quotation->pdf_r2_url);
+        $signedPdfUrl = $this->r2->getSignedUrl($quotation->pdf_r2_url);
+        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation->load('lead'), $signedPdfUrl);
         LocationLinkVisibility::redactLead($quotation->lead, $request->user(), null, true);
 
+        $quotationPayload = $freshQuotation->toArray();
+        $quotationPayload['pdf_r2_url'] = $signedPdfUrl;
+
         return $this->apiSuccess([
-            'quotation' => $freshQuotation,
+            'quotation' => $quotationPayload,
             'whatsapp_share_url' => $whatsappUrl,
         ], 'WhatsApp share link generated.');
     }
@@ -178,8 +194,20 @@ class QuotationController extends Controller
             });
         }
 
+        $paginator = $query->paginate($this->resolvePerPage($request))->withQueryString();
+        $paginator->through(function (Quotation $q) {
+            $q->setAttribute('pdf_r2_url', $this->r2->getSignedUrl($q->pdf_r2_url));
+            $q->setAttribute('download_url', $this->r2->signedDownloadUrl('quotation', $q->id));
+            $q->setAttribute('download_filename', DocumentFilenameHelper::quotation(
+                $q->lead?->reference_no ?: $q->quote_number,
+                $q->lead?->consumer_name
+            ));
+
+            return $q;
+        });
+
         return $this->apiSuccess([
-            'quotations' => $query->paginate($this->resolvePerPage($request))->withQueryString(),
+            'quotations' => $paginator,
         ], 'Quotations fetched.');
     }
 
@@ -198,6 +226,17 @@ class QuotationController extends Controller
             ->paginate($this->resolvePerPage($request))
             ->withQueryString();
 
+        $quotations->through(function (Quotation $q) {
+            $q->setAttribute('pdf_r2_url', $this->r2->getSignedUrl($q->pdf_r2_url));
+            $q->setAttribute('download_url', $this->r2->signedDownloadUrl('quotation', $q->id));
+            $q->setAttribute('download_filename', DocumentFilenameHelper::quotation(
+                $q->lead?->reference_no ?: $q->quote_number,
+                $q->lead?->consumer_name
+            ));
+
+            return $q;
+        });
+
         return $this->apiSuccess([
             'quotations' => $quotations,
         ], 'My quotations fetched.');
@@ -210,14 +249,24 @@ class QuotationController extends Controller
             return $this->apiError('Quotation not found', 404);
         }
 
-        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $quotation->pdf_r2_url);
+        $this->authorize('view', $quotation);
+
+        $signedPdfUrl = $this->r2->getSignedUrl($quotation->pdf_r2_url);
+        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($quotation, $signedPdfUrl);
         LocationLinkVisibility::redactLead($quotation->lead, $request->user(), null, true);
 
+        $quotationPayload = $quotation->toArray();
+        $quotationPayload['pdf_r2_url'] = $signedPdfUrl;
+
         return $this->apiSuccess([
-            'quotation' => $quotation,
-            'pdf_r2_url' => $quotation->pdf_r2_url,
-            'pdf_url' => $quotation->pdf_r2_url,
+            'quotation' => $quotationPayload,
+            'pdf_r2_url' => $signedPdfUrl,
+            'pdf_url' => $signedPdfUrl,
             'download_url' => $this->r2->signedDownloadUrl('quotation', $quotation->id),
+            'download_filename' => DocumentFilenameHelper::quotation(
+                $quotation->lead?->reference_no ?: $quotation->quote_number,
+                $quotation->lead?->consumer_name
+            ),
             'whatsapp_share_url' => $whatsappUrl,
             'can_edit' => EditPermissions::canEditQuotation($request->user(), $quotation),
         ], 'Quotation fetched.');
@@ -310,7 +359,7 @@ class QuotationController extends Controller
                 $before = $locked->only($auditCols);
 
                 $revQuote = $locked->quote_number . '_r' . now()->format('YmdHis');
-                $pdfResult = $this->pdf->generateQuotationPdf($payload, $locked->createdBy ?? $user, $revQuote);
+                $pdfResult = $this->pdf->generateQuotationPdf($payload, $locked->createdBy ?? $user, $revQuote, $locked->lead);
                 $calculations = $pdfResult['calculations'];
 
                 $locked->update([
@@ -327,7 +376,7 @@ class QuotationController extends Controller
                     'central_subsidy_est' => $calculations['central_subsidy_amount'],
                     'state_subsidy_est' => $calculations['state_subsidy_amount'],
                     'net_payable' => $calculations['net_payable'],
-                    'pdf_r2_url' => $pdfResult['url'],
+                    'pdf_r2_url' => $pdfResult['path'],
                     'calculations_json' => $calculations,
                 ]);
 
@@ -346,22 +395,30 @@ class QuotationController extends Controller
             throw $e;
         }
 
-        if ($oldPdfUrl && $oldPdfUrl !== $pdfResult['url']) {
+        if ($oldPdfUrl && $oldPdfUrl !== $pdfResult['path']) {
             $this->r2->delete($oldPdfUrl);
         }
 
         Cache::forget('ztrack:admin:overview:v1');
 
-        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($freshQuotation, $pdfResult['url']);
+        $signedPdfUrl = $this->r2->getSignedUrl($pdfResult['path']);
+        $whatsappUrl = QuotationCalculatorService::buildWhatsAppShareUrl($freshQuotation, $signedPdfUrl);
         LocationLinkVisibility::redactLead($freshQuotation->lead, $user, null, true);
 
+        $quotationPayload = $freshQuotation->toArray();
+        $quotationPayload['pdf_r2_url'] = $signedPdfUrl;
+
         return $this->apiSuccess([
-            'quotation' => $freshQuotation,
+            'quotation' => $quotationPayload,
             'quotation_id' => $freshQuotation->id,
             'quote_number' => $freshQuotation->quote_number,
-            'pdf_r2_url' => $pdfResult['url'],
-            'pdf_url' => $pdfResult['url'],
+            'pdf_r2_url' => $signedPdfUrl,
+            'pdf_url' => $signedPdfUrl,
             'download_url' => $this->r2->signedDownloadUrl('quotation', $freshQuotation->id),
+            'download_filename' => $pdfResult['filename'] ?? DocumentFilenameHelper::quotation(
+                $freshQuotation->lead?->reference_no ?: $freshQuotation->quote_number,
+                $freshQuotation->lead?->consumer_name
+            ),
             'whatsapp_share_url' => $whatsappUrl,
             'calculations' => $calculations,
         ], 'Quotation updated and PDF regenerated.');

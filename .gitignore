@@ -10,8 +10,6 @@
 /vendor/
 .dart_tool/
 build/
-.env
-.env.backup
 .env.production
 .phpunit.result.cache
 Homestead.json
@@ -22,4 +20,27 @@ yarn-error.log
 /.fleet
 /.idea
 /.vscode
-/ztrack_mobile_app/
+
+# Internal Audit Reports, Checklists & Graph Indexes
+*_REPORT.md
+*_AUDIT*.md
+*_MAP.md
+*_INDEX.md
+*_CHECKLIST.md
+*_RUNBOOK.md
+CLAUDE.md
+.cursorrules
+.antigravityrules
+graphify-out/
+public/architecture-map.html
+
+# Stress Tests, Logs & Local Databases
+tests/stress/
+storage/logs/*.log
+database/*.sqlite
+database/*.sqlite-journal
+.env
+.env.backup
+
+# Mobile App (Built Separately as Release APK Pointed to Live Server)
+ztrack_mobile_app/

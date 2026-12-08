@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Laravel (audit, pint, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, intl, gd, zip, pdo_sqlite, sqlite3, bcmath, sodium, fileinfo, exif
+          coverage: none
+          tools: composer:v2
+
+      - name: Cache Composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ hashFiles('composer.lock') }}
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Composer security audit
+        run: composer audit --no-interaction
+
+      - name: Laravel Pint (changed PHP files)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="${{ github.event.before }}"
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE="HEAD~1"
+            git rev-parse --verify "$BASE" >/dev/null 2>&1 || BASE="$(git hash-object -t tree /dev/null)"
+          fi
+          CHANGED=$(git diff --name-only --diff-filter=AM "$BASE"...HEAD -- '*.php' | grep -v '^vendor/' || true)
+          if [ -z "$CHANGED" ]; then echo "No changed PHP files"; exit 0; fi
+          vendor/bin/pint --test $CHANGED
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+          mkdir -p storage/framework/{cache,sessions,views} storage/logs
+
+      - name: PHPUnit (Unit + Feature/Integration + E2E workflow suites)
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          CACHE_DRIVER: array
+          QUEUE_CONNECTION: sync
+          SESSION_DRIVER: array
+          SESSION_SECURE_COOKIE: 'false'
+        run: php artisan test
+
+  frontend:
+    name: Node (npm audit + Vite build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: npm security audit (high+)
+        run: npm audit --audit-level=high
+      - run: npm run build
+
+  mobile:
+    name: Flutter (analyze + test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Flutter app
+        id: detect
+        run: |
+          if [ -f ztrack_mobile_app/pubspec.yaml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "ztrack_mobile_app/ not in this repository - skipping"; fi
+      - uses: subosito/flutter-action@v2
+        if: steps.detect.outputs.present == 'true'
+        with:
+          channel: stable
+          cache: true
+      - name: flutter test
+        if: steps.detect.outputs.present == 'true'
+        working-directory: ztrack_mobile_app
+        run: |
+          flutter pub get
+          flutter test

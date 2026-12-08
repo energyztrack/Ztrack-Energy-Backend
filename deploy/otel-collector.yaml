@@ -1,0 +1,36 @@
+# /etc/otelcol-contrib/config.yaml
+# Ztrack Energy — OpenTelemetry Collector for PHP slow-request & Web Vitals RUM telemetry
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+  filelog/ztrack_telemetry:
+    include:
+      - /var/www/ztrack-solar/current/storage/logs/telemetry*.log
+    start_at: end
+
+processors:
+  batch:
+    timeout: 2s
+    send_batch_size: 256
+
+exporters:
+  debug:
+    verbosity: basic
+  # Replace or add OTLP exporter to Grafana Tempo / Honeycomb / Signoz:
+  # otlphttp:
+  #   endpoint: https://otlp.ztrackenergy.internal
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp, filelog/ztrack_telemetry]
+      processors: [batch]
+      exporters: [debug]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

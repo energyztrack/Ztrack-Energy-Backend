@@ -1,6 +1,6 @@
-<!-- Operations Manager Workspace -->
+{{-- Operations Manager Workspace --}}
 <section x-show="tab === 'manager_projects'" x-cloak class="space-y-5">
-    <!-- Queue View -->
+    {{-- Queue View --}}
     <template x-if="!managerDetailPage.active">
         <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -11,44 +11,51 @@
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                     <button @click="managerTab='pending'; loadManagerProjects(1)"
                             :class="managerTab==='pending' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'"
-                            class="px-3 py-1.5 rounded-lg border font-semibold">
+                            class="min-h-[40px] px-3 py-1.5 rounded-lg border font-semibold">
                         Pending Material &amp; Installer (<span x-text="managerCounts.pending"></span>)
                     </button>
                     <button @click="managerTab='ongoing'; loadManagerProjects(1)"
                             :class="managerTab==='ongoing' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'"
-                            class="px-3 py-1.5 rounded-lg border font-semibold">
+                            class="min-h-[40px] px-3 py-1.5 rounded-lg border font-semibold">
                         Ongoing Installations (<span x-text="managerCounts.ongoing || 0"></span>)
                     </button>
                     <button @click="managerTab='dispatched'; loadManagerProjects(1)"
                             :class="managerTab==='dispatched' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'"
-                            class="px-3 py-1.5 rounded-lg border font-semibold">
+                            class="min-h-[40px] px-3 py-1.5 rounded-lg border font-semibold">
                         Dispatched (<span x-text="managerCounts.dispatched"></span>)
                     </button>
                     <button @click="managerTab='all'; loadManagerProjects(1)"
                             :class="managerTab==='all' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'"
-                            class="px-3 py-1.5 rounded-lg border font-semibold">
+                            class="min-h-[40px] px-3 py-1.5 rounded-lg border font-semibold">
                         All (<span x-text="managerCounts.all"></span>)
                     </button>
-                    <input type="text" x-model="managerFilters.search" @input.debounce.400ms="loadManagerProjects(1)"
-                           placeholder="Search consumer / code / CA..." class="border rounded-lg px-2.5 py-1.5 bg-white w-48">
+                    <input type="text" x-model="managerFilters.search" @input.debounce.350ms="loadManagerProjects(1)"
+                           placeholder="Search consumer / code / CA..." class="min-h-[40px] border rounded-lg px-2.5 py-1.5 bg-white w-full sm:w-48">
                 </div>
             </div>
 
             <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-                <table class="w-full text-sm text-left">
+                <table class="w-full min-w-[780px] text-sm text-left">
                     <thead class="bg-slate-50 text-xs uppercase text-slate-500">
                         <tr>
-                            <th class="p-3">Project</th>
-                            <th class="p-3">Consumer &amp; CA No.</th>
-                            <th class="p-3">Sales Exec</th>
-                            <th class="p-3">Materials</th>
-                            <th class="p-3">Stage &amp; Installer</th>
-                            <th class="p-3">Action</th>
+                            <th class="p-3 whitespace-nowrap">Project</th>
+                            <th class="p-3 whitespace-nowrap">Consumer &amp; CA No.</th>
+                            <th class="p-3 whitespace-nowrap">Sales Exec</th>
+                            <th class="p-3 whitespace-nowrap">Materials</th>
+                            <th class="p-3 whitespace-nowrap">Stage &amp; Installer</th>
+                            <th class="p-3 whitespace-nowrap">Action</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y">
+                        <template x-if="isSectionLoading('managerProjects') && managerProjects.length === 0">
+                            <tr><td colspan="6" class="p-4 space-y-2.5">
+                                <div class="h-10 ztrack-skeleton rounded-lg"></div>
+                                <div class="h-10 ztrack-skeleton rounded-lg"></div>
+                                <div class="h-10 ztrack-skeleton rounded-lg"></div>
+                            </td></tr>
+                        </template>
                         <template x-for="p in managerProjects" :key="p.id">
-                            <tr class="hover:bg-slate-50/80">
+                            <tr class="hover:bg-slate-50/80" :class="pulsedKey === ('mgr_' + p.id) ? 'confirm-pulse bg-emerald-50/50' : ''">
                                 <td class="p-3">
                                     <div class="font-mono font-bold text-xs text-slate-900" x-text="p.project_code"></div>
                                     <div class="text-[11px] text-slate-500" x-text="(p.lead?.capacity_kw || '-') + ' kW • PIN ' + (p.lead?.pincode || '-')"></div>
@@ -75,9 +82,9 @@
                                     <div class="text-slate-500" x-text="p.manager?.name ? 'Manager: ' + p.manager.name : 'Manager: Unassigned'"></div>
                                     <div class="text-slate-500" x-text="p.installer?.name ? 'Installer: ' + p.installer.name : 'No Installer Assigned'"></div>
                                 </td>
-                                <td class="p-3 space-y-1.5">
-                                    <div x-show="['manager_review', 'installers_onsite'].includes(p.current_stage)" class="flex items-center gap-1">
-                                        <select x-model="managerQuickInstallerSelections[p.id]" class="border rounded-lg px-2 py-1 text-xs bg-white max-w-[185px]">
+                                <td class="p-3 space-y-1.5 whitespace-nowrap">
+                                    <div x-show="['manager_review', 'installers_onsite'].includes(p.current_stage)" class="flex items-center gap-1.5">
+                                        <select x-model="managerQuickInstallerSelections[p.id]" class="min-h-[40px] border rounded-lg px-2 py-1 text-xs bg-white max-w-[185px]">
                                             <option value="">Assign / Reassign Installer...</option>
                                             <template x-for="inst in managerAvailableInstallers" :key="inst.id">
                                                 <option :value="String(inst.id)" :selected="String(inst.id) === String(managerQuickInstallerSelections[p.id] || '')" x-text="inst.name + ' (' + inst.active_projects_count + ' active)'"></option>
@@ -86,17 +93,17 @@
                                         <button type="button"
                                                 @click="quickAssignManagerInstaller(p.id)"
                                                 :disabled="managerQuickAssigningId === p.id"
-                                                class="px-2 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50"
+                                                class="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                                                 x-text="p.current_stage === 'installers_onsite' ? 'Reassign' : 'Assign'"></button>
                                     </div>
                                     <a :href="'/manager/projects/' + p.id" @click.prevent="openManagerProjectDetail(p.id)"
-                                       class="inline-flex items-center px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold"
+                                       class="btn-fitts-primary inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold whitespace-nowrap"
                                        x-text="p.current_stage === 'installers_onsite' ? 'Monitor / Reassign →' : 'Review & Dispatch →'">
                                     </a>
                                 </td>
                             </tr>
                         </template>
-                        <template x-if="managerProjects.length === 0">
+                        <template x-if="!isSectionLoading('managerProjects') && managerProjects.length === 0">
                             <tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">No projects in this Manager queue.</td></tr>
                         </template>
                     </tbody>
@@ -106,7 +113,7 @@
         </div>
     </template>
 
-    <!-- Manager Detail Workspace (/manager/projects/{id}) -->
+    {{-- Manager Detail Workspace (/manager/projects/{id}) --}}
     <template x-if="managerDetailPage.active">
         <div class="space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -131,14 +138,20 @@
             </div>
 
             <template x-if="managerDetailPage.loading">
-                <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                    Loading Manager review packet...
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 animate-pulse">
+                    <div class="h-5 w-52 bg-slate-200 rounded"></div>
+                    <div class="grid sm:grid-cols-3 gap-3">
+                        <div class="h-16 bg-slate-100 rounded-xl"></div>
+                        <div class="h-16 bg-slate-100 rounded-xl"></div>
+                        <div class="h-16 bg-slate-100 rounded-xl"></div>
+                    </div>
+                    <div class="h-32 bg-slate-100 rounded-xl"></div>
                 </div>
             </template>
 
             <template x-if="!managerDetailPage.loading && managerDetailPage.data">
                 <div class="space-y-5">
-                    <!-- Installer Returned / Unavailability Flag -->
+                    {{-- Installer Returned / Unavailability Flag --}}
                     <template x-if="managerDetailPage.data.returned_by_installer || managerDetailPage.data.project?.returned_by_installer || managerDetailPage.data.installer_unavailable_reason || managerDetailPage.data.project?.installer_unavailable_reason">
                         <div class="bg-orange-50 border border-orange-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                             <div class="space-y-1 text-xs text-orange-950">
@@ -151,7 +164,7 @@
                         </div>
                     </template>
 
-                    <!-- Mismatch Discrepancy Flag -->
+                    {{-- Mismatch Discrepancy Flag --}}
                     <template x-if="managerDetailPage.data.discrepancy?.has_mismatch">
                         <div class="bg-red-50 border border-red-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                             <div class="space-y-1 text-xs text-red-900">
@@ -160,6 +173,7 @@
                             </div>
                             <template x-if="managerDetailPage.data.discrepancy.download_url || managerDetailPage.data.discrepancy.discrepancy_pdf_r2_url">
                                 <a :href="managerDetailPage.data.discrepancy.download_url || resolveMediaUrl(managerDetailPage.data.discrepancy.discrepancy_pdf_r2_url)"
+                                   :download="managerDetailPage.data.discrepancy.download_filename || cleanDocFilename('discrepancy', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, consumerName: managerDetailPage.data.consumer_details?.consumer_name})"
                                    target="_blank" class="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700">
                                     View Discrepancy PDF
                                 </a>
@@ -167,7 +181,7 @@
                         </div>
                     </template>
 
-                    <!-- Project Review Packet -->
+                    {{-- Project Review Packet --}}
                     <div class="grid lg:grid-cols-2 gap-4">
                         <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-2 text-xs">
                             <h3 class="font-bold text-sm text-slate-900">Consumer &amp; Assessment Summary</h3>
@@ -195,30 +209,37 @@
                             <div class="flex flex-wrap gap-2">
                                 <template x-if="managerDetailPage.data.sales_executive_files?.site_assessment_pdf_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.site_assessment_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.site_assessment_pdf_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.site_assessment_filename || cleanDocFilename('site_assessment', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, consumerName: managerDetailPage.data.consumer_details?.consumer_name})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 font-bold">Site Assessment PDF</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.vendor_customer_agreement_pdf_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.agreement_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.vendor_customer_agreement_pdf_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.agreement_filename || cleanDocFilename('kyc_agreement', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, consumerName: managerDetailPage.data.consumer_details?.consumer_name, url: managerDetailPage.data.sales_executive_files.vendor_customer_agreement_pdf_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-blue-100 text-blue-900 font-bold">Vendor Agreement PDF</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.electricity_bill_pdf_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.electricity_bill_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.electricity_bill_pdf_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.electricity_bill_filename || cleanDocFilename('kyc_electricity_bill', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, consumerName: managerDetailPage.data.consumer_details?.consumer_name, url: managerDetailPage.data.sales_executive_files.electricity_bill_pdf_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-bold">Electricity Bill</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.aadhaar_front_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.aadhaar_front_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.aadhaar_front_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.aadhaar_front_filename || cleanDocFilename('kyc_aadhaar_front', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, url: managerDetailPage.data.sales_executive_files.aadhaar_front_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold">Aadhaar Front</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.aadhaar_back_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.aadhaar_back_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.aadhaar_back_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.aadhaar_back_filename || cleanDocFilename('kyc_aadhaar_back', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, url: managerDetailPage.data.sales_executive_files.aadhaar_back_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold">Aadhaar Back</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.pan_front_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.pan_front_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.pan_front_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.pan_front_filename || cleanDocFilename('kyc_pan_front', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, url: managerDetailPage.data.sales_executive_files.pan_front_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold">PAN Card</a>
                                 </template>
                                 <template x-if="managerDetailPage.data.sales_executive_files?.cancelled_cheque_image_r2_url">
                                     <a :href="managerDetailPage.data.sales_executive_files.cancelled_cheque_download_url || resolveMediaUrl(managerDetailPage.data.sales_executive_files.cancelled_cheque_image_r2_url)"
+                                       :download="managerDetailPage.data.sales_executive_files.cancelled_cheque_filename || cleanDocFilename('kyc_cancelled_cheque', {refNo: managerDetailPage.data.consumer_details?.reference_no, projectCode: managerDetailPage.data.project?.project_code, url: managerDetailPage.data.sales_executive_files.cancelled_cheque_image_r2_url})"
                                        target="_blank" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-800 font-semibold">Cancelled Cheque</a>
                                 </template>
                             </div>
@@ -228,7 +249,9 @@
                                     <template x-for="q in (managerDetailPage.data.quotations || [])" :key="q.id">
                                         <div class="flex items-center justify-between bg-slate-50 border rounded-lg px-2.5 py-1.5">
                                             <span x-text="q.quote_number + ' • ' + q.capacity_kw + ' kW • Rs. ' + q.net_payable"></span>
-                                            <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-amber-800 font-bold underline">PDF</a>
+                                            <a :href="portalMediaUrl('quotation', q.id, false)"
+                                               :download="q.download_filename || cleanDocFilename('quotation', {refNo: managerDetailPage.data.consumer_details?.reference_no, quoteNumber: q.quote_number, consumerName: managerDetailPage.data.consumer_details?.consumer_name})"
+                                               target="_blank" class="text-amber-800 font-bold underline">PDF</a>
                                         </div>
                                     </template>
                                 </div>
@@ -236,7 +259,7 @@
                         </div>
                     </div>
 
-                    <!-- Materials Taken from Inventory (Multi-Item Batch Entry + Edit/Restock) -->
+                    {{-- Materials Taken from Inventory (Multi-Item Batch Entry + Edit/Restock) --}}
                     <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
@@ -247,10 +270,13 @@
                                   x-text="'Solar Panels Issued: ' + (managerDetailPage.data.solar_panel_quantity_taken || 0)"></span>
                         </div>
 
-                        <!-- Already Issued Ledger Entries -->
+                        {{-- Already Issued Ledger Entries --}}
                         <template x-if="(managerDetailPage.data.inventory_issue_entries || []).length > 0">
                             <div class="border border-emerald-200 bg-emerald-50/50 rounded-xl p-3 space-y-2">
-                                <div class="text-xs font-bold text-emerald-900 uppercase">Issued Materials Ledger</div>
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div class="text-xs font-bold text-emerald-900 uppercase">Issued Materials Ledger</div>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-white border border-emerald-300 font-mono text-[11px] font-bold text-slate-900" x-text="managerDetailPage.data?.project?.project_code || ''"></span>
+                                </div>
                                 <div class="divide-y divide-emerald-200/70">
                                     <template x-for="entry in (managerDetailPage.data.inventory_issue_entries || [])" :key="entry.transaction_id">
                                         <div class="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -259,14 +285,14 @@
                                                 <span class="font-mono text-slate-500 ml-1" x-text="'(' + entry.sku + ')'"></span>
                                                 <span class="ml-2 font-semibold text-emerald-800" x-text="entry.quantity_used + ' ' + entry.unit"></span>
                                             </div>
-                                            <div class="flex items-center gap-2">
+                                            <div class="flex flex-wrap items-center gap-2">
                                                 <input type="number" min="1" x-model.number="entry._editQty"
                                                        :placeholder="String(entry.quantity_used)"
-                                                       class="w-20 border rounded-lg px-2 py-1 text-xs bg-white">
+                                                       class="w-20 min-h-[40px] border rounded-lg px-2 py-1 text-xs bg-white">
                                                 <button type="button" @click="updateManagerInvTx(entry)"
-                                                        class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700">Update Qty</button>
+                                                        class="min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700">Update Qty</button>
                                                 <button type="button" @click="deleteManagerInvTx(entry)"
-                                                        class="px-2.5 py-1 rounded-lg bg-red-100 text-red-700 font-semibold hover:bg-red-200">Remove &amp; Restock</button>
+                                                        class="min-h-[40px] px-3 py-1.5 rounded-lg bg-red-100 text-red-700 font-semibold hover:bg-red-200">Remove &amp; Restock</button>
                                             </div>
                                         </div>
                                     </template>
@@ -274,7 +300,7 @@
                             </div>
                         </template>
 
-                        <!-- Add Multi-Item Issue Batch -->
+                        {{-- Add Multi-Item Issue Batch --}}
                         <form @submit.prevent="submitManagerInventoryBatch()" class="space-y-3 bg-slate-50 rounded-xl p-4 border border-slate-200">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-bold text-slate-700 uppercase">Issue New Material Batch</span>
@@ -307,7 +333,7 @@
                         </form>
                     </div>
 
-                    <!-- Assign / Reassign Installer Team (with Hover Workload Tooltip Box) -->
+                    {{-- Assign / Reassign Installer Team (with Hover Workload Tooltip Box) --}}
                     <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
@@ -352,7 +378,7 @@
                                         </div>
                                     </label>
 
-                                    <!-- Hover Workload Tooltip Box -->
+                                    {{-- Hover Workload Tooltip Box --}}
                                     <div x-show="hoveredInstallerId === inst.id" x-cloak
                                          class="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl border border-slate-800 bg-slate-900 text-white p-3 shadow-xl text-[11px] space-y-1.5">
                                         <div class="font-bold text-amber-400" x-text="inst.name + ' — Live Workload'"></div>

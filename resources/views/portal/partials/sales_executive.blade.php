@@ -1,29 +1,38 @@
-<!-- Sales Executive Site Visits List -->
+{{-- Sales Executive Site Visits List --}}
 <section x-show="tab === 'sales_visits' && !seVisitPage.active" x-cloak class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <h2 class="text-xl font-bold text-slate-900">Assigned Site Visits (Grouped by Pincode)</h2>
             <div class="flex flex-wrap gap-2 mt-2">
                 <button @click="switchTab('sales_visits')"
-                        class="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                        class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5">
                     <span>Assigned Visits</span>
                     <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-slate-950" x-text="seCounts.assigned"></span>
                 </button>
                 <button @click="switchTab('sales_followups')"
-                        class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5">
+                        class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5">
                     <span>Follow-Ups</span>
                     <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-blue-50 text-blue-700" x-text="seCounts.follow_up"></span>
                 </button>
             </div>
         </div>
         <div class="flex flex-wrap gap-2">
-            <input type="text" x-model="seFilters.pincode" @input.debounce.400ms="loadSalesVisits(1)" placeholder="Pincode" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white w-24">
-            <input type="date" x-model="seFilters.date" @change="loadSalesVisits(1)" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white">
-            <button @click="loadSalesVisits(pagination.seVisits.current_page)" class="px-3 py-1.5 rounded-lg bg-white border text-xs font-semibold">Refresh</button>
+            <input type="text" x-model="seFilters.pincode" @input.debounce.350ms="loadSalesVisits(1)" placeholder="Pincode" class="min-h-[40px] border rounded-lg px-2.5 py-1.5 text-xs bg-white w-24">
+            <input type="date" x-model="seFilters.date" @change="loadSalesVisits(1)" class="min-h-[40px] border rounded-lg px-2.5 py-1.5 text-xs bg-white">
+            <button @click="loadSalesVisits(pagination.seVisits.current_page)" class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white border text-xs font-semibold">Refresh</button>
         </div>
     </div>
 
-    <div x-show="seVisitsGrouped.length === 0" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+    <div x-show="isSectionLoading('seVisits') && seVisitsGrouped.length === 0" class="grid gap-4">
+        <template x-for="i in 3" :key="i">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                <div class="h-4 w-44 ztrack-skeleton rounded"></div>
+                <div class="h-3 w-64 ztrack-skeleton rounded"></div>
+            </div>
+        </template>
+    </div>
+
+    <div x-show="!isSectionLoading('seVisits') && seVisitsGrouped.length === 0" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
         No pending assigned site visits right now.
     </div>
 
@@ -36,65 +45,131 @@
 
             <div class="grid gap-4">
                 <template x-for="v in group.visits" :key="v.id">
-                    <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap justify-between items-center gap-4">
-                        <div class="space-y-1">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="font-mono text-xs font-bold text-amber-700" x-text="v.reference_no"></span>
-                                <h3 class="font-bold text-slate-900" x-text="v.consumer_name"></h3>
-                                <span x-show="!v.sales_executive_id" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">Pending Assignment</span>
-                                <span x-show="v.sales_executive?.name" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800"
-                                      x-text="'Exec: ' + (v.sales_executive?.name || '') + (v.scheduled_visit_date ? ' (' + formatDate(v.scheduled_visit_date) + ')' : '')"></span>
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" :class="v.has_valid_site_selfie ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'"
-                                      x-text="v.has_valid_site_selfie ? 'GPS Selfie Verified' : 'Selfie Required'"></span>
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                                      :class="v.has_site_assessment ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
-                                      x-text="v.has_site_assessment ? 'Step 1: Assessment Done' : 'Step 1: Assessment Pending'"></span>
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                                      :class="v.has_vendor_agreement ? 'bg-emerald-100 text-emerald-800' : (v.has_site_assessment ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-500')"
-                                      x-text="v.has_vendor_agreement ? 'Step 2: Agreement Done' : (v.has_site_assessment ? 'Step 2: Agreement Unlocked' : 'Step 2: Locked')"></span>
-                                <template x-if="v.executive_selfie_r2_url">
-                                    <span class="inline-flex items-center gap-1.5">
-                                        <a :href="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
-                                            <img :src="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-6 h-6 rounded object-cover border border-amber-300">
-                                            <span>View Selfie</span>
-                                        </a>
-                                        <template x-if="v.location_map_url || v.executive_selfie_map_url">
-                                            <a :href="v.location_map_url || v.executive_selfie_map_url" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">Open Location Link</a>
-                                        </template>
-                                    </span>
-                                </template>
-                            </div>
-                            <p class="text-xs text-slate-600" x-text="v.phone + ' | ' + v.capacity_kw + ' kW (' + v.payment_mode + ') | ' + v.address"></p>
-                            <template x-if="canViewConsumerLocationLink() && v.whatsapp_location_link">
-                                <div class="pt-0.5">
-                                    <a :href="resolveLocationUrl(v.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold hover:bg-blue-100">Open Location Link</a>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm focus-staged-card"
+                         :class="[
+                             pulsedKey === ('se_' + v.id) || pulsedKey === ('followup_' + v.id) ? 'confirm-pulse' : '',
+                             isFocusedCard(['seFollow_' + v.id, 'seAssign_' + v.id]) ? 'focus-staged-active' : (hasActiveInlineFocus() ? 'focus-staged-dim' : '')
+                         ]">
+                        <div class="flex flex-wrap justify-between items-center gap-4">
+                            <div class="space-y-1 min-w-0">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="font-mono text-xs font-bold text-amber-700" x-text="v.reference_no"></span>
+                                    <h3 class="font-bold text-slate-900" x-text="v.consumer_name"></h3>
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800" x-text="v.capacity_kw + ' kW'"></span>
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-slate-100 text-slate-700" x-text="'PIN ' + (v.pincode || group.pincode)"></span>
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                                          :class="v.has_vendor_agreement ? 'bg-emerald-100 text-emerald-800' : (v.has_site_assessment ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800')"
+                                          x-text="v.has_vendor_agreement ? 'Step 2: Agreement Done' : (v.has_site_assessment ? 'Step 2: Agreement Unlocked' : 'Step 1: Assessment Pending')"></span>
+                                    <span x-show="v.scheduled_visit_date || v.scheduled_visit_time"
+                                          class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-800 border border-blue-200"
+                                          x-text="'Visit: ' + formatVisitSchedule(v)"></span>
                                 </div>
-                            </template>
-                            <div class="flex flex-wrap gap-2 pt-1" x-show="(v.quotations || []).length > 0">
-                                <template x-for="q in (v.quotations || [])" :key="q.id">
-                                    <a :href="portalMediaUrl('quotation', q.id)" target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg"
-                                       x-text="q.quote_number + ' (R2 PDF)'"></a>
-                                </template>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-3">
+                                <button type="button"
+                                        @click="toggleCardExpand('seVisit_' + v.id)"
+                                        :aria-expanded="isCardExpanded('seVisit_' + v.id).toString()"
+                                        class="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center gap-1.5">
+                                    <span x-text="isCardExpanded('seVisit_' + v.id) ? 'Hide Details' : 'Details'"></span>
+                                    <svg class="w-3.5 h-3.5 icon-blur-crossfade" :class="isCardExpanded('seVisit_' + v.id) ? 'rotate-180' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                                </button>
+                                <button x-show="canAssignDepartmentMembers()" type="button" @click="toggleInlineAssign('seAssign_' + v.id)" class="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold hover:bg-indigo-100" x-text="v.sales_executive_id ? 'Reassign Exec' : 'Assign Exec'"></button>
+                                <button @click="openSelfieModal(v)" class="min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold">1. GPS Selfie</button>
+                                <button @click="openQuoteModal(v)" class="min-h-[40px] px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold">2. Generate Quote</button>
+                                <button @click="openInlineFollowUp('seFollow_' + v.id, v, true)" class="min-h-[40px] px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-semibold">Follow-Up / Postpone</button>
+                                <button @click="openSeVisitPage(v.id)" class="btn-fitts-primary min-h-[40px] px-3.5 py-2 rounded-xl text-white text-xs font-bold"
+                                        :class="v.has_vendor_agreement ? 'bg-slate-800' : (v.has_site_assessment ? 'bg-blue-600' : 'bg-emerald-600')"
+                                        x-text="v.has_vendor_agreement ? 'Completed ✓' : (v.has_site_assessment ? 'Step 2: Vendor Agreement →' : '3. Site Assessment →')"></button>
                             </div>
                         </div>
-                        <div class="flex flex-wrap gap-2">
-                            <div x-show="isSupervisor" class="flex flex-wrap items-center gap-1.5">
-                                <select x-model="supervisorAssignSelections['se_' + v.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white">
-                                    <option value="" x-text="v.sales_executive_id ? 'Reassign Exec...' : 'Select Sales Exec...'"></option>
-                                    <template x-for="m in supervisorMembers" :key="m.id">
-                                        <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+
+                        {{-- Progressive Disclosure: Secondary Visit Metadata --}}
+                        <div class="in-place-morph" :class="isCardExpanded('seVisit_' + v.id) ? 'is-open' : ''">
+                            <div class="in-place-morph-inner">
+                                <div class="pt-3 border-t border-slate-100 space-y-2 text-xs">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span x-show="!v.sales_executive_id" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800">Pending Assignment</span>
+                                        <span x-show="v.sales_executive?.name" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 text-indigo-800"
+                                              x-text="'Exec: ' + (v.sales_executive?.name || '') + (formatVisitSchedule(v) ? ' (' + formatVisitSchedule(v) + ')' : '')"></span>
+                                        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" :class="v.has_valid_site_selfie ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'"
+                                              x-text="v.has_valid_site_selfie ? 'GPS Selfie Verified' : 'Selfie Required'"></span>
+                                        <template x-if="v.executive_selfie_r2_url">
+                                            <span class="inline-flex items-center gap-1.5">
+                                                <a :href="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)"
+                                                   :download="cleanDocFilename('visit_selfie', {refNo: v.reference_no, projectCode: v.project?.project_code, url: v.executive_selfie_r2_url})"
+                                                   target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
+                                                    <img :src="v.site_visit_id ? portalMediaUrl('visit_selfie', v.site_visit_id) : resolveMediaUrl(v.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-6 h-6 rounded object-cover border border-amber-300">
+                                                    <span>View Selfie</span>
+                                                </a>
+                                                <template x-if="v.location_map_url || v.executive_selfie_map_url">
+                                                    <a :href="v.location_map_url || v.executive_selfie_map_url" target="_blank" rel="noopener noreferrer" class="btn-fitts-primary inline-flex items-center px-2.5 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold">Open Location Link</a>
+                                                </template>
+                                            </span>
+                                        </template>
+                                    </div>
+                                    <p class="text-slate-600" x-text="v.phone + ' | ' + v.capacity_kw + ' kW (' + v.payment_mode + ') | ' + v.address"></p>
+                                    <template x-if="canViewConsumerLocationLink() && v.whatsapp_location_link">
+                                        <div class="pt-0.5">
+                                            <a :href="resolveLocationUrl(v.whatsapp_location_link)" target="_blank" rel="noopener noreferrer" class="btn-fitts-primary inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold hover:bg-blue-100">Open Location Link</a>
+                                        </div>
                                     </template>
-                                </select>
-                                <input type="date" x-model="supervisorVisitDates['se_' + v.id]" class="border rounded-lg px-2 py-1.5 text-xs bg-white" title="Visit Date">
-                                <button type="button" @click="supervisorAssignLead(v.id, null, 'se_' + v.id, supervisorVisitDates['se_' + v.id])" :disabled="supervisorAssigningKey === ('se_' + v.id)" class="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold" x-text="v.sales_executive_id ? 'Reassign' : 'Assign'"></button>
+                                    <div class="flex flex-wrap gap-2 pt-1" x-show="(v.quotations || []).length > 0">
+                                        <template x-for="q in (v.quotations || [])" :key="q.id">
+                                            <a :href="portalMediaUrl('quotation', q.id, false)"
+                                               :download="q.download_filename || cleanDocFilename('quotation', {refNo: v.reference_no, quoteNumber: q.quote_number, consumerName: v.consumer_name})"
+                                               target="_blank" class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg"
+                                               x-text="q.quote_number + ' (R2 PDF)'"></a>
+                                        </template>
+                                    </div>
+                                </div>
                             </div>
-                            <a :href="'/executive/visits/' + v.id" @click.prevent="openSeVisitPage(v.id)" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold">View Visit</a>
-                            <button @click="openSelfieModal(v)" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold">1. GPS Selfie</button>
-                            <button @click="openQuoteModal(v)" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold">2. Generate Quote</button>
-                            <button @click="openRevertModal(v)" class="px-3 py-2 rounded-xl bg-red-50 text-red-700 border border-red-200 text-xs font-semibold">Follow-Up / Postpone</button>
-                            <button @click="openSeVisitPage(v.id)" class="px-3 py-2 rounded-xl text-white text-xs font-bold"
-                                    :class="v.has_vendor_agreement ? 'bg-slate-800' : (v.has_site_assessment ? 'bg-blue-600' : 'bg-emerald-600')"
-                                    x-text="v.has_vendor_agreement ? 'Completed ✓' : (v.has_site_assessment ? 'Step 2: Vendor Agreement →' : '3. Site Assessment →')"></button>
+                        </div>
+
+                        {{-- In-Place Morphing: Assign Sales Executive --}}
+                        <div class="in-place-morph" :class="inlineAssignKey === ('seAssign_' + v.id) ? 'is-open' : ''">
+                            <div class="in-place-morph-inner">
+                                <div x-show="canAssignDepartmentMembers()" class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center gap-3 text-xs">
+                                    <select x-model="supervisorAssignSelections['se_' + v.id]" class="min-h-[42px] border rounded-lg px-2.5 py-1.5 text-xs bg-white flex-1 min-w-[180px]">
+                                        <option value="" x-text="v.sales_executive_id ? 'Reassign Exec...' : 'Select Sales Exec...'"></option>
+                                        <template x-for="m in supervisorMembers" :key="m.id">
+                                            <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active)'"></option>
+                                        </template>
+                                    </select>
+                                    <input type="date" x-model="supervisorVisitDates['se_' + v.id]" class="min-h-[42px] border rounded-lg px-2.5 py-1.5 text-xs bg-white" title="Visit Date">
+                                    <input type="time" x-model="supervisorVisitTimes['se_' + v.id]" class="min-h-[42px] border rounded-lg px-2.5 py-1.5 text-xs bg-white" title="Visit Time">
+                                    <button type="button" @click="toggleInlineAssign('seAssign_' + v.id)" class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold">Cancel</button>
+                                    <button type="button" @click="supervisorAssignLead(v.id, null, 'se_' + v.id, supervisorVisitDates['se_' + v.id], 'sales_executive', supervisorVisitTimes['se_' + v.id]); inlineAssignKey = ''" :disabled="supervisorAssigningKey === ('se_' + v.id)" class="btn-fitts-primary min-h-[40px] px-4 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold" x-text="v.sales_executive_id ? 'Reassign' : 'Assign'"></button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- In-Place Morphing: Follow-Up / Postpone --}}
+                        <div class="in-place-morph" :class="inlineFollowUp.key === ('seFollow_' + v.id) ? 'is-open' : ''">
+                            <div class="in-place-morph-inner">
+                                <form @submit.prevent="submitInlineFollowUp()" class="p-4 rounded-xl bg-red-50/60 border border-red-200 space-y-3 text-xs">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-bold text-red-900 text-sm">Postpone &amp; Tag Tele-Sales Follow-Up</span>
+                                        <button type="button" @click="cancelInlineFollowUp()" class="text-slate-500 hover:text-slate-800 font-bold text-base px-2">&times;</button>
+                                    </div>
+                                    <div class="grid sm:grid-cols-2 gap-3">
+                                        <div><label class="font-semibold block mb-1">Callback Date</label><input type="date" x-model="inlineFollowUp.callback_date" required class="w-full min-h-[42px] border rounded-xl px-3 py-2 bg-white"></div>
+                                        <div><label class="font-semibold block mb-1">Reason</label>
+                                            <select x-model="inlineFollowUp.reason" class="w-full min-h-[42px] border rounded-xl px-3 py-2 bg-white">
+                                                <option value="need_time">Need Time</option>
+                                                <option value="price_concern">Price Concern</option>
+                                                <option value="not_reachable">Not Reachable</option>
+                                                <option value="site_issue">Site Issue</option>
+                                                <option value="other">Other</option>
+                                            </select>
+                                        </div>
+                                        <div class="sm:col-span-2"><label class="font-semibold block mb-1">Remarks</label><textarea x-model="inlineFollowUp.remarks" rows="2" placeholder="Postponement reason..." class="w-full border rounded-xl px-3 py-2 bg-white"></textarea></div>
+                                    </div>
+                                    <div class="flex flex-wrap justify-end gap-3">
+                                        <button type="button" @click="cancelInlineFollowUp()" class="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold">Cancel</button>
+                                        <button type="submit" :disabled="inlineFollowUp.saving" class="btn-fitts-primary min-h-[40px] px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold" x-text="inlineFollowUp.saving ? 'Saving...' : 'Confirm Follow-Up'"></button>
+                                    </div>
+                                </form>
+                            </div>
                         </div>
                     </div>
                 </template>
@@ -104,27 +179,27 @@
     @include('portal.partials.pagination', ['key' => 'seVisits', 'loader' => 'loadSalesVisits'])
 </section>
 
-<!-- Sales Executive Follow-Up History Tab -->
+{{-- Sales Executive Follow-Up History Tab --}}
 <section x-show="tab === 'sales_followups'" x-cloak class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <h2 class="text-xl font-bold text-slate-900">My Follow-Up History (Reverted to Tele-Sales)</h2>
             <div class="flex flex-wrap gap-2 mt-2">
                 <button @click="switchTab('sales_visits')"
-                        class="px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5">
+                        class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5">
                     <span>Assigned Visits</span>
                     <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-700" x-text="seCounts.assigned"></span>
                 </button>
                 <button @click="switchTab('sales_followups')"
-                        class="px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                        class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5">
                     <span>Follow-Ups</span>
                     <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-white text-blue-700" x-text="seCounts.follow_up"></span>
                 </button>
             </div>
         </div>
         <div class="flex flex-wrap gap-2">
-            <input type="text" x-model="seFilters.pincode" @input.debounce.400ms="loadSalesFollowUps(1)" placeholder="Pincode" class="border rounded-lg px-2.5 py-1.5 text-xs bg-white w-24">
-            <button @click="loadSalesFollowUps(pagination.seFollowUps.current_page)" class="px-3 py-1.5 rounded-lg bg-white border text-xs font-semibold">Refresh</button>
+            <input type="text" x-model="seFilters.pincode" @input.debounce.350ms="loadSalesFollowUps(1)" placeholder="Pincode" class="min-h-[40px] border rounded-lg px-2.5 py-1.5 text-xs bg-white w-24">
+            <button @click="loadSalesFollowUps(pagination.seFollowUps.current_page)" class="min-h-[40px] px-3 py-1.5 rounded-lg bg-white border text-xs font-semibold">Refresh</button>
         </div>
     </div>
 
@@ -155,7 +230,7 @@
     @include('portal.partials.pagination', ['key' => 'seFollowUps', 'loader' => 'loadSalesFollowUps'])
 </section>
 
-<!-- Sales Executive Visit Detail & Strict 2-Step Sequential Gate (/executive/visits/{id}) -->
+{{-- Sales Executive Visit Detail & Strict 2-Step Sequential Gate (/executive/visits/{id}) --}}
 <section x-show="tab === 'sales_visits' && seVisitPage.active" x-cloak class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
@@ -172,23 +247,33 @@
         </div>
     </div>
 
-    <div x-show="seVisitPage.loading" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-        Loading site visit &amp; backend gate status...
+    <div x-show="seVisitPage.loading" class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 animate-pulse">
+        <div class="h-5 w-56 bg-slate-200 rounded"></div>
+        <div class="grid sm:grid-cols-4 gap-3">
+            <div class="h-14 bg-slate-100 rounded-xl"></div>
+            <div class="h-14 bg-slate-100 rounded-xl"></div>
+            <div class="h-14 bg-slate-100 rounded-xl"></div>
+            <div class="h-14 bg-slate-100 rounded-xl"></div>
+        </div>
+        <div class="h-32 bg-slate-100 rounded-xl"></div>
     </div>
 
     <template x-if="!seVisitPage.loading && seVisitPage.visit">
         <div class="space-y-5">
-            <!-- Consumer & Selfie Overview -->
+            {{-- Consumer & Selfie Overview --}}
             <div class="bg-white rounded-2xl border border-slate-200 p-5 grid sm:grid-cols-4 gap-3 text-xs">
                 <div><div class="text-slate-500">Phone</div><div class="font-bold text-slate-900" x-text="seVisitPage.visit.phone"></div></div>
                 <div><div class="text-slate-500">Capacity &amp; Gate</div><div class="font-bold text-slate-900" x-text="seVisitPage.visit.capacity_kw + ' kW (' + seVisitPage.visit.payment_mode + ')'"></div></div>
+                <div><div class="text-slate-500">Visit Schedule</div><div class="font-bold text-blue-800" x-text="(seVisitPage.visit.scheduled_visit_date || seVisitPage.visit.scheduled_visit_time) ? ('Visit: ' + formatVisitSchedule(seVisitPage.visit)) : 'Not scheduled'"></div></div>
                 <div><div class="text-slate-500">GPS Selfie</div>
                     <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span class="px-2 py-0.5 rounded-full text-[11px] font-bold inline-block"
                               :class="seVisitPage.visit.has_valid_site_selfie ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'"
                               x-text="seVisitPage.visit.has_valid_site_selfie ? 'GPS Selfie Verified' : 'Selfie Required First'"></span>
                         <template x-if="seVisitPage.visit.executive_selfie_r2_url">
-                            <a :href="seVisitPage.visit.site_visit_id ? portalMediaUrl('visit_selfie', seVisitPage.visit.site_visit_id) : resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
+                            <a :href="seVisitPage.visit.site_visit_id ? portalMediaUrl('visit_selfie', seVisitPage.visit.site_visit_id) : resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)"
+                               :download="cleanDocFilename('visit_selfie', {refNo: seVisitPage.visit.reference_no, projectCode: seVisitPage.visit.project?.project_code, url: seVisitPage.visit.executive_selfie_r2_url})"
+                               target="_blank" class="inline-flex items-center gap-1 text-[11px] text-amber-700 underline font-semibold">
                                 <img :src="seVisitPage.visit.site_visit_id ? portalMediaUrl('visit_selfie', seVisitPage.visit.site_visit_id) : resolveMediaUrl(seVisitPage.visit.executive_selfie_r2_url)" alt="Selfie" loading="lazy" decoding="async" class="w-7 h-7 rounded object-cover border">
                                 <span>Selfie</span>
                             </a>
@@ -207,29 +292,30 @@
                 </div>
             </div>
 
-            <!-- Sales Executive Supervisor Assignment Control -->
-            <div x-show="isSupervisor" class="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            {{-- Sales Executive Supervisor Assignment Control --}}
+            <div x-show="canAssignDepartmentMembers()" class="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
                     <div class="font-bold text-slate-900 text-sm">Supervisor — Assign Sales Executive &amp; Visit Date</div>
-                    <div class="text-slate-600" x-text="seVisitPage.visit.sales_executive?.name ? ('Currently Assigned: ' + seVisitPage.visit.sales_executive.name + (seVisitPage.visit.scheduled_visit_date ? ' (' + formatDate(seVisitPage.visit.scheduled_visit_date) + ')' : '')) : 'Pending Assignment — regular Sales Executives cannot see this visit until assigned.'"></div>
+                    <div class="text-slate-600" x-text="seVisitPage.visit.sales_executive?.name ? ('Currently Assigned: ' + seVisitPage.visit.sales_executive.name + (formatVisitSchedule(seVisitPage.visit) ? ' (' + formatVisitSchedule(seVisitPage.visit) + ')' : '')) : 'Pending Assignment — regular Sales Executives cannot see this visit until assigned.'"></div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                    <select x-model="supervisorAssignSelections['se_detail_' + seVisitPage.visit.id]" class="border rounded-xl px-2.5 py-2 text-xs bg-white">
+                    <select x-model="supervisorAssignSelections['se_detail_' + seVisitPage.visit.id]" class="min-h-[40px] border rounded-xl px-2.5 py-2 text-xs bg-white">
                         <option value="">Select Sales Executive...</option>
                         <template x-for="m in supervisorMembers" :key="m.id">
                             <option :value="String(m.id)" x-text="m.name + ' (' + m.active_projects_count + ' active visits)'"></option>
                         </template>
                     </select>
-                    <input type="date" x-model="supervisorVisitDates['se_detail_' + seVisitPage.visit.id]" class="border rounded-xl px-2.5 py-2 text-xs bg-white" title="Visit Date">
+                    <input type="date" x-model="supervisorVisitDates['se_detail_' + seVisitPage.visit.id]" class="min-h-[40px] border rounded-xl px-2.5 py-2 text-xs bg-white" title="Visit Date">
+                    <input type="time" x-model="supervisorVisitTimes['se_detail_' + seVisitPage.visit.id]" class="min-h-[40px] border rounded-xl px-2.5 py-2 text-xs bg-white" title="Visit Time">
                     <button type="button"
-                            @click="supervisorAssignLead(seVisitPage.visit.id, null, 'se_detail_' + seVisitPage.visit.id, supervisorVisitDates['se_detail_' + seVisitPage.visit.id])"
+                            @click="supervisorAssignLead(seVisitPage.visit.id, null, 'se_detail_' + seVisitPage.visit.id, supervisorVisitDates['se_detail_' + seVisitPage.visit.id], 'sales_executive', supervisorVisitTimes['se_detail_' + seVisitPage.visit.id])"
                             :disabled="supervisorAssigningKey === ('se_detail_' + seVisitPage.visit.id)"
-                            class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
+                            class="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
                             x-text="seVisitPage.visit.sales_executive_id ? 'Reassign Member' : 'Assign Member'"></button>
                 </div>
             </div>
 
-            <!-- Sequential Progress Indicator -->
+            {{-- Sequential Progress Indicator --}}
             <div class="grid sm:grid-cols-2 gap-3">
                 <div class="rounded-2xl p-4 border flex items-center justify-between"
                      :class="seVisitPage.has_site_assessment ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-300'">
@@ -255,7 +341,7 @@
                 </div>
             </div>
 
-            <!-- STEP 1 COMPLETED BANNER (Shown ONLY after Step 1 is saved in DB) -->
+            {{-- STEP 1 COMPLETED BANNER (Shown ONLY after Step 1 is saved in DB) --}}
             <template x-if="seVisitPage.has_site_assessment">
                 <div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-4">
@@ -269,7 +355,9 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <template x-if="seVisitPage.visit.site_assessment?.assessment_pdf_r2_url">
-                                <a :href="seVisitPage.visit.site_assessment?.id ? portalMediaUrl('site_assessment', seVisitPage.visit.site_assessment.id) : resolveMediaUrl(seVisitPage.visit.site_assessment.assessment_pdf_r2_url)" target="_blank"
+                                <a :href="seVisitPage.visit.site_assessment?.id ? portalMediaUrl('site_assessment', seVisitPage.visit.site_assessment.id, false) : resolveMediaUrl(seVisitPage.visit.site_assessment.assessment_pdf_r2_url)"
+                                   :download="cleanDocFilename('site_assessment', {refNo: seVisitPage.visit.reference_no, consumerName: seVisitPage.visit.consumer_name})"
+                                   target="_blank"
                                    class="px-3.5 py-2 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100">
                                     View Assessment PDF (R2)
                                 </a>
@@ -285,7 +373,7 @@
                 </div>
             </template>
 
-            <!-- STEP 1 FORM (ONLY Step 1 rendered when !has_site_assessment; Step 2 is completely hidden) -->
+            {{-- STEP 1 FORM (ONLY Step 1 rendered when !has_site_assessment; Step 2 is completely hidden) --}}
             <template x-if="!seVisitPage.has_site_assessment">
                 <form @submit.prevent="submitSiteAssessmentStep1($event)" class="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
                     <div class="flex justify-between items-center border-b pb-3">
@@ -368,14 +456,16 @@
                         </div>
                     </template>
 
-                    <button type="submit" :disabled="seVisitPage.submitting"
-                            class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm">
-                        <span x-text="seVisitPage.submitting ? 'Saving Site Assessment...' : 'Submit Site Assessment (Step 1) & Unlock Agreement Form →'"></span>
-                    </button>
+                    <div class="mobile-thumb-bar pt-2">
+                        <button type="submit" :disabled="seVisitPage.submitting"
+                                class="btn-fitts-primary w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm">
+                            <span x-text="seVisitPage.submitting ? 'Saving Site Assessment...' : 'Submit Site Assessment (Step 1) & Unlock Agreement Form →'"></span>
+                        </button>
+                    </div>
                 </form>
             </template>
 
-            <!-- LOCKED NOTICE FOR STEP 2 (Visible only while Step 1 is incomplete) -->
+            {{-- LOCKED NOTICE FOR STEP 2 (Visible only while Step 1 is incomplete) --}}
             <template x-if="!seVisitPage.has_site_assessment">
                 <div class="bg-slate-100 border border-dashed border-slate-300 rounded-2xl p-5 flex items-center gap-3 text-xs text-slate-600">
                     <span class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold">LOCKED</span>
@@ -383,9 +473,11 @@
                 </div>
             </template>
 
-            <!-- STEP 2 FORM (Revealed ONLY after Step 1 submission succeeds) -->
+            {{-- STEP 2 FORM (Revealed with Mask ONLY after Step 1 submission succeeds) --}}
             <template x-if="seVisitPage.has_site_assessment && !seVisitPage.has_vendor_agreement">
-                <form @submit.prevent="submitVendorAgreementStep2($event)" class="bg-white rounded-2xl border-2 border-blue-200 p-6 space-y-5">
+                <form @submit.prevent="submitVendorAgreementStep2($event)"
+                      class="bg-white rounded-2xl border-2 border-blue-200 p-6 space-y-5 mask-reveal"
+                      :class="pulsedKey === 'step2_unlock' ? 'confirm-pulse ring-2 ring-emerald-600/30' : ''">
                     <div class="flex justify-between items-center border-b pb-3">
                         <div>
                             <h3 class="font-bold text-lg text-slate-900">Step 2: Vendor-Customer Agreement Form &amp; KYC Upload</h3>
@@ -406,7 +498,9 @@
                             <div><label class="font-semibold block mb-1">Aadhaar Back (Image) *</label><input type="file" name="aadhaar_back" accept="image/*" required class="w-full border rounded-xl p-1.5"></div>
                             <div><label class="font-semibold block mb-1">PAN Front (Image) *</label><input type="file" name="pan_front" accept="image/*" required class="w-full border rounded-xl p-1.5"></div>
                             <div><label class="font-semibold block mb-1">Cancelled Cheque (Image) *</label><input type="file" name="cancelled_cheque_image" accept="image/*" required class="w-full border rounded-xl p-1.5"></div>
-                            <div class="sm:col-span-2"><label class="font-semibold block mb-1">Installation Site Image (Geo-Stamped) *</label><input type="file" name="installation_site_image" accept="image/*" required class="w-full border rounded-xl p-1.5"></div>
+                            <div><label class="font-semibold block mb-1">Installation Site Image (Geo-Stamped) *</label><input type="file" name="installation_site_image" accept="image/*" required class="w-full border rounded-xl p-1.5"></div>
+                            <div><label class="font-semibold block mb-1">State Subsidy Security Cheque Photo (GPS Stamped)</label><input type="file" name="state_subsidy_security_cheque" accept="image/*" capture="environment" class="w-full border rounded-xl p-1.5 bg-amber-50/40"></div>
+                            <div><label class="font-semibold block mb-1">Central Subsidy Security Cheque Photo (GPS Stamped)</label><input type="file" name="central_subsidy_security_cheque" accept="image/*" capture="environment" class="w-full border rounded-xl p-1.5 bg-amber-50/40"></div>
                         </div>
                     </div>
 
@@ -419,14 +513,16 @@
                         <canvas x-ref="sigCanvas" width="560" height="120" class="w-full border-2 border-dashed border-slate-300 rounded-xl bg-white cursor-crosshair"></canvas>
                     </div>
 
-                    <button type="submit" :disabled="seVisitPage.submitting"
-                            class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm">
-                        <span x-text="seVisitPage.submitting ? 'Uploading Agreement &amp; KYC...' : 'Submit &amp; Forward to Manager →'"></span>
-                    </button>
+                    <div class="mobile-thumb-bar pt-2">
+                        <button type="submit" :disabled="seVisitPage.submitting"
+                                class="btn-fitts-primary w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm">
+                            <span x-text="seVisitPage.submitting ? 'Uploading Agreement &amp; KYC...' : 'Submit &amp; Forward to Manager →'"></span>
+                        </button>
+                    </div>
                 </form>
             </template>
 
-            <!-- STEP 2 COMPLETED BANNER -->
+            {{-- STEP 2 COMPLETED BANNER --}}
             <template x-if="seVisitPage.has_site_assessment && seVisitPage.has_vendor_agreement">
                 <div class="bg-emerald-50 border border-emerald-300 rounded-2xl p-6 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -439,7 +535,9 @@
                     <p class="text-xs text-emerald-900">Both steps are completed and the project has been submitted for Manager review.</p>
                     <div class="flex flex-wrap items-center gap-2">
                         <template x-if="seVisitPage.visit.kyc_documents?.vendor_customer_agreement_pdf_r2_url">
-                            <a :href="seVisitPage.visit.kyc_documents?.id ? portalMediaUrl('kyc_agreement', seVisitPage.visit.kyc_documents.id) : resolveMediaUrl(seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url)" target="_blank"
+                            <a :href="seVisitPage.visit.kyc_documents?.id ? portalMediaUrl('kyc_agreement', seVisitPage.visit.kyc_documents.id, false) : resolveMediaUrl(seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url)"
+                               :download="cleanDocFilename('kyc_agreement', {refNo: seVisitPage.visit.reference_no, consumerName: seVisitPage.visit.consumer_name, url: seVisitPage.visit.kyc_documents.vendor_customer_agreement_pdf_r2_url})"
+                               target="_blank"
                                class="px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold">View Vendor Agreement PDF (R2)</a>
                         </template>
                         <template x-if="seVisitPage.visit.kyc_documents?.location_map_url">
@@ -456,7 +554,7 @@
                 </div>
             </template>
 
-            <!-- ON-SITE / LEAD QUOTATIONS -->
+            {{-- ON-SITE / LEAD QUOTATIONS --}}
             <template x-if="(seVisitPage.visit?.quotations || []).length > 0">
                 <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 text-xs">
                     <h3 class="font-bold text-sm text-slate-900">Saved Quotations</h3>
@@ -464,7 +562,9 @@
                         <template x-for="q in (seVisitPage.visit.quotations || [])" :key="q.id">
                             <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200">
                                 <span class="font-semibold text-amber-950" x-text="q.quote_number + ' • Rs. ' + q.net_payable"></span>
-                                <a :href="portalMediaUrl('quotation', q.id, false)" target="_blank" rel="noopener noreferrer"
+                                <a :href="portalMediaUrl('quotation', q.id, false)"
+                                   :download="q.download_filename || cleanDocFilename('quotation', {refNo: seVisitPage.visit.reference_no, quoteNumber: q.quote_number, consumerName: seVisitPage.visit.consumer_name})"
+                                   target="_blank" rel="noopener noreferrer"
                                    class="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold hover:bg-amber-600">
                                     Download PDF
                                 </a>
@@ -491,7 +591,7 @@
 </section>
 
 @push('modals')
-<!-- GPS Selfie Modal -->
+{{-- GPS Selfie Modal --}}
 <div x-show="selfieModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
     <form @submit.prevent="submitSelfie" class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 my-auto shadow-xl">
         <div class="flex justify-between items-center">
@@ -507,7 +607,7 @@
     </form>
 </div>
 
-<!-- Postpone Follow-Up Modal -->
+{{-- Postpone Follow-Up Modal --}}
 <div x-show="revertModal.open" x-cloak class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 my-auto shadow-xl">
         <div class="flex justify-between items-center">

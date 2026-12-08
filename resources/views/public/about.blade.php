@@ -5,7 +5,7 @@
 @section('meta_keywords', 'About Ztrack Energy Private Limited, SMB25052726, 09AACCZ6168K1ZN, Sambhal solar company, Moradabad solar EPC vendor')
 
 @section('content')
-    <!-- Page Hero -->
+    {{-- Page Hero --}}
     <section class="bg-[#FAF9F6] border-b border-[#E5E7EB] py-14 lg:py-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="grid lg:grid-cols-12 gap-10 items-center">
@@ -74,7 +74,7 @@
         </div>
     </section>
 
-    <!-- Quality & Safety Standards -->
+    {{-- Quality & Safety Standards --}}
     <section class="bg-white py-16 lg:py-20">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="max-w-2xl mb-10">

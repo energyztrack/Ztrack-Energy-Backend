@@ -29,8 +29,6 @@ class ProjectInstallerProof extends Model
         'dcdb_spd_earthing' => ['en' => 'DCDB SPD Earthing', 'hi' => 'DCDB SPD अर्थिंग'],
         'data_logger_photo' => ['en' => 'Data Logger Photo', 'hi' => 'डेटा लॉगर फोटो'],
         'data_logger_serial_photo' => ['en' => 'Data Logger Serial Photo', 'hi' => 'डेटा लॉगर सीरियल फोटो'],
-        'state_subsidy_security_cheque' => ['en' => 'State Subsidy Security Cheque', 'hi' => 'राज्य सब्सिडी सिक्योरिटी चेक'],
-        'central_subsidy_security_cheque' => ['en' => 'Central Subsidy Security Cheque', 'hi' => 'केंद्रीय सब्सिडी सिक्योरिटी चेक'],
     ];
 
     public const PROOF_CODES = [
@@ -53,8 +51,6 @@ class ProjectInstallerProof extends Model
         'dcdb_spd_earthing',
         'data_logger_photo',
         'data_logger_serial_photo',
-        'state_subsidy_security_cheque',
-        'central_subsidy_security_cheque',
     ];
 
     public const FINAL_CHECKLIST_ITEMS = [

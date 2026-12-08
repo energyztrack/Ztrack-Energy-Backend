@@ -19,7 +19,10 @@ Route::get('/faq', [PortalController::class, 'publicFaq'])->name('public.faq');
 Route::get('/solar-epc-sambhal-moradabad', fn () => app(PortalController::class)->publicLocation('sambhal-moradabad'))->name('public.location.sambhal');
 Route::get('/solar-epc-delhi-ncr', fn () => app(PortalController::class)->publicLocation('delhi-ncr'))->name('public.location.delhi');
 Route::get('/privacy-policy', [PortalController::class, 'publicPrivacy'])->name('public.privacy');
-Route::get('/terms', [PortalController::class, 'publicTerms'])->name('public.terms');
+Route::get('/terms-and-conditions', [PortalController::class, 'publicTerms'])->name('public.terms');
+Route::get('/terms', [PortalController::class, 'publicTerms'])->name('public.terms.alias');
+Route::view('/cookie-policy', 'public.cookie-policy')->name('public.cookie_policy');
+Route::view('/refund-and-cancellation-policy', 'public.refund-policy')->name('public.refund_policy');
 Route::get('/sitemap.xml', [PortalController::class, 'sitemap'])->name('public.sitemap');
 
 // Staff Web Authentication

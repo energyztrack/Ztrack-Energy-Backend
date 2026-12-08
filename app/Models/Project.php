@@ -64,6 +64,7 @@ class Project extends Model
         'wiring_video_lat',
         'wiring_video_lng',
         'wiring_video_captured_at',
+        'wiring_video_watermark_text',
         'documentation_completed_at',
         'subsidy_collected_at',
         'closed_at',
@@ -94,19 +95,40 @@ class Project extends Model
 
         static::creating(function (Project $project) {
             if (empty($project->project_code)) {
-                $prefix = 'SRP';
-                $lastProject = static::withTrashed()
-                    ->where('project_code', 'like', $prefix . '%')
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $nextNumber = ($lastProject && $lastProject->project_code)
-                    ? ((int) substr($lastProject->project_code, 3)) + 1
-                    : 1;
-
-                $project->project_code = $prefix . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+                $project->project_code = static::generateUniqueProjectCode();
             }
         });
+    }
+
+    /**
+     * Atomically generate the next sequential ZTR-{YEAR}-0001 project code using lockForUpdate().
+     */
+    public static function generateUniqueProjectCode(?int $year = null): string
+    {
+        $targetYear = $year ?? (int) now('Asia/Kolkata')->format('Y');
+        $prefix = "ZTR-{$targetYear}-";
+
+        $codes = static::withTrashed()
+            ->where('project_code', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->pluck('project_code');
+
+        $maxSeq = 0;
+        foreach ($codes as $code) {
+            $suffix = substr((string) $code, strlen($prefix));
+            if ($suffix !== '' && ctype_digit($suffix)) {
+                $maxSeq = max($maxSeq, (int) $suffix);
+            }
+        }
+
+        $next = $maxSeq + 1;
+        $candidate = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        while (static::withTrashed()->where('project_code', $candidate)->exists()) {
+            $next++;
+            $candidate = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
     }
 
     public function getCustomIdAttribute(): string
@@ -295,5 +317,49 @@ class Project extends Model
     public function scopeCompleted($query)
     {
         return $query->where('status', 'completed');
+    }
+
+    /**
+     * Apply shared queue search, pincode, and created_at date range filters across field/ops project lists.
+     */
+    public function scopeFilterByQueueParams($query, \Illuminate\Http\Request $request)
+    {
+        if ($request->filled('pincode')) {
+            $pincode = trim((string) $request->input('pincode'));
+            $query->whereHas('lead', fn ($lq) => $lq->where('pincode', $pincode));
+        }
+
+        if ($request->filled('date_from')) {
+            try {
+                $from = \Carbon\Carbon::parse((string) $request->input('date_from'))->toDateString();
+                $query->whereDate('created_at', '>=', $from);
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($request->filled('date_to')) {
+            try {
+                $to = \Carbon\Carbon::parse((string) $request->input('date_to'))->toDateString();
+                $query->whereDate('created_at', '<=', $to);
+            } catch (\Throwable) {
+            }
+        }
+
+        if ($request->filled('search')) {
+            $term = '%' . trim((string) $request->input('search')) . '%';
+            $query->where(function ($q) use ($term) {
+                $q->where('project_code', 'like', $term)
+                    ->orWhereHas('lead', function ($lq) use ($term) {
+                        $lq->where('consumer_name', 'like', $term)
+                            ->orWhere('phone', 'like', $term)
+                            ->orWhere('ca_number', 'like', $term)
+                            ->orWhere('reference_no', 'like', $term)
+                            ->orWhere('pincode', 'like', $term);
+                    })
+                    ->orWhereHas('siteAssessmentForm', fn ($aq) => $aq->where('ca_number', 'like', $term));
+            });
+        }
+
+        return $query;
     }
 }

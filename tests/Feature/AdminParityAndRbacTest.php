@@ -199,7 +199,7 @@ class AdminParityAndRbacTest extends TestCase
 
         $this->getJson("/api/admin/projects/{$project->id}")
             ->assertOk()
-            ->assertJsonCount(21, 'data.media_summary.proof_checklist');
+            ->assertJsonCount(19, 'data.media_summary.proof_checklist');
 
         SiteAssessmentForm::create([
             'lead_id' => $followUpLead->id,

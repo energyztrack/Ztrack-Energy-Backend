@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\ConsumerDetailDiscrepancy;
+use App\Models\Lead;
 use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
 use App\Models\ProjectInstallerProof;
@@ -12,9 +13,14 @@ use App\Models\Quotation;
 use App\Models\SiteAssessmentForm;
 use App\Models\SiteVisit;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
+use App\Services\AuditLogService;
+use App\Services\LoginSecurityService;
 use App\Services\R2MediaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -181,12 +187,38 @@ class PortalController extends Controller
         $credentials = $request->validate([
             'email' => 'required|email',
             'password' => 'required|string',
+            'otp' => 'nullable|string|max:10',
         ]);
+        $otp = $credentials['otp'] ?? null;
+        unset($credentials['otp']);
+
+        $security = app(LoginSecurityService::class);
+        if ($seconds = $security->lockedForSeconds($credentials['email'])) {
+            return back()->withErrors(['email' => $security->lockoutMessage($seconds)])->withInput($request->only('email'));
+        }
 
         $webGuard = Auth::guard('web');
-        if (!$webGuard->attempt($credentials, $request->boolean('remember'))) {
+        $candidate = User::whereRaw('LOWER(email) = ?', [$credentials['email']])->first();
+        if (!$candidate || empty($candidate->password) || !Hash::check($credentials['password'], $candidate->password)) {
+            $security->recordFailure($credentials['email']);
             return back()->withErrors(['email' => 'Invalid email or password.'])->withInput($request->only('email'));
         }
+
+        if ($candidate->is_active && $security->requiresTwoFactor($candidate)) {
+            if (empty($otp) || !$security->verifyTwoFactorCode($candidate, (string) $otp)) {
+                if (!empty($otp)) {
+                    $security->recordFailure($credentials['email']);
+                }
+
+                return back()
+                    ->with('two_factor_required', true)
+                    ->withErrors(['otp' => empty($otp) ? 'Enter the 6-digit code from your authenticator app.' : 'Invalid two-factor authentication code.'])
+                    ->withInput($request->only('email'));
+            }
+        }
+
+        $webGuard->login($candidate, $request->boolean('remember'));
+        $security->clear($credentials['email']);
 
         $user = $webGuard->user();
         if (!$user->is_active) {
@@ -272,14 +304,272 @@ class PortalController extends Controller
             default => 'installer_notice',
         };
 
+        $requestedTab = $tab ?? $request->query('tab', $defaultTab);
+        if ($requestedTab === 'telesales_website_data' && !$user->isAdmin() && !($effectiveRole === 'tele_sales' && $user->isSupervisor())) {
+            abort(403, 'Only Tele-Sales Supervisors or Admins can access Website Form Data.');
+        }
+
+        $sidebarCounts = self::sidebarCountsFor($user);
+
         return view('portal.dashboard', [
             'user' => $user,
             'effectiveRole' => $effectiveRole,
             'apiToken' => $request->session()->get('ztrack_api_token'),
-            'defaultTab' => $tab ?? $request->query('tab', $defaultTab),
+            'defaultTab' => $requestedTab,
             'focusLeadId' => $focusLeadId,
             'focusProjectId' => $focusProjectId,
+            'sidebarCounts' => $sidebarCounts,
         ]);
+    }
+
+    /**
+     * Compute all accessible sidebar queue counters in minimal grouped queries,
+     * honoring super_admin/admin, department supervisor, and individual member scoping.
+     */
+    public static function sidebarCountsFor(User $user): array
+    {
+        $effectiveRole = $user->effectiveRole();
+        $isAdmin = in_array($user->role, ['super_admin', 'admin'], true)
+            || in_array($effectiveRole, ['admin', 'super_admin'], true);
+        $isSupervisor = $user->isSupervisor();
+
+        $counts = [
+            'adminWebsiteCounts' => [
+                'total' => 0,
+                'unclaimed' => 0,
+                'occupied' => 0,
+                'filtered_total' => 0,
+                'showing_total' => 0,
+            ],
+            'tsWebsiteCounts' => [
+                'total' => 0,
+                'unclaimed' => 0,
+                'occupied' => 0,
+                'my_claimed' => 0,
+            ],
+            'tsCounts' => [
+                'current' => 0,
+                'follow_up' => 0,
+                'visit_assigned' => 0,
+                'converted' => 0,
+            ],
+            'seCounts' => [
+                'assigned' => 0,
+                'follow_up' => 0,
+            ],
+            'managerCounts' => [
+                'pending' => 0,
+                'ongoing' => 0,
+                'dispatched' => 0,
+                'all' => 0,
+            ],
+            'docCounts' => [
+                'active' => 0,
+            ],
+            'subsidyCounts' => [
+                'active' => 0,
+            ],
+            'collectionCounts' => [
+                'active' => 0,
+            ],
+        ];
+
+        if ($isAdmin) {
+            $leadRow = Lead::query()->selectRaw("
+                SUM(CASE WHEN source = 'website_form' THEN 1 ELSE 0 END) as web_total,
+                SUM(CASE WHEN source = 'website_form' AND tele_sales_id IS NULL THEN 1 ELSE 0 END) as web_unclaimed,
+                SUM(CASE WHEN source = 'website_form' AND tele_sales_id IS NOT NULL THEN 1 ELSE 0 END) as web_occupied,
+                SUM(CASE WHEN source = 'website_form' AND tele_sales_id = ? THEN 1 ELSE 0 END) as web_my_claimed,
+                SUM(CASE WHEN active_team = 'tele_sales' AND current_stage IN ('lead', 'new') THEN 1 ELSE 0 END) as ts_current,
+                SUM(CASE WHEN current_stage IN ('follow_up', 'tele_follow_up', 'reverted_follow_up') THEN 1 ELSE 0 END) as follow_up_count,
+                SUM(CASE WHEN current_stage = 'visit_assigned' THEN 1 ELSE 0 END) as ts_visit_assigned,
+                SUM(CASE WHEN current_stage IN ('manager_review', 'installers_onsite', 'documentation', 'subsidy_processing', 'subsidy_collection', 'closed') THEN 1 ELSE 0 END) as ts_converted
+            ", [$user->id])->first();
+
+            $webTotal = (int) ($leadRow->web_total ?? 0);
+            $webUnclaimed = (int) ($leadRow->web_unclaimed ?? 0);
+            $webOccupied = (int) ($leadRow->web_occupied ?? 0);
+
+            $counts['adminWebsiteCounts'] = [
+                'total' => $webTotal,
+                'unclaimed' => $webUnclaimed,
+                'occupied' => $webOccupied,
+                'filtered_total' => $webTotal,
+                'showing_total' => $webTotal,
+            ];
+            $counts['tsWebsiteCounts'] = [
+                'total' => $webTotal,
+                'unclaimed' => $webUnclaimed,
+                'occupied' => $webOccupied,
+                'my_claimed' => (int) ($leadRow->web_my_claimed ?? 0),
+            ];
+            $counts['tsCounts'] = [
+                'current' => (int) ($leadRow->ts_current ?? 0),
+                'follow_up' => (int) ($leadRow->follow_up_count ?? 0),
+                'visit_assigned' => (int) ($leadRow->ts_visit_assigned ?? 0),
+                'converted' => (int) ($leadRow->ts_converted ?? 0),
+            ];
+            $counts['seCounts'] = [
+                'assigned' => Lead::query()
+                    ->where('current_stage', 'visit_assigned')
+                    ->where(function ($q) {
+                        $q->whereDoesntHave('siteVisits')
+                            ->orWhereHas('latestSiteVisit', fn ($sv) => $sv->where('visit_outcome', 'pending'));
+                    })
+                    ->count(),
+                'follow_up' => (int) ($leadRow->follow_up_count ?? 0),
+            ];
+
+            $projByStage = Project::query()
+                ->select('current_stage', DB::raw('COUNT(*) as cnt'))
+                ->groupBy('current_stage')
+                ->pluck('cnt', 'current_stage');
+
+            $managerPending = (int) ($projByStage['manager_review'] ?? 0);
+            $managerOngoing = (int) ($projByStage['installers_onsite'] ?? 0);
+            $managerAll = (int) $projByStage->sum();
+
+            $counts['managerCounts'] = [
+                'pending' => $managerPending,
+                'ongoing' => $managerOngoing,
+                'dispatched' => max(0, $managerAll - $managerPending),
+                'all' => $managerAll,
+            ];
+            $counts['docCounts'] = [
+                'active' => (int) ($projByStage['documentation'] ?? 0),
+            ];
+            $counts['subsidyCounts'] = [
+                'active' => (int) (($projByStage['subsidy_processing'] ?? 0)
+                    + ($projByStage['subsidy_collection'] ?? 0)
+                    + ($projByStage['closed'] ?? 0)),
+            ];
+            $counts['collectionCounts'] = [
+                'active' => (int) (($projByStage['subsidy_collection'] ?? 0)
+                    + ($projByStage['closed'] ?? 0)),
+            ];
+
+            return $counts;
+        }
+
+        if ($effectiveRole === 'tele_sales') {
+            if ($isSupervisor) {
+                $webRow = Lead::query()
+                    ->where('source', 'website_form')
+                    ->selectRaw('
+                        COUNT(*) as total_count,
+                        SUM(CASE WHEN tele_sales_id IS NULL THEN 1 ELSE 0 END) as unclaimed_count,
+                        SUM(CASE WHEN tele_sales_id IS NOT NULL THEN 1 ELSE 0 END) as occupied_count,
+                        SUM(CASE WHEN tele_sales_id = ? THEN 1 ELSE 0 END) as my_claimed_count
+                    ', [$user->id])
+                    ->first();
+
+                $counts['tsWebsiteCounts'] = [
+                    'total' => (int) ($webRow->total_count ?? 0),
+                    'unclaimed' => (int) ($webRow->unclaimed_count ?? 0),
+                    'occupied' => (int) ($webRow->occupied_count ?? 0),
+                    'my_claimed' => (int) ($webRow->my_claimed_count ?? 0),
+                ];
+            }
+
+            $tsRow = Lead::query()
+                ->forTeleSales($user)
+                ->selectRaw("
+                    SUM(CASE WHEN active_team = 'tele_sales' AND current_stage IN ('lead', 'new') THEN 1 ELSE 0 END) as current_count,
+                    SUM(CASE WHEN current_stage IN ('follow_up', 'tele_follow_up', 'reverted_follow_up') THEN 1 ELSE 0 END) as follow_up_count,
+                    SUM(CASE WHEN current_stage = 'visit_assigned' THEN 1 ELSE 0 END) as visit_assigned_count,
+                    SUM(CASE WHEN current_stage IN ('manager_review', 'installers_onsite', 'documentation', 'subsidy_processing', 'subsidy_collection', 'closed') THEN 1 ELSE 0 END) as converted_count
+                ")
+                ->first();
+
+            $counts['tsCounts'] = [
+                'current' => (int) ($tsRow->current_count ?? 0),
+                'follow_up' => (int) ($tsRow->follow_up_count ?? 0),
+                'visit_assigned' => (int) ($tsRow->visit_assigned_count ?? 0),
+                'converted' => (int) ($tsRow->converted_count ?? 0),
+            ];
+        } elseif ($effectiveRole === 'sales_executive') {
+            $seBase = Lead::query();
+            if ($isSupervisor) {
+                $seBase->where(function ($q) use ($user) {
+                    $q->where('sales_executive_id', $user->id)
+                        ->orWhere('current_stage', 'visit_assigned')
+                        ->orWhereIn('current_stage', Lead::FOLLOW_UP_STAGES);
+                });
+            } else {
+                $seBase->where('sales_executive_id', $user->id);
+            }
+
+            $counts['seCounts'] = [
+                'assigned' => (clone $seBase)
+                    ->where('current_stage', 'visit_assigned')
+                    ->where(function ($q) {
+                        $q->whereDoesntHave('siteVisits')
+                            ->orWhereHas('latestSiteVisit', fn ($sv) => $sv->where('visit_outcome', 'pending'));
+                    })
+                    ->count(),
+                'follow_up' => (clone $seBase)
+                    ->whereIn('current_stage', Lead::FOLLOW_UP_STAGES)
+                    ->count(),
+            ];
+        } elseif ($effectiveRole === 'manager') {
+            $mgrRow = Project::query()
+                ->where(function ($q) use ($user, $isSupervisor) {
+                    $q->where('manager_id', $user->id)
+                        ->orWhere(function ($stageQ) use ($isSupervisor) {
+                            $stageQ->whereIn('current_stage', ['manager_review', 'installers_onsite']);
+                            if (!$isSupervisor) {
+                                $stageQ->whereNull('manager_id');
+                            }
+                        });
+                })
+                ->selectRaw("
+                    SUM(CASE WHEN current_stage = 'manager_review' THEN 1 ELSE 0 END) as pending_count,
+                    SUM(CASE WHEN current_stage = 'installers_onsite' THEN 1 ELSE 0 END) as ongoing_count,
+                    SUM(CASE WHEN current_stage != 'manager_review' THEN 1 ELSE 0 END) as dispatched_count,
+                    COUNT(*) as all_count
+                ")
+                ->first();
+
+            $counts['managerCounts'] = [
+                'pending' => (int) ($mgrRow->pending_count ?? 0),
+                'ongoing' => (int) ($mgrRow->ongoing_count ?? 0),
+                'dispatched' => (int) ($mgrRow->dispatched_count ?? 0),
+                'all' => (int) ($mgrRow->all_count ?? 0),
+            ];
+        } elseif ($effectiveRole === 'documentator') {
+            $docQuery = Project::query()->where('current_stage', 'documentation');
+            if (!$isSupervisor) {
+                $docQuery->where('documentator_id', $user->id);
+            }
+            $counts['docCounts'] = [
+                'active' => $docQuery->count(),
+            ];
+        } elseif ($effectiveRole === 'subsidy_team') {
+            $subQuery = Project::query()->whereIn('current_stage', [
+                'subsidy_processing',
+                'subsidy_collection',
+                'closed',
+            ]);
+            if (!$isSupervisor) {
+                $subQuery->where('subsidy_team_id', $user->id);
+            }
+            $counts['subsidyCounts'] = [
+                'active' => $subQuery->count(),
+            ];
+        } elseif ($effectiveRole === 'collection_team') {
+            $colQuery = Project::query()->whereIn('current_stage', [
+                'subsidy_collection',
+                'closed',
+            ]);
+            if (!$isSupervisor) {
+                $colQuery->where('collection_team_id', $user->id);
+            }
+            $counts['collectionCounts'] = [
+                'active' => $colQuery->count(),
+            ];
+        }
+
+        return $counts;
     }
 
     /**
@@ -316,6 +606,8 @@ class PortalController extends Controller
             abort(404, 'Media file not found.');
         }
 
+        $this->recordSensitiveMediaAudit($user, $type, $record, $inline);
+
         $noStoreHeaders = [
             'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length',
             'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0, private',
@@ -328,17 +620,8 @@ class PortalController extends Controller
         $path = $this->r2->extractPathFromUrl($url);
 
         if ($path && Storage::disk($disk)->exists($path)) {
-            $filename = basename($path);
-            if ($disk === 'r2_local_fallback') {
-                $fullPath = Storage::disk($disk)->path($path);
-                $disposition = $inline ? 'inline' : 'attachment';
-                return response()->file($fullPath, array_merge($noStoreHeaders, [
-                    'Accept-Ranges' => 'bytes',
-                    'Content-Disposition' => $disposition . '; filename="' . addslashes($filename) . '"',
-                ]));
-            }
-
-            $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+            $cleanFilename = \App\Support\DocumentFilenameHelper::forMediaType($type, $record, $path ?: $url);
+            $ext = strtolower(pathinfo($cleanFilename, PATHINFO_EXTENSION));
             $contentType = match ($ext) {
                 'pdf' => 'application/pdf',
                 'jpg', 'jpeg' => 'image/jpeg',
@@ -350,13 +633,50 @@ class PortalController extends Controller
                 'webm' => 'video/webm',
                 default => null,
             };
+            if (in_array($ext, ['jpg', 'jpeg', 'png'], true)) {
+                try {
+                    $stream = Storage::disk($disk)->readStream($path);
+                    if (is_resource($stream)) {
+                        $head = fread($stream, 12);
+                        fclose($stream);
+                        if (is_string($head) && strlen($head) === 12 && str_starts_with($head, 'RIFF') && substr($head, 8, 4) === 'WEBP') {
+                            $contentType = 'image/webp';
+                        }
+                    }
+                } catch (\Throwable) {
+                }
+            }
             if ($contentType) {
                 $noStoreHeaders['Content-Type'] = $contentType;
             }
 
-            return $inline
-                ? Storage::disk($disk)->response($path, $filename, $noStoreHeaders, 'inline')
-                : Storage::disk($disk)->download($path, $filename, $noStoreHeaders);
+            if (!$inline) {
+                $response = response()->streamDownload(function () use ($disk, $path) {
+                    $stream = Storage::disk($disk)->readStream($path);
+                    if (is_resource($stream)) {
+                        fpassthru($stream);
+                        fclose($stream);
+                        return;
+                    }
+                    echo Storage::disk($disk)->get($path);
+                }, $cleanFilename, $noStoreHeaders);
+                $response->headers->set('Content-Disposition', 'attachment; filename="' . $cleanFilename . '"');
+
+                return $response;
+            }
+
+            if ($disk === 'r2_local_fallback') {
+                $fullPath = Storage::disk($disk)->path($path);
+                return response()->file($fullPath, array_merge($noStoreHeaders, [
+                    'Accept-Ranges' => 'bytes',
+                    'Content-Disposition' => 'inline; filename="' . $cleanFilename . '"',
+                ]));
+            }
+
+            $response = Storage::disk($disk)->response($path, $cleanFilename, $noStoreHeaders, 'inline');
+            $response->headers->set('Content-Disposition', 'inline; filename="' . $cleanFilename . '"');
+
+            return $response;
         }
 
         return redirect()->away($url, 302, $noStoreHeaders);
@@ -382,6 +702,8 @@ class PortalController extends Controller
             'kyc_agreement' => [($r = ProjectKycDocument::findOrFail($id)), $r->vendor_customer_agreement_pdf_r2_url],
             'kyc_site_image' => [($r = ProjectKycDocument::findOrFail($id)), $r->installation_site_image_r2_url],
             'kyc_signature' => [($r = ProjectKycDocument::findOrFail($id)), $r->consumer_signature_image_r2_url],
+            'kyc_state_security_cheque' => [($r = ProjectKycDocument::findOrFail($id)), $r->state_subsidy_security_cheque_r2_url],
+            'kyc_central_security_cheque' => [($r = ProjectKycDocument::findOrFail($id)), $r->central_subsidy_security_cheque_r2_url],
             'proof' => [($r = ProjectInstallerProof::findOrFail($id)), $r->photo_r2_url],
             'wiring_video' => [($r = Project::findOrFail($id)), $r->wiring_video_r2_url],
             'equipment_serial' => [($r = ProjectEquipmentSerial::findOrFail($id)), $r->equipment_photo_r2_url],
@@ -422,34 +744,45 @@ class PortalController extends Controller
         return match ($user->sub_role) {
             'tele_sales' => $type === 'quotation' && (
                 $isSupervisor
-                || (int) $record->created_by_user_id === (int) $user->id
-                || !$lead
-                || !$lead->tele_sales_id
-                || (int) $lead->tele_sales_id === (int) $user->id
+                || ($lead
+                    ? (int) $lead->tele_sales_id === (int) $user->id
+                    : (int) ($record->created_by_user_id ?? 0) === (int) $user->id)
             ),
             'sales_executive' => in_array($type, [
                 'quotation', 'site_assessment', 'assessment_dev_sign', 'discrepancy', 'visit_selfie',
                 'kyc_aadhaar_front', 'kyc_aadhaar_back', 'kyc_pan_front', 'kyc_cancelled_cheque',
                 'kyc_electricity_bill', 'kyc_agreement', 'kyc_site_image', 'kyc_signature',
+                'kyc_state_security_cheque', 'kyc_central_security_cheque',
             ], true) && (
                 $isSupervisor
-                || ($type === 'quotation' && (int) $record->created_by_user_id === (int) $user->id)
-                || ($type === 'visit_selfie' && (int) $record->sales_executive_id === (int) $user->id)
-                || !$lead
-                || !$lead->sales_executive_id
-                || (int) $lead->sales_executive_id === (int) $user->id
+                || ($type === 'visit_selfie' && (int) ($record->sales_executive_id ?? 0) === (int) $user->id)
+                || ($lead
+                    ? (int) $lead->sales_executive_id === (int) $user->id
+                    : ($type === 'quotation' && (int) ($record->created_by_user_id ?? 0) === (int) $user->id))
             ),
-            'manager' => $isSupervisor || !$project || !$project->manager_id || (int) $project->manager_id === (int) $user->id,
-            'documentator' => $isSupervisor || !$project || !$project->documentator_id || (int) $project->documentator_id === (int) $user->id,
+            'manager' => $project && (new ProjectPolicy())->manage($user, $project),
+            'documentator' => $project && (
+                ($isSupervisor && in_array($project->current_stage, ['documentation', 'subsidy_processing', 'subsidy_collection', 'closed'], true))
+                || (int) $project->documentator_id === (int) $user->id
+            ),
             'subsidy_team' => in_array($type, [
                 'documentator_compiled', 'notary', 'proof',
                 'kyc_aadhaar_front', 'kyc_aadhaar_back', 'kyc_pan_front', 'kyc_cancelled_cheque',
                 'kyc_electricity_bill', 'kyc_agreement', 'kyc_site_image', 'kyc_signature',
-            ], true) && ($isSupervisor || !$project || !$project->subsidy_team_id || (int) $project->subsidy_team_id === (int) $user->id),
+                'kyc_state_security_cheque', 'kyc_central_security_cheque',
+            ], true) && $project && (
+                ($isSupervisor && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection', 'closed'], true))
+                || (int) $project->subsidy_team_id === (int) $user->id
+            ),
             'installer' => in_array($type, ['site_assessment', 'proof', 'equipment_serial', 'wiring_video', 'discrepancy'], true)
-                && ($isSupervisor || ($project && (!$project->installer_id || (int) $project->installer_id === (int) $user->id))),
+                && $project
+                && (int) $project->installer_id === (int) $user->id,
             'collection_team' => in_array($type, ['proof', 'documentator_compiled', 'wiring_video'], true)
-                && ($isSupervisor || ($project && (!$project->collection_team_id || (int) $project->collection_team_id === (int) $user->id))),
+                && $project
+                && (
+                    ($isSupervisor && in_array($project->current_stage, ['subsidy_collection', 'closed'], true))
+                    || (int) $project->collection_team_id === (int) $user->id
+                ),
             default => false,
         };
     }
@@ -469,12 +802,20 @@ class PortalController extends Controller
             abort(404);
         }
 
-        $cleanPath = ltrim(str_replace('..', '', $path), '/');
+        if (str_contains($path, '..') || str_contains($path, '\\') || str_contains($path, "\0")) {
+            abort(403, 'Invalid media path.');
+        }
+
+        $cleanPath = ltrim($path, '/');
         if ($cleanPath === '' || !Storage::disk('r2_local_fallback')->exists($cleanPath)) {
             abort(404, 'Fallback media file not found.');
         }
 
-        $fullPath = Storage::disk('r2_local_fallback')->path($cleanPath);
+        $root = realpath(Storage::disk('r2_local_fallback')->path(''));
+        $fullPath = realpath(Storage::disk('r2_local_fallback')->path($cleanPath));
+        if (!$root || !$fullPath || !str_starts_with($fullPath, $root . DIRECTORY_SEPARATOR)) {
+            abort(403, 'Invalid media path.');
+        }
 
         return response()->file($fullPath, [
             'Access-Control-Expose-Headers' => 'Content-Disposition, Content-Type, Content-Length, Content-Range, Accept-Ranges',
@@ -484,6 +825,38 @@ class PortalController extends Controller
             'X-Content-Type-Options' => 'nosniff',
             'Accept-Ranges' => 'bytes',
         ]);
+    }
+
+    private function recordSensitiveMediaAudit(User $user, string $type, mixed $record, bool $inline): void
+    {
+        $isSensitiveKyc = str_starts_with($type, 'kyc_')
+            || in_array($type, ['documentator_compiled', 'notary'], true)
+            || ($record instanceof ProjectInstallerProof && in_array((string) $record->proof_code, [
+                'state_subsidy_security_cheque',
+                'central_subsidy_security_cheque',
+            ], true));
+
+        if (!$isSensitiveKyc) {
+            return;
+        }
+
+        $projectId = null;
+        $kycId = null;
+        if ($record instanceof ProjectKycDocument) {
+            $record->loadMissing('lead.project');
+            $kycId = $record->id;
+            $projectId = $record->project_id ?? $record->lead?->project?->id;
+        } elseif ($record instanceof ProjectInstallerProof) {
+            $projectId = $record->project_id;
+        }
+
+        AuditLogService::recordKycAccess(
+            $user,
+            $projectId,
+            $kycId,
+            $inline ? 'media.portal' : 'media.download',
+            ['media_type' => $type, 'inline' => $inline]
+        );
     }
 
     private function defaultRouteFor($user): string

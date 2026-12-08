@@ -49,6 +49,10 @@ return [
             'url' => env('R2_PUBLIC_URL'),
             'endpoint' => env('R2_ENDPOINT'),
             'use_path_style_endpoint' => true,
+            'visibility' => 'private',
+            'http' => [
+                'connect_timeout' => 2,
+            ],
             'throw' => true,
         ],
 

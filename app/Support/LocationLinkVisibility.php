@@ -67,6 +67,14 @@ class LocationLinkVisibility
         }
 
         if ($role === 'collection_team') {
+            if (
+                $user->isSupervisor()
+                && $targetProject !== null
+                && in_array($targetProject->current_stage, ['subsidy_collection', 'closed'], true)
+            ) {
+                return true;
+            }
+
             $collectionId = $targetProject?->collection_team_id;
             if ($collectionId !== null) {
                 return (int) $collectionId === (int) $user->id;

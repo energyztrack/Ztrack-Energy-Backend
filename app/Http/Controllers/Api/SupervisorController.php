@@ -9,6 +9,7 @@ use App\Models\Lead;
 use App\Models\Project;
 use App\Models\ProjectUpdate;
 use App\Models\User;
+use App\Policies\ProjectPolicy;
 use App\Services\AuditLogService;
 use App\Services\FcmNotificationService;
 use Illuminate\Http\Request;
@@ -179,6 +180,10 @@ class SupervisorController extends Controller
             );
         }
 
+        if ($actor->sub_role === 'manager' && !(new ProjectPolicy())->manage($actor, $project)) {
+            return $this->apiError('This project has been claimed by another Manager.', 403);
+        }
+
         if ($request->filled('user_id') && !$request->filled('member_id')) {
             $request->merge(['member_id' => $request->input('user_id')]);
         }
@@ -250,17 +255,25 @@ class SupervisorController extends Controller
                 'remarks' => $validated['remarks'] ?? null,
             ]);
 
-            $this->fcm->notifyUser(
-                $member,
-                "Project Assigned ({$config['label']})",
-                "Project {$locked->project_code} ({$locked->lead?->consumer_name}) has been {$actionLabel} to you.",
-                [
-                    'project_id' => $locked->id,
-                    'project_code' => $locked->project_code,
-                    'sub_role' => $subRole,
-                    'type' => 'supervisor_project_assignment',
-                ]
-            );
+            if ($subRole === 'sales_executive' && $locked->lead) {
+                $this->fcm->notifySalesExecutiveAssigned($member, $locked->lead);
+            } elseif ($subRole === 'installer') {
+                $this->fcm->notifyInstallerAssigned($member, $locked);
+            } elseif ($subRole === 'documentator') {
+                $this->fcm->notifyDocumentatorAssigned($member, $locked);
+            } else {
+                $this->fcm->notifyUser(
+                    $member,
+                    "Project Assigned ({$config['label']})",
+                    "Project {$locked->project_code} ({$locked->lead?->consumer_name}) has been {$actionLabel} to you.",
+                    [
+                        'project_id' => $locked->id,
+                        'project_code' => $locked->project_code,
+                        'sub_role' => $subRole,
+                        'type' => 'supervisor_project_assignment',
+                    ]
+                );
+            }
 
             return $locked->fresh([
                 'lead',
@@ -335,14 +348,18 @@ class SupervisorController extends Controller
             ],
             'scheduled_visit_date' => 'nullable|date',
             'visit_scheduled_date' => 'nullable|date',
+            'scheduled_visit_time' => 'nullable|string|max:30',
             'visit_slot' => 'nullable|string|max:50',
             'remarks' => 'nullable|string|max:500',
         ]);
 
         $member = User::findOrFail((int) $validated['member_id']);
         $requestedVisitDate = $validated['scheduled_visit_date'] ?? $validated['visit_scheduled_date'] ?? null;
+        $requestedVisitTime = isset($validated['scheduled_visit_time']) && trim((string) $validated['scheduled_visit_time']) !== ''
+            ? trim((string) $validated['scheduled_visit_time'])
+            : null;
 
-        $updated = DB::transaction(function () use ($lead, $member, $actor, $column, $subRole, $validated, $requestedVisitDate) {
+        $updated = DB::transaction(function () use ($lead, $member, $actor, $column, $subRole, $validated, $requestedVisitDate, $requestedVisitTime) {
             $lockedLead = Lead::with('project')->where('id', $lead->id)->lockForUpdate()->firstOrFail();
             $previousAssigneeId = $lockedLead->{$column};
 
@@ -352,6 +369,9 @@ class SupervisorController extends Controller
                     ?? $lockedLead->scheduled_visit_date?->toDateString()
                     ?? now()->toDateString();
                 $leadUpdates['scheduled_visit_date'] = $visitDate;
+                if ($requestedVisitTime !== null) {
+                    $leadUpdates['scheduled_visit_time'] = $requestedVisitTime;
+                }
                 if (!empty($validated['visit_slot'])) {
                     $leadUpdates['visit_slot'] = $validated['visit_slot'];
                 } elseif (empty($lockedLead->visit_slot)) {
@@ -371,25 +391,26 @@ class SupervisorController extends Controller
                 'assigned_member_id' => $member->id,
                 'assigned_member_name' => $member->name,
                 'scheduled_visit_date' => $lockedLead->scheduled_visit_date?->toDateString(),
+                'scheduled_visit_time' => $lockedLead->scheduled_visit_time,
                 'remarks' => $validated['remarks'] ?? null,
             ]);
 
-            $visitDateSuffix = ($subRole === 'sales_executive' && $lockedLead->scheduled_visit_date)
-                ? ' Visit Date: ' . $lockedLead->scheduled_visit_date->toDateString() . '.'
-                : '';
-
-            $this->fcm->notifyUser(
-                $member,
-                'Lead / Site Visit Assigned',
-                "Lead {$lockedLead->reference_no} ({$lockedLead->consumer_name}) has been assigned to you.{$visitDateSuffix}",
-                [
-                    'lead_id' => $lockedLead->id,
-                    'reference_no' => $lockedLead->reference_no,
-                    'sub_role' => $subRole,
-                    'visit_date' => $lockedLead->scheduled_visit_date?->toDateString(),
-                    'type' => 'supervisor_lead_assignment',
-                ]
-            );
+            if ($subRole === 'sales_executive') {
+                $this->fcm->notifySalesExecutiveAssigned($member, $lockedLead);
+            } else {
+                $this->fcm->notifyUser(
+                    $member,
+                    'Lead / Site Visit Assigned',
+                    "Lead {$lockedLead->reference_no} ({$lockedLead->consumer_name}) has been assigned to you.",
+                    [
+                        'lead_id' => $lockedLead->id,
+                        'reference_no' => $lockedLead->reference_no,
+                        'sub_role' => $subRole,
+                        'visit_date' => $lockedLead->scheduled_visit_date?->toDateString(),
+                        'type' => 'supervisor_lead_assignment',
+                    ]
+                );
+            }
 
             return $lockedLead->fresh(['teleSales:id,custom_id,name,phone', 'salesExecutive:id,custom_id,name,phone', 'project']);
         });
@@ -406,6 +427,104 @@ class SupervisorController extends Controller
                 'is_supervisor' => $member->isSupervisor(),
             ],
         ], "Lead {$updated->reference_no} assigned to {$member->name}.");
+    }
+
+    /**
+     * POST /api/telesales/supervisor/bulk-assign
+     * Tele-Sales Supervisor (or Admin / Super Admin) atomically bulk-assigns selected website leads
+     * to an active Tele-Sales team member, logs an audit entry, and sends one consolidated notification.
+     */
+    public function bulkAssignWebsiteLeads(Request $request)
+    {
+        $actor = $request->user();
+        if (!$actor->isAdmin() && !($actor->sub_role === 'tele_sales' && $actor->isSupervisor())) {
+            return $this->apiError('Only Tele-Sales Supervisors or Admins can bulk assign leads.', 403);
+        }
+
+        $validated = $request->validate([
+            'lead_ids' => 'required|array|min:1|max:100',
+            'lead_ids.*' => 'integer|exists:leads,id',
+            'tele_sales_id' => [
+                'required',
+                'integer',
+                Rule::exists('users', 'id')->where(
+                    fn ($q) => $q
+                        ->where('sub_role', 'tele_sales')
+                        ->where('is_active', true)
+                ),
+            ],
+        ], [
+            'lead_ids.required' => 'Select at least one lead to assign.',
+            'lead_ids.min' => 'Select at least one lead to assign.',
+            'lead_ids.max' => 'You can bulk assign at most 100 leads at once.',
+            'tele_sales_id.required' => 'Select an active Tele-Sales team member.',
+            'tele_sales_id.exists' => 'Selected employee must be an active Tele-Sales team member.',
+        ]);
+
+        $leadIds = array_values(array_unique(array_map('intval', $validated['lead_ids'])));
+        $member = User::findOrFail((int) $validated['tele_sales_id']);
+
+        $result = DB::transaction(function () use ($leadIds, $member, $actor) {
+            $lockedLeads = Lead::whereIn('id', $leadIds)
+                ->lockForUpdate()
+                ->get(['id', 'reference_no']);
+
+            $lockedIds = $lockedLeads->pluck('id')->all();
+            if (empty($lockedIds)) {
+                abort(422, 'No valid leads found for bulk assignment.');
+            }
+
+            $now = now();
+            Lead::whereIn('id', $lockedIds)->update([
+                'tele_sales_id' => $member->id,
+                'claimed_at' => $now,
+                'current_stage' => 'lead',
+                'active_team' => 'tele_sales',
+                'updated_at' => $now,
+            ]);
+
+            $updatedCount = count($lockedIds);
+
+            AuditLogService::record($actor, 'SUPERVISOR_BULK_ASSIGNED_WEBSITE_LEADS', 'leads', $lockedIds[0], [
+                'lead_ids' => $lockedIds,
+                'reference_nos' => $lockedLeads->pluck('reference_no')->values()->all(),
+                'updated_count' => $updatedCount,
+                'tele_sales_id' => $member->id,
+                'assigned_member_name' => $member->name,
+            ]);
+
+            $this->fcm->notifyUser(
+                $member,
+                'New Website Leads Assigned',
+                "{$updatedCount} new website leads have been assigned to you by your Supervisor",
+                [
+                    'type' => 'supervisor_bulk_lead_assignment',
+                    'count' => $updatedCount,
+                    'lead_ids' => $lockedIds,
+                    'tele_sales_id' => $member->id,
+                ]
+            );
+
+            return [
+                'updated_count' => $updatedCount,
+                'lead_ids' => $lockedIds,
+            ];
+        });
+
+        Cache::forget('ztrack:admin:overview:v1');
+
+        return $this->apiSuccess([
+            'updated_count' => $result['updated_count'],
+            'lead_ids' => $result['lead_ids'],
+            'tele_sales_id' => $member->id,
+            'assigned_member' => [
+                'id' => $member->id,
+                'custom_id' => $member->custom_id,
+                'name' => $member->name,
+                'sub_role' => $member->sub_role,
+                'is_supervisor' => $member->isSupervisor(),
+            ],
+        ], "{$result['updated_count']} new website leads assigned to {$member->name}.");
     }
 
     private function authorizeAndResolveSubRole(User $actor, ?string $requestedSubRole): ?string

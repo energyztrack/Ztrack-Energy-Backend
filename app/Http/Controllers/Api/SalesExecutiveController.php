@@ -15,6 +15,7 @@ use App\Services\FcmNotificationService;
 use App\Services\ProjectWorkflowService;
 use App\Services\QuotationCalculatorService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -59,10 +60,65 @@ class SalesExecutiveController extends Controller
         }
 
         if ($date) {
-            $baseQuery->whereDate('scheduled_visit_date', $date);
+            $baseQuery->whereDate('scheduled_visit_date', \Carbon\Carbon::parse((string) $date)->toDateString());
+        }
+        if ($request->filled('date_from')) {
+            try {
+                $from = \Carbon\Carbon::parse((string) $request->input('date_from'))->toDateString();
+                $baseQuery->where(function ($q) use ($from) {
+                    $q->whereDate('scheduled_visit_date', '>=', $from)
+                        ->orWhere(function ($q2) use ($from) {
+                            $q2->whereNull('scheduled_visit_date')->whereDate('created_at', '>=', $from);
+                        });
+                });
+            } catch (\Throwable) {
+            }
+        }
+        if ($request->filled('date_to')) {
+            try {
+                $to = \Carbon\Carbon::parse((string) $request->input('date_to'))->toDateString();
+                $baseQuery->where(function ($q) use ($to) {
+                    $q->whereDate('scheduled_visit_date', '<=', $to)
+                        ->orWhere(function ($q2) use ($to) {
+                            $q2->whereNull('scheduled_visit_date')->whereDate('created_at', '<=', $to);
+                        });
+                });
+            } catch (\Throwable) {
+            }
         }
         if ($request->filled('pincode')) {
-            $baseQuery->where('pincode', $request->pincode);
+            $baseQuery->where('pincode', trim((string) $request->pincode));
+        }
+        if ($request->filled('status')) {
+            $statusFilter = trim((string) $request->input('status'));
+            if ($statusFilter === 'pending_assignment') {
+                $baseQuery->whereNull('sales_executive_id');
+            } elseif ($statusFilter === 'step1_pending') {
+                $baseQuery->whereDoesntHave('siteAssessmentForm');
+            } elseif ($statusFilter === 'step2_unlocked') {
+                $baseQuery->whereHas('siteAssessmentForm')
+                    ->whereDoesntHave('kycDocument', fn ($kq) => $kq
+                        ->whereNotNull('vendor_customer_agreement_pdf_r2_url')
+                        ->where('vendor_customer_agreement_pdf_r2_url', '!=', ''));
+            } elseif ($statusFilter === 'completed') {
+                $baseQuery->whereHas('kycDocument', fn ($kq) => $kq
+                    ->whereNotNull('vendor_customer_agreement_pdf_r2_url')
+                    ->where('vendor_customer_agreement_pdf_r2_url', '!=', ''));
+            } elseif (in_array($statusFilter, Lead::STAGES, true)) {
+                $baseQuery->where('current_stage', $statusFilter);
+            }
+        }
+        if ($request->filled('search')) {
+            $term = '%' . trim((string) $request->input('search')) . '%';
+            $baseQuery->where(function ($q) use ($term) {
+                $q->where('reference_no', 'like', $term)
+                    ->orWhere('consumer_name', 'like', $term)
+                    ->orWhere('phone', 'like', $term)
+                    ->orWhere('pincode', 'like', $term)
+                    ->orWhere('ca_number', 'like', $term)
+                    ->orWhereHas('project', fn ($pq) => $pq->where('project_code', 'like', $term))
+                    ->orWhereHas('siteAssessmentForm', fn ($aq) => $aq->where('ca_number', 'like', $term));
+            });
         }
 
         $assignedBase = (clone $baseQuery)
@@ -75,25 +131,31 @@ class SalesExecutiveController extends Controller
         $followUpBase = (clone $baseQuery)
             ->whereIn('current_stage', Lead::FOLLOW_UP_STAGES);
 
-        $counts = [
-            'assigned' => (clone $assignedBase)->count(),
-            'follow_up' => (clone $followUpBase)->count(),
-        ];
-
         $relations = [
             'salesExecutive:id,custom_id,name,phone',
             'quotations:id,lead_id,quote_number,generated_stage,capacity_kw,net_payable,pdf_r2_url,created_at',
             'latestSiteVisit:site_visits.id,site_visits.lead_id,site_visits.sales_executive_id,site_visits.executive_selfie_r2_url,site_visits.visit_lat,site_visits.visit_lng,site_visits.latitude,site_visits.longitude,site_visits.location_map_url,site_visits.stamped_at,site_visits.visited_at,site_visits.visit_outcome',
             'latestFollowUp:lead_follow_ups.id,lead_follow_ups.lead_id,lead_follow_ups.callback_date,lead_follow_ups.reason,lead_follow_ups.remarks,lead_follow_ups.status,lead_follow_ups.created_at',
             'siteAssessmentForm:id,lead_id,project_id,ca_number,client_name,roof_type,project_capacity,dev_done_by_sign_url,assessment_pdf_r2_url,location_map_url,stamped_at',
-            'kycDocument:id,lead_id,project_id,aadhaar_front_r2_url,aadhaar_back_r2_url,pan_front_r2_url,cancelled_cheque_image_r2_url,electricity_bill_pdf_r2_url,vendor_customer_agreement_pdf_r2_url,installation_site_image_r2_url,consumer_signature_image_r2_url,latitude,longitude,location_map_url,stamped_at,artifact_locations_json,verification_status',
+            'kycDocument:id,lead_id,project_id,aadhaar_front_r2_url,aadhaar_back_r2_url,pan_front_r2_url,cancelled_cheque_image_r2_url,electricity_bill_pdf_r2_url,vendor_customer_agreement_pdf_r2_url,installation_site_image_r2_url,consumer_signature_image_r2_url,state_subsidy_security_cheque_r2_url,central_subsidy_security_cheque_r2_url,latitude,longitude,location_map_url,stamped_at,artifact_locations_json,verification_status',
             'project:id,lead_id,project_code,current_stage,status',
+        ];
+
+        $leadColumns = [
+            'id', 'reference_no', 'consumer_name', 'phone', 'email',
+            'address', 'city', 'state', 'pincode', 'whatsapp_location_link',
+            'latitude', 'longitude', 'ca_number', 'capacity_kw', 'panel_capacity_wp',
+            'connection_type', 'system_type', 'property_type', 'payment_mode',
+            'source', 'current_stage', 'active_team', 'tele_sales_id',
+            'sales_executive_id', 'scheduled_visit_date', 'scheduled_visit_time', 'next_follow_up_at',
+            'follow_up_remarks', 'claimed_at', 'created_at', 'updated_at',
         ];
 
         $perPage = $this->resolvePerPage($request);
 
         if ($tab === 'follow_up') {
-            $paginator = $followUpBase->with($relations)
+            $paginator = $followUpBase->select($leadColumns)
+                ->with($relations)
                 ->withExists([
                     'siteVisits as has_valid_site_selfie' => fn ($q) => $q->whereNotNull('executive_selfie_r2_url'),
                 ])
@@ -102,8 +164,14 @@ class SalesExecutiveController extends Controller
                 ->orderByDesc('updated_at')
                 ->paginate($perPage)
                 ->withQueryString();
+
+            $counts = [
+                'assigned' => (clone $assignedBase)->count(),
+                'follow_up' => $paginator->total(),
+            ];
         } else {
-            $paginator = $assignedBase->with($relations)
+            $paginator = $assignedBase->select($leadColumns)
+                ->with($relations)
                 ->withExists([
                     'siteVisits as has_valid_site_selfie' => fn ($q) => $q->whereNotNull('executive_selfie_r2_url'),
                 ])
@@ -111,6 +179,11 @@ class SalesExecutiveController extends Controller
                 ->orderByDesc('updated_at')
                 ->paginate($perPage)
                 ->withQueryString();
+
+            $counts = [
+                'assigned' => $paginator->total(),
+                'follow_up' => (clone $followUpBase)->count(),
+            ];
         }
 
         $leads = $paginator->getCollection();
@@ -123,6 +196,8 @@ class SalesExecutiveController extends Controller
                 'visits' => $items->values(),
             ];
         })->values();
+
+        $user->loadMissing('employeeProfile');
 
         return $this->apiSuccess([
             'active_tab' => $tab,
@@ -163,6 +238,16 @@ class SalesExecutiveController extends Controller
 
         $this->authorizeSalesExecLead($request->user(), $lead);
 
+        if ($lead->kycDocument || $lead->project) {
+            AuditLogService::recordKycAccess(
+                $request->user(),
+                $lead->project?->id,
+                $lead->kycDocument?->id,
+                'executive.visits.show',
+                ['lead_id' => $lead->id]
+            );
+        }
+
         $payload = $this->serializeVisitLead($lead, $request);
 
         return $this->apiSuccess([
@@ -194,6 +279,8 @@ class SalesExecutiveController extends Controller
         $lat = (float) $validated['latitude'];
         $lng = (float) $validated['longitude'];
 
+        $selfieFilename = DocumentFilenameHelper::labeledDocument('Site_Visit_Selfie', $lead->reference_no, 'jpg');
+
         $stored = $this->r2->stampAndUpload(
             $request->file('selfie'),
             "visits/{$lead->id}",
@@ -202,14 +289,15 @@ class SalesExecutiveController extends Controller
             $validated['captured_at'] ?? null,
             "visits/{$lead->id}/selfie.jpg",
             $lead,
-            $validated['captured_at_formatted'] ?? null
+            $validated['captured_at_formatted'] ?? null,
+            $selfieFilename
         );
 
         $siteVisit = DB::transaction(function () use ($lead, $request, $stored, $lat, $lng, $validated) {
             $visit = SiteVisit::create([
                 'lead_id' => $lead->id,
                 'sales_executive_id' => $request->user()->id,
-                'executive_selfie_r2_url' => $stored['url'],
+                'executive_selfie_r2_url' => $stored['path'],
                 'visit_lat' => $lat,
                 'visit_lng' => $lng,
                 'latitude' => $lat,
@@ -226,15 +314,19 @@ class SalesExecutiveController extends Controller
                 'lat' => $lat,
                 'lng' => $lng,
                 'location_map_url' => $stored['location_map_url'],
-                'selfie_r2_url' => $stored['url'],
+                'selfie_r2_key' => $stored['path'],
             ]);
 
             return $visit;
         });
 
+        $signedSelfieUrl = $this->r2->getSignedUrl($stored['path']);
+        $visitPayload = $siteVisit->toArray();
+        $visitPayload['executive_selfie_r2_url'] = $signedSelfieUrl;
+
         return $this->apiSuccess([
-            'site_visit' => $siteVisit,
-            'executive_selfie_r2_url' => $stored['url'],
+            'site_visit' => $visitPayload,
+            'executive_selfie_r2_url' => $signedSelfieUrl,
             'location_map_url' => $stored['location_map_url'],
             'stamped_at' => $stored['stamped_at'],
             'stamp_text' => $stored['stamp_text'],
@@ -258,6 +350,8 @@ class SalesExecutiveController extends Controller
             'cancelled_cheque_image' => ['col' => 'cancelled_cheque_image_r2_url', 'dir' => "leads/{$lead->id}/kyc/cancelled_cheque", 'pdf' => false],
             'installation_site_image' => ['col' => 'installation_site_image_r2_url', 'dir' => "leads/{$lead->id}/site", 'pdf' => false],
             'consumer_signature_image' => ['col' => 'consumer_signature_image_r2_url', 'dir' => "leads/{$lead->id}/kyc/signature", 'pdf' => false],
+            'state_subsidy_security_cheque' => ['col' => 'state_subsidy_security_cheque_r2_url', 'dir' => "leads/{$lead->id}/kyc/state_security_cheque", 'pdf' => false],
+            'central_subsidy_security_cheque' => ['col' => 'central_subsidy_security_cheque_r2_url', 'dir' => "leads/{$lead->id}/kyc/central_security_cheque", 'pdf' => false],
             'electricity_bill_pdf' => ['col' => 'electricity_bill_pdf_r2_url', 'dir' => "leads/{$lead->id}/kyc/electricity_bill", 'pdf' => true],
             'vendor_customer_agreement_pdf' => ['col' => 'vendor_customer_agreement_pdf_r2_url', 'dir' => "leads/{$lead->id}/kyc/agreement", 'pdf' => true],
             'dev_done_by_sign' => ['col' => null, 'dir' => "leads/{$lead->id}/assessments/sign", 'pdf' => false],
@@ -281,21 +375,32 @@ class SalesExecutiveController extends Controller
             return $this->apiError("The {$field} upload must be an image.", 422);
         }
 
-        [$lat, $lng] = $this->resolveCoordinates($validated, $lead);
-        $capturedAt = $validated['captured_at'] ?? null;
-        $capturedAtFormatted = $validated['captured_at_formatted'] ?? null;
+        $isCleanDoc = R2MediaService::isCleanDocumentSlot($field);
+        [$lat, $lng] = $isCleanDoc ? [null, null] : $this->resolveCoordinates($validated, $lead);
+        $capturedAt = $isCleanDoc ? null : ($validated['captured_at'] ?? null);
+        $capturedAtFormatted = $isCleanDoc ? null : ($validated['captured_at_formatted'] ?? null);
 
-        $stored = $meta['pdf']
-            ? $this->r2->uploadPhotoOrPdf($file, $meta['dir'], $lat, $lng, $capturedAt, $lead, $capturedAtFormatted)
-            : $this->r2->stampAndUpload($file, $meta['dir'], $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted);
+        $cleanFilename = $field === 'dev_done_by_sign'
+            ? DocumentFilenameHelper::labeledDocument('Dev_Done_Sign', $lead->project?->project_code ?: $lead->reference_no, 'jpg')
+            : DocumentFilenameHelper::forKycSlot($field, $lead, $lead->project, $file->getClientOriginalExtension());
 
-        $mapUrl = $stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng);
-        $stampedAt = $stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String();
+        if ($meta['pdf']) {
+            $stored = $this->r2->uploadPhotoOrPdf($file, $meta['dir'], $lat, $lng, $capturedAt, $lead, $capturedAtFormatted, $cleanFilename);
+        } elseif ($isCleanDoc) {
+            $stored = $this->r2->uploadCleanDocument($file, $meta['dir'], null, $cleanFilename);
+        } else {
+            $stored = $this->r2->stampAndUpload($file, $meta['dir'], $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted, $cleanFilename);
+        }
+
+        $mapUrl = $isCleanDoc ? null : ($stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng));
+        $stampedAt = $isCleanDoc ? null : ($stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String());
 
         if ($field === 'dev_done_by_sign') {
             return $this->apiSuccess([
                 'field' => $field,
-                'url' => $stored['url'],
+                'path' => $stored['path'],
+                'url' => $this->r2->getSignedUrl($stored['path']),
+                'geotagged' => true,
                 'location_map_url' => $mapUrl,
                 'stamped_at' => $stampedAt,
                 'stamp_text' => $stored['stamp_text'] ?? null,
@@ -303,41 +408,53 @@ class SalesExecutiveController extends Controller
             ], 'Assessment sign uploaded and geo-stamped.');
         }
 
-        $kyc = DB::transaction(function () use ($lead, $meta, $field, $stored, $lat, $lng, $mapUrl, $stampedAt, $request) {
+        $kyc = DB::transaction(function () use ($lead, $meta, $field, $stored, $lat, $lng, $mapUrl, $stampedAt, $isCleanDoc, $request) {
             $existing = \App\Models\ProjectKycDocument::where('lead_id', $lead->id)->lockForUpdate()->first();
             $locations = is_array($existing?->artifact_locations_json) ? $existing->artifact_locations_json : [];
             $locations[$field] = [
-                'url' => $stored['url'],
+                'url' => $stored['path'],
                 'location_map_url' => $mapUrl,
                 'latitude' => $lat,
                 'longitude' => $lng,
                 'stamped_at' => $stampedAt,
+                'geotagged' => !$isCleanDoc,
             ];
+
+            $payload = [
+                'project_id' => $existing?->project_id ?? $lead->project?->id,
+                'uploaded_by_user_id' => $request->user()->id,
+                $meta['col'] => $stored['path'],
+                'artifact_locations_json' => $locations,
+            ];
+
+            if (!$isCleanDoc) {
+                $payload['latitude'] = $lat;
+                $payload['longitude'] = $lng;
+                $payload['location_map_url'] = $mapUrl;
+                $payload['stamped_at'] = $stampedAt;
+            }
 
             return \App\Models\ProjectKycDocument::updateOrCreate(
                 ['lead_id' => $lead->id],
-                [
-                    'project_id' => $existing?->project_id ?? $lead->project?->id,
-                    'uploaded_by_user_id' => $request->user()->id,
-                    $meta['col'] => $stored['url'],
-                    'latitude' => $lat,
-                    'longitude' => $lng,
-                    'location_map_url' => $mapUrl,
-                    'stamped_at' => $stampedAt,
-                    'artifact_locations_json' => $locations,
-                ]
+                $payload
             );
         });
 
+        $freshKyc = $kyc->fresh();
+
         return $this->apiSuccess([
             'field' => $field,
-            'url' => $stored['url'],
+            'path' => $stored['path'],
+            'url' => $this->r2->getSignedUrl($stored['path']),
+            'geotagged' => !$isCleanDoc,
             'location_map_url' => $mapUrl,
             'stamped_at' => $stampedAt,
-            'stamp_text' => $stored['stamp_text'] ?? null,
+            'stamp_text' => $isCleanDoc ? null : ($stored['stamp_text'] ?? null),
             'size_kb' => $stored['size_kb'],
-            'kyc_documents' => $kyc->fresh(),
-        ], "Artifact '{$field}' uploaded and stamped.");
+            'kyc_documents' => $freshKyc
+                ? $this->r2->signPayloadColumns($freshKyc->toArray(), R2MediaService::KYC_URL_COLUMNS)
+                : null,
+        ], $isCleanDoc ? "Artifact '{$field}' uploaded cleanly (no geotag)." : "Artifact '{$field}' uploaded and stamped.");
     }
 
     /**
@@ -625,6 +742,8 @@ class SalesExecutiveController extends Controller
             'installation_site_image' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
             'consumer_signature_image' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
             'consumer_signature_base64' => 'nullable|string',
+            'state_subsidy_security_cheque' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'central_subsidy_security_cheque' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:10240',
             'total_value' => 'nullable|numeric|min:0',
             'manager_id' => $this->managerIdRule(),
             'approved_quote_id' => 'nullable|exists:quotations,id',
@@ -642,17 +761,20 @@ class SalesExecutiveController extends Controller
         $capturedAt = $validated['captured_at'] ?? null;
         $capturedAtFormatted = $validated['captured_at_formatted'] ?? null;
 
-        $devSignUrl = $validated['dev_done_by_sign_url'] ?? null;
+        $devSignUrl = !empty($validated['dev_done_by_sign_url'])
+            ? ($this->r2->extractPathFromUrl($validated['dev_done_by_sign_url']) ?? $validated['dev_done_by_sign_url'])
+            : null;
         $assessmentMapUrl = $validated['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng);
         $assessmentStampedAt = now('Asia/Kolkata')->toIso8601String();
+        $devSignFilename = DocumentFilenameHelper::labeledDocument('Dev_Done_Sign', $lead->reference_no, 'jpg');
         if ($request->hasFile('dev_done_by_sign')) {
-            $storedSign = $this->r2->stampAndUpload($request->file('dev_done_by_sign'), "leads/{$lead->id}/assessments/sign", $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted);
-            $devSignUrl = $storedSign['url'];
+            $storedSign = $this->r2->stampAndUpload($request->file('dev_done_by_sign'), "leads/{$lead->id}/assessments/sign", $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted, $devSignFilename);
+            $devSignUrl = $storedSign['path'];
             $assessmentMapUrl = $storedSign['location_map_url'] ?? $assessmentMapUrl;
             $assessmentStampedAt = $storedSign['stamped_at'] ?? $assessmentStampedAt;
         } elseif (!empty($validated['dev_done_by_sign_base64'])) {
-            $storedSign = $this->r2->uploadStampedBase64Image($validated['dev_done_by_sign_base64'], "leads/{$lead->id}/assessments/sign", $lat, $lng, null, $capturedAt, $lead, $capturedAtFormatted);
-            $devSignUrl = $storedSign['url'];
+            $storedSign = $this->r2->uploadStampedBase64Image($validated['dev_done_by_sign_base64'], "leads/{$lead->id}/assessments/sign", $lat, $lng, null, $capturedAt, $lead, $capturedAtFormatted, $devSignFilename);
+            $devSignUrl = $storedSign['path'];
             $assessmentMapUrl = $storedSign['location_map_url'] ?? $assessmentMapUrl;
             $assessmentStampedAt = $storedSign['stamped_at'] ?? $assessmentStampedAt;
         }
@@ -723,8 +845,12 @@ class SalesExecutiveController extends Controller
                 'has_site_assessment' => true,
                 'has_vendor_agreement' => $hasAgreement,
                 'vendor_agreement_submitted' => $hasAgreement,
-                'site_assessment_form' => $assessmentForm,
-                'assessment_pdf_r2_url' => $assessmentForm->assessment_pdf_r2_url,
+                'site_assessment_form' => $this->r2->signPayloadColumns($assessmentForm->toArray(), [
+                    'assessment_pdf_r2_url',
+                    'dev_done_by_sign_url',
+                    'client_signature_url',
+                ]),
+                'assessment_pdf_r2_url' => $this->r2->getSignedUrl($assessmentForm->assessment_pdf_r2_url),
             ], 'Site Assessment Form submitted. Step 2 (Vendor-Customer Agreement & KYC) is now unlocked.', 201);
         }
 
@@ -761,10 +887,14 @@ class SalesExecutiveController extends Controller
         return $this->apiSuccess([
             'project' => (new ProjectResource($result['project']))->toArray($request),
             'discrepancy_detected' => $result['discrepancy'] !== null,
-            'discrepancy' => $result['discrepancy'],
-            'assessment_pdf_r2_url' => $result['project']->siteAssessmentForm?->assessment_pdf_r2_url,
-            'discrepancy_pdf_r2_url' => $result['discrepancy']?->discrepancy_pdf_r2_url,
-            'kyc_documents' => $result['project']->kycDocuments,
+            'discrepancy' => $result['discrepancy']
+                ? $this->r2->signPayloadColumns($result['discrepancy']->toArray(), ['discrepancy_pdf_r2_url'])
+                : null,
+            'assessment_pdf_r2_url' => $this->r2->getSignedUrl($result['project']->siteAssessmentForm?->assessment_pdf_r2_url),
+            'discrepancy_pdf_r2_url' => $this->r2->getSignedUrl($result['discrepancy']?->discrepancy_pdf_r2_url),
+            'kyc_documents' => $result['project']->kycDocuments
+                ? $this->r2->signPayloadColumns($result['project']->kycDocuments->toArray(), R2MediaService::KYC_URL_COLUMNS)
+                : null,
             'site_assessment_submitted' => true,
             'has_site_assessment' => true,
             'has_vendor_agreement' => true,
@@ -822,6 +952,8 @@ class SalesExecutiveController extends Controller
             'installation_site_image' => $reqOrExisting('installation_site_image_r2_url', 'image|mimes:jpeg,jpg,png,webp|max:10240'),
             'consumer_signature_image' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:5120',
             'consumer_signature_base64' => 'nullable|string',
+            'state_subsidy_security_cheque' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:10240',
+            'central_subsidy_security_cheque' => 'nullable|image|mimes:jpeg,jpg,png,webp|max:10240',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'captured_at' => 'nullable|date',
@@ -883,10 +1015,14 @@ class SalesExecutiveController extends Controller
         return $this->apiSuccess([
             'project' => (new ProjectResource($result['project']))->toArray($request),
             'discrepancy_detected' => $result['discrepancy'] !== null,
-            'discrepancy' => $result['discrepancy'],
-            'assessment_pdf_r2_url' => $result['project']->siteAssessmentForm?->assessment_pdf_r2_url,
-            'discrepancy_pdf_r2_url' => $result['discrepancy']?->discrepancy_pdf_r2_url,
-            'kyc_documents' => $result['project']->kycDocuments,
+            'discrepancy' => $result['discrepancy']
+                ? $this->r2->signPayloadColumns($result['discrepancy']->toArray(), ['discrepancy_pdf_r2_url'])
+                : null,
+            'assessment_pdf_r2_url' => $this->r2->getSignedUrl($result['project']->siteAssessmentForm?->assessment_pdf_r2_url),
+            'discrepancy_pdf_r2_url' => $this->r2->getSignedUrl($result['discrepancy']?->discrepancy_pdf_r2_url),
+            'kyc_documents' => $result['project']->kycDocuments
+                ? $this->r2->signPayloadColumns($result['project']->kycDocuments->toArray(), R2MediaService::KYC_URL_COLUMNS)
+                : null,
             'site_assessment_submitted' => true,
             'has_site_assessment' => true,
             'has_vendor_agreement' => true,
@@ -906,7 +1042,9 @@ class SalesExecutiveController extends Controller
             && !empty($lead->kycDocument->vendor_customer_agreement_pdf_r2_url);
 
         $arr['site_visit_id'] = $lead->latestSiteVisit?->id;
-        $arr['executive_selfie_r2_url'] = $lead->latestSiteVisit?->executive_selfie_r2_url;
+        $arr['executive_selfie_r2_url'] = $lead->latestSiteVisit?->executive_selfie_r2_url
+            ? $this->r2->getSignedUrl($lead->latestSiteVisit->executive_selfie_r2_url)
+            : null;
         $arr['executive_selfie_map_url'] = $lead->latestSiteVisit?->location_map_url;
         $arr['location_map_url'] = $lead->latestSiteVisit?->location_map_url;
         $arr['has_valid_site_selfie'] = $lead->hasValidSiteSelfie();
@@ -914,9 +1052,17 @@ class SalesExecutiveController extends Controller
         $arr['has_vendor_agreement'] = $hasVendorAgreement;
         $arr['site_assessment_submitted'] = $hasSiteAssessment;
         $arr['vendor_agreement_submitted'] = $hasVendorAgreement;
-        $arr['site_assessment'] = $lead->siteAssessmentForm;
+        $arr['site_assessment'] = $lead->siteAssessmentForm
+            ? $this->r2->signPayloadColumns($lead->siteAssessmentForm->toArray(), [
+                'assessment_pdf_r2_url',
+                'dev_done_by_sign_url',
+                'client_signature_url',
+            ])
+            : null;
         $arr['ca_number'] = $lead->siteAssessmentForm?->ca_number ?: $lead->ca_number;
-        $arr['kyc_documents'] = $lead->kycDocument;
+        $arr['kyc_documents'] = $lead->kycDocument
+            ? $this->r2->signPayloadColumns($lead->kycDocument->toArray(), R2MediaService::KYC_URL_COLUMNS)
+            : null;
 
         if ($lead->relationLoaded('quotations')) {
             $arr['quotations'] = $lead->quotations->map(function ($q) use ($lead) {
@@ -924,10 +1070,16 @@ class SalesExecutiveController extends Controller
                 // its 'quotations' relation, so toArray() with 'lead' set recurses
                 // infinitely (lead -> quotations -> q -> lead ...) and exhausts memory.
                 $qArr = $q->toArray();
+                $signedPdfUrl = $this->r2->getSignedUrl($q->pdf_r2_url);
+                $qArr['pdf_r2_url'] = $signedPdfUrl;
                 $qArr['download_url'] = $this->r2->signedDownloadUrl('quotation', $q->id);
+                $qArr['download_filename'] = DocumentFilenameHelper::quotation(
+                    $lead->reference_no ?: $q->quote_number,
+                    $lead->consumer_name
+                );
                 // Attach lead only for the WhatsApp builder (avoids a lazy-load query), then detach.
                 $q->setRelation('lead', $lead);
-                $qArr['whatsapp_share_url'] = QuotationCalculatorService::buildWhatsAppShareUrl($q, $q->pdf_r2_url);
+                $qArr['whatsapp_share_url'] = QuotationCalculatorService::buildWhatsAppShareUrl($q, $signedPdfUrl);
                 $q->unsetRelation('lead');
                 return $qArr;
             })->values()->all();
@@ -971,28 +1123,43 @@ class SalesExecutiveController extends Controller
             $capturedAtFormatted,
             &$artifactLocations
         ): array {
-            if ($request->hasFile($field)) {
-                $stored = $allowPdf
-                    ? $this->r2->uploadPhotoOrPdf($request->file($field), $dir, $lat, $lng, $capturedAt, $lead, $capturedAtFormatted)
-                    : $this->r2->stampAndUpload($request->file($field), $dir, $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted);
+            $isCleanDoc = R2MediaService::isCleanDocumentSlot($field);
 
-                $mapUrl = $stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng);
-                $stampedAt = $stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String();
+            if ($request->hasFile($field)) {
+                $uploadedFile = $request->file($field);
+                $cleanFilename = DocumentFilenameHelper::forKycSlot(
+                    $field,
+                    $lead,
+                    $lead->project,
+                    $uploadedFile->getClientOriginalExtension()
+                );
+
+                if ($allowPdf) {
+                    $stored = $this->r2->uploadPhotoOrPdf($uploadedFile, $dir, $lat, $lng, $capturedAt, $lead, $capturedAtFormatted, $cleanFilename);
+                } elseif ($isCleanDoc) {
+                    $stored = $this->r2->uploadCleanDocument($uploadedFile, $dir, null, $cleanFilename);
+                } else {
+                    $stored = $this->r2->stampAndUpload($uploadedFile, $dir, $lat, $lng, $capturedAt, null, $lead, $capturedAtFormatted, $cleanFilename);
+                }
+
+                $mapUrl = $isCleanDoc ? null : ($stored['location_map_url'] ?? $this->r2->buildGoogleMapsUrl($lat, $lng));
+                $stampedAt = $isCleanDoc ? null : ($stored['stamped_at'] ?? now('Asia/Kolkata')->toIso8601String());
                 $artifactLocations[$field] = [
-                    'url' => $stored['url'],
+                    'url' => $stored['path'],
                     'location_map_url' => $mapUrl,
-                    'latitude' => $lat,
-                    'longitude' => $lng,
+                    'latitude' => $isCleanDoc ? null : $lat,
+                    'longitude' => $isCleanDoc ? null : $lng,
                     'stamped_at' => $stampedAt,
+                    'geotagged' => !$isCleanDoc,
                 ];
 
-                return [$stored['url'], $mapUrl, $stampedAt];
+                return [$stored['path'], $mapUrl, $stampedAt];
             }
 
             return [
                 (string) ($existingKyc?->{$col} ?? ''),
-                $artifactLocations[$field]['location_map_url'] ?? $existingKyc?->location_map_url ?? $this->r2->buildGoogleMapsUrl($lat, $lng),
-                $artifactLocations[$field]['stamped_at'] ?? optional($existingKyc?->stamped_at)->toIso8601String() ?? now('Asia/Kolkata')->toIso8601String(),
+                $isCleanDoc ? null : ($artifactLocations[$field]['location_map_url'] ?? $existingKyc?->location_map_url ?? $this->r2->buildGoogleMapsUrl($lat, $lng)),
+                $isCleanDoc ? null : ($artifactLocations[$field]['stamped_at'] ?? optional($existingKyc?->stamped_at)->toIso8601String() ?? now('Asia/Kolkata')->toIso8601String()),
             ];
         };
 
@@ -1003,7 +1170,10 @@ class SalesExecutiveController extends Controller
         [$billUrl] = $uploadOrReuse('electricity_bill_pdf', 'electricity_bill_pdf_r2_url', "leads/{$lead->id}/kyc/electricity_bill", true);
         [$agreementUrl] = $uploadOrReuse('vendor_customer_agreement_pdf', 'vendor_customer_agreement_pdf_r2_url', "leads/{$lead->id}/kyc/agreement", true);
         [$siteImageUrl, $siteMapUrl, $siteStampedAt] = $uploadOrReuse('installation_site_image', 'installation_site_image_r2_url', "leads/{$lead->id}/site", false);
+        [$stateSecurityChequeUrl] = $uploadOrReuse('state_subsidy_security_cheque', 'state_subsidy_security_cheque_r2_url', "leads/{$lead->id}/kyc/state_security_cheque", false);
+        [$centralSecurityChequeUrl] = $uploadOrReuse('central_subsidy_security_cheque', 'central_subsidy_security_cheque_r2_url', "leads/{$lead->id}/kyc/central_security_cheque", false);
 
+        $sigFilename = DocumentFilenameHelper::forKycSlot('consumer_signature_image', $lead, $lead->project, 'jpg');
         if ($request->hasFile('consumer_signature_image')) {
             $sigStored = $this->r2->stampAndUpload(
                 $request->file('consumer_signature_image'),
@@ -1013,9 +1183,10 @@ class SalesExecutiveController extends Controller
                 $capturedAt,
                 null,
                 $lead,
-                $capturedAtFormatted
+                $capturedAtFormatted,
+                $sigFilename
             );
-            $sigUrl = $sigStored['url'];
+            $sigUrl = $sigStored['path'];
             $artifactLocations['consumer_signature_image'] = [
                 'url' => $sigUrl,
                 'location_map_url' => $sigStored['location_map_url'],
@@ -1032,9 +1203,10 @@ class SalesExecutiveController extends Controller
                 null,
                 $capturedAt,
                 $lead,
-                $capturedAtFormatted
+                $capturedAtFormatted,
+                $sigFilename
             );
-            $sigUrl = $sigStored['url'];
+            $sigUrl = $sigStored['path'];
             $artifactLocations['consumer_signature_image'] = [
                 'url' => $sigUrl,
                 'location_map_url' => $sigStored['location_map_url'],
@@ -1055,6 +1227,8 @@ class SalesExecutiveController extends Controller
             'vendor_customer_agreement_pdf_r2_url' => $agreementUrl,
             'installation_site_image_r2_url' => $siteImageUrl,
             'consumer_signature_image_r2_url' => $sigUrl,
+            'state_subsidy_security_cheque_r2_url' => $stateSecurityChequeUrl !== '' ? $stateSecurityChequeUrl : null,
+            'central_subsidy_security_cheque_r2_url' => $centralSecurityChequeUrl !== '' ? $centralSecurityChequeUrl : null,
             'latitude' => $lat,
             'longitude' => $lng,
             'location_map_url' => $siteMapUrl ?? $lastMapUrl ?? $this->r2->buildGoogleMapsUrl($lat, $lng),
@@ -1093,6 +1267,7 @@ class SalesExecutiveController extends Controller
         if ($user->isSupervisor() && $user->sub_role === 'sales_executive') {
             if (
                 (int) $lead->sales_executive_id === (int) $user->id
+                || $lead->active_team === 'sales_executive'
                 || in_array($lead->current_stage, array_merge(['visit_assigned'], Lead::FOLLOW_UP_STAGES), true)
             ) {
                 return;

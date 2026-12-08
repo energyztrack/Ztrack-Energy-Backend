@@ -56,6 +56,16 @@ class Handler extends ExceptionHandler
         });
     }
 
+    /**
+     * Attach the correlation ID to every reported exception (JSON log + alert webhook).
+     */
+    protected function context()
+    {
+        return array_filter(array_merge(parent::context(), [
+            'request_id' => request()?->attributes->get('request_id'),
+        ]));
+    }
+
     public function render($request, Throwable $e)
     {
         if ($e instanceof HttpResponseException) {
@@ -149,6 +159,7 @@ class Handler extends ExceptionHandler
                 'success' => false,
                 'message' => 'Something went wrong on our end. Please try again in a moment.',
                 'data' => null,
+                'request_id' => $request->attributes->get('request_id'),
             ], 500);
         }
 

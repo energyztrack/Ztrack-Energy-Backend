@@ -21,6 +21,11 @@ class ProjectKycDocument extends Model
         'vendor_customer_agreement_pdf_r2_url',
         'installation_site_image_r2_url',
         'consumer_signature_image_r2_url',
+        'state_subsidy_security_cheque_r2_url',
+        'central_subsidy_security_cheque_r2_url',
+        'security_cheque_number',
+        'aadhaar_number',
+        'pan_number',
         'documentator_compiled_pdf_r2_url',
         'notary_document_pdf_r2_url',
         'latitude',
@@ -35,6 +40,9 @@ class ProjectKycDocument extends Model
     ];
 
     protected $casts = [
+        'aadhaar_number' => 'encrypted',
+        'pan_number' => 'encrypted',
+        'security_cheque_number' => 'encrypted',
         'latitude' => 'decimal:8',
         'longitude' => 'decimal:8',
         'stamped_at' => 'datetime',

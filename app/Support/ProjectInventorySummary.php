@@ -15,16 +15,54 @@ class ProjectInventorySummary
 
     public static function summarize(int $projectId): array
     {
-        $transactions = InventoryTransaction::with([
+        return self::summarizeMany([$projectId])[$projectId] ?? self::emptySummary();
+    }
+
+    /**
+     * Batch-load inventory summaries for multiple projects in one SQL query to avoid N+1 loops.
+     *
+     * @param  array<int|string>  $projectIds
+     * @return array<int, array>
+     */
+    public static function summarizeMany(array $projectIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $projectIds), static fn (int $id) => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $groupedTransactions = InventoryTransaction::with([
             'inventoryItem:id,sku,item_name,category,panel_capacity_wp,make_model,unit,available_quantity',
             'user:id,custom_id,name,sub_role',
         ])
-            ->where('project_id', $projectId)
+            ->whereIn('project_id', $ids)
             ->whereIn('transaction_type', self::BATCH_TYPES)
             ->where('remarks', 'like', '[INVENTORY_BATCH%')
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->groupBy('project_id');
 
+        $out = [];
+        foreach ($ids as $projectId) {
+            $out[$projectId] = self::summarizeTransactions($groupedTransactions->get($projectId) ?? collect());
+        }
+
+        return $out;
+    }
+
+    private static function emptySummary(): array
+    {
+        return [
+            'items' => [],
+            'entries' => [],
+            'solar_panel_quantity_taken' => 0,
+            'solar_inverter_quantity_taken' => 0,
+            'data_logger_quantity_taken' => 0,
+        ];
+    }
+
+    private static function summarizeTransactions(iterable $transactions): array
+    {
         $reversedTxIds = [];
         foreach ($transactions as $tx) {
             if (

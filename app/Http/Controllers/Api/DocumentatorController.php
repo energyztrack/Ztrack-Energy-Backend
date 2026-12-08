@@ -5,13 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\DocumentatorProjectResource;
 use App\Http\Resources\ProjectResource;
+use App\Models\ConsumerDetailDiscrepancy;
 use App\Models\Project;
 use App\Models\ProjectKycDocument;
 use App\Models\ProjectUpdate;
+use App\Models\Quotation;
+use App\Models\SiteAssessmentForm;
 use App\Services\AuditLogService;
 use App\Services\PdfDocumentService;
 use App\Services\ProjectWorkflowService;
 use App\Services\R2MediaService;
+use App\Support\DocumentFilenameHelper;
 use App\Support\EditPermissions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -40,26 +44,30 @@ class DocumentatorController extends Controller
             'current_stage', 'active_team', 'status', 'installation_completed_at',
             'installer_checklist_verified_at', 'installer_checklist_verified_by',
             'installer_checklist_items_json', 'wiring_video_r2_url', 'wiring_video_lat',
-            'wiring_video_lng', 'wiring_video_captured_at', 'created_at', 'updated_at',
+            'wiring_video_lng', 'wiring_video_captured_at', 'wiring_video_watermark_text', 'created_at', 'updated_at',
         ])->with([
             'lead:id,reference_no,consumer_name,phone,ca_number,email,address,pincode,state,capacity_kw,panel_capacity_wp,connection_type,payment_mode',
             'lead.latestSiteVisit:site_visits.id,site_visits.lead_id,site_visits.executive_selfie_r2_url,site_visits.location_map_url,site_visits.stamped_at,site_visits.visited_at',
+            'quotations:id,lead_id,project_id,quote_number,capacity_kw,net_payable,pdf_r2_url',
             'siteAssessmentForm:id,lead_id,project_id,ca_number,dev_done_by_sign_url,assessment_pdf_r2_url,location_map_url,stamped_at',
-            'kycDocuments:id,lead_id,project_id,aadhaar_front_r2_url,aadhaar_back_r2_url,pan_front_r2_url,cancelled_cheque_image_r2_url,electricity_bill_pdf_r2_url,vendor_customer_agreement_pdf_r2_url,installation_site_image_r2_url,consumer_signature_image_r2_url,documentator_compiled_pdf_r2_url,notary_document_pdf_r2_url,latitude,longitude,location_map_url,stamped_at,artifact_locations_json',
+            'kycDocuments:id,lead_id,project_id,aadhaar_front_r2_url,aadhaar_back_r2_url,pan_front_r2_url,cancelled_cheque_image_r2_url,electricity_bill_pdf_r2_url,vendor_customer_agreement_pdf_r2_url,installation_site_image_r2_url,consumer_signature_image_r2_url,state_subsidy_security_cheque_r2_url,central_subsidy_security_cheque_r2_url,documentator_compiled_pdf_r2_url,notary_document_pdf_r2_url,latitude,longitude,location_map_url,stamped_at,artifact_locations_json',
             'discrepancies:id,lead_id,project_id,mismatched_fields,telesales_data_json,onsite_data_json,discrepancy_pdf_r2_url',
             'equipmentSerials:id,project_id,equipment_type,serial_number,panel_capacity_wp,make_and_type,quantity_used,equipment_photo_r2_url,latitude,longitude,location_map_url,stamped_at,scanned_at',
             'installerProofs:id,project_id,proof_code,photo_r2_url,latitude,longitude,location_map_url,stamped_at,captured_at',
             'installer:id,custom_id,name',
             'documentator:id,custom_id,name',
-            'installerChecklistVerifier:id,custom_id,name',
         ])->latest();
 
         if (!$user->isAdmin()) {
             if ($user->isSupervisor() && $user->sub_role === 'documentator') {
                 $query->where(function ($q) use ($user) {
                     $q->where('documentator_id', $user->id)
-                        ->orWhereNull('documentator_id')
-                        ->orWhere('current_stage', 'documentation');
+                        ->orWhereIn('current_stage', [
+                            'documentation',
+                            'subsidy_processing',
+                            'subsidy_collection',
+                            'closed',
+                        ]);
                 });
             } else {
                 $query->where('documentator_id', $user->id);
@@ -78,6 +86,25 @@ class DocumentatorController extends Controller
             $query->where('current_stage', 'documentation');
         }
 
+        if ($request->filled('status')) {
+            $statusVal = trim((string) $request->input('status'));
+            if ($statusVal === 'pdf_ready') {
+                $query->whereHas('kycDocuments', fn ($kq) => $kq
+                    ->whereNotNull('documentator_compiled_pdf_r2_url')
+                    ->where('documentator_compiled_pdf_r2_url', '!=', ''));
+            } elseif ($statusVal === 'pdf_pending') {
+                $query->whereDoesntHave('kycDocuments', fn ($kq) => $kq
+                    ->whereNotNull('documentator_compiled_pdf_r2_url')
+                    ->where('documentator_compiled_pdf_r2_url', '!=', ''));
+            } elseif (in_array($statusVal, Project::STAGES, true)) {
+                $query->where('current_stage', $statusVal);
+            } elseif (in_array($statusVal, Project::STATUSES, true)) {
+                $query->where('status', $statusVal);
+            }
+        }
+
+        $query->filterByQueueParams($request);
+
         $projects = $query->paginate($this->resolvePerPage($request))->withQueryString();
         $projects->getCollection()->transform(fn (Project $p) => (new DocumentatorProjectResource($p))->toArray($request));
 
@@ -95,6 +122,7 @@ class DocumentatorController extends Controller
     {
         $project = Project::with([
             'lead.latestSiteVisit',
+            'quotations',
             'siteAssessmentForm',
             'kycDocuments',
             'discrepancies',
@@ -106,11 +134,25 @@ class DocumentatorController extends Controller
         ])->findOrFail($id);
 
         $this->authorizeDocumentator($request->user(), $project);
+        $this->hydrateLeadFallbackRelations($project);
+
+        AuditLogService::recordKycAccess(
+            $request->user(),
+            $project->id,
+            $project->kycDocuments?->id,
+            'documentator.projects.show',
+            ['project_code' => $project->project_code]
+        );
 
         return $this->apiSuccess([
             'project' => (new DocumentatorProjectResource($project))->toArray($request),
             'edit_permissions' => EditPermissions::forProject($request->user(), $project),
         ], 'Documentator project details fetched.');
+    }
+
+    public function show(Request $request, int $id)
+    {
+        return $this->showProject($request, $id);
     }
 
     /**
@@ -131,21 +173,25 @@ class DocumentatorController extends Controller
         ]);
 
         $compiledFile = $request->file('documentator_compiled_pdf') ?? $request->file('compiled_pdf');
-        $baseName = Str::slug(pathinfo($compiledFile->getClientOriginalName(), PATHINFO_FILENAME));
-        $safeFilename = ($baseName !== '' ? $baseName : 'compliance_packet') . '_' . Str::random(5) . '.pdf';
-        $exactPath = "projects/{$project->id}/documents/compiled/{$project->project_code}_{$safeFilename}";
+        $cleanFilename = DocumentFilenameHelper::compliancePacket($project->project_code, $project->lead?->consumer_name);
+        $exactPath = "projects/{$project->id}/documents/compiled/" . Str::random(8) . "/{$cleanFilename}";
 
-        $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled", $exactPath);
+        $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled", $exactPath, $cleanFilename);
 
         $notaryFile = $request->file('notary_document_pdf') ?? $request->file('notary_pdf');
         $notaryStored = null;
         if ($notaryFile) {
-            $notaryStored = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary", null, null, null, $project->lead);
+            $notaryFilename = DocumentFilenameHelper::notaryDocument(
+                $project->project_code,
+                $project->lead?->consumer_name,
+                $notaryFile->getClientOriginalExtension() ?: 'pdf'
+            );
+            $notaryStored = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary", null, null, null, $project->lead, null, $notaryFilename);
         }
-        $notaryUrl = $notaryStored['url'] ?? null;
+        $notaryPath = $notaryStored['path'] ?? null;
 
         try {
-            $kyc = DB::transaction(function () use ($project, $compiledStored, $notaryUrl, $validated, $request) {
+            $kyc = DB::transaction(function () use ($project, $compiledStored, $notaryPath, $validated, $request) {
                 $locked = Project::where('id', $project->id)->lockForUpdate()->firstOrFail();
 
                 $kyc = ProjectKycDocument::firstOrCreate(
@@ -155,10 +201,10 @@ class DocumentatorController extends Controller
 
                 $kycUpdate = [
                     'project_id' => $kyc->project_id ?? $locked->id,
-                    'documentator_compiled_pdf_r2_url' => $compiledStored['url'],
+                    'documentator_compiled_pdf_r2_url' => $compiledStored['path'],
                 ];
-                if ($notaryUrl !== null) {
-                    $kycUpdate['notary_document_pdf_r2_url'] = $notaryUrl;
+                if ($notaryPath !== null) {
+                    $kycUpdate['notary_document_pdf_r2_url'] = $notaryPath;
                 }
                 $kyc->update($kycUpdate);
 
@@ -175,8 +221,8 @@ class DocumentatorController extends Controller
 
                 AuditLogService::record($request->user(), 'UPLOADED_DOCUMENTATOR_PDF', 'project_kyc_documents', $kyc->id, [
                     'project_id' => $locked->id,
-                    'compiled_pdf_r2_url' => $compiledStored['url'],
-                    'notary_pdf_r2_url' => $notaryUrl,
+                    'compiled_pdf_r2_key' => $compiledStored['path'],
+                    'notary_pdf_r2_key' => $notaryPath,
                 ]);
 
                 return $kyc->fresh();
@@ -191,6 +237,7 @@ class DocumentatorController extends Controller
 
         $freshProject = Project::with([
             'lead.latestSiteVisit',
+            'quotations',
             'siteAssessmentForm',
             'kycDocuments',
             'discrepancies',
@@ -198,13 +245,16 @@ class DocumentatorController extends Controller
             'installerProofs',
             'installer:id,custom_id,name',
             'documentator:id,custom_id,name',
+            'installerChecklistVerifier:id,custom_id,name',
         ])->findOrFail($project->id);
+        $this->hydrateLeadFallbackRelations($freshProject);
 
         return $this->apiSuccess([
-            'documentator_compiled_pdf_r2_url' => $kyc->documentator_compiled_pdf_r2_url,
-            'documentator_compiled_pdf_filename' => basename((string) parse_url($kyc->documentator_compiled_pdf_r2_url, PHP_URL_PATH)),
+            'documentator_compiled_pdf_r2_url' => $this->r2->getSignedUrl($kyc->documentator_compiled_pdf_r2_url),
+            'documentator_compiled_pdf_filename' => $cleanFilename,
+            'download_filename' => $cleanFilename,
             'compiled_download_url' => $this->r2->signedDownloadUrl('documentator_compiled', $kyc->id),
-            'notary_document_pdf_r2_url' => $kyc->notary_document_pdf_r2_url,
+            'notary_document_pdf_r2_url' => $this->r2->getSignedUrl($kyc->notary_document_pdf_r2_url),
             'project' => (new DocumentatorProjectResource($freshProject))->toArray($request),
         ], 'Compliance PDF uploaded & saved. You may now Submit & Forward to Subsidy Team.');
     }
@@ -278,7 +328,7 @@ class DocumentatorController extends Controller
         $updated = $result['project'];
 
         return $this->apiSuccess([
-            'documentator_compiled_pdf_r2_url' => $result['compiled_url'],
+            'documentator_compiled_pdf_r2_url' => $this->r2->getSignedUrl($result['compiled_url']),
             'project' => (new ProjectResource($updated))->toArray($request),
             'current_stage' => $updated->current_stage,
             'active_team' => $updated->active_team,
@@ -303,8 +353,10 @@ class DocumentatorController extends Controller
         ]);
 
         $compiledFile = $request->file('documentator_compiled_pdf') ?? $request->file('compiled_pdf');
+        $cleanFilename = DocumentFilenameHelper::compliancePacket($project->project_code, $project->lead?->consumer_name);
         if ($compiledFile) {
-            $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled");
+            $exactPath = "projects/{$project->id}/documents/compiled/" . Str::random(8) . "/{$cleanFilename}";
+            $compiledStored = $this->r2->uploadRawFile($compiledFile, "projects/{$project->id}/documents/compiled", $exactPath, $cleanFilename);
         } else {
             $compiledStored = $this->pdf->generateDocumentatorCompiledPdf(
                 $project,
@@ -314,24 +366,31 @@ class DocumentatorController extends Controller
         }
 
         $notaryFile = $request->file('notary_document_pdf') ?? $request->file('notary_pdf');
-        $notaryUrl = null;
+        $notaryPath = null;
         if ($notaryFile) {
-            $notaryUrl = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary", null, null, null, $project->lead)['url'];
+            $notaryFilename = DocumentFilenameHelper::notaryDocument(
+                $project->project_code,
+                $project->lead?->consumer_name,
+                $notaryFile->getClientOriginalExtension() ?: 'pdf'
+            );
+            $notaryPath = $this->r2->uploadPhotoOrPdf($notaryFile, "projects/{$project->id}/documents/notary", null, null, null, $project->lead, null, $notaryFilename)['path'];
         }
 
         $updated = $this->workflow->forwardToSubsidyTeam(
             $project,
             $request->user(),
-            $compiledStored['url'],
-            $notaryUrl,
+            $compiledStored['path'],
+            $notaryPath,
             null
         );
 
         Cache::forget('ztrack:admin:overview:v1');
 
         return $this->apiSuccess([
-            'documentator_compiled_pdf_r2_url' => $compiledStored['url'],
-            'notary_document_pdf_r2_url' => $notaryUrl,
+            'documentator_compiled_pdf_r2_url' => $this->r2->getSignedUrl($compiledStored['path']),
+            'documentator_compiled_pdf_filename' => $compiledStored['filename'] ?? $cleanFilename,
+            'download_filename' => $compiledStored['filename'] ?? $cleanFilename,
+            'notary_document_pdf_r2_url' => $this->r2->getSignedUrl($notaryPath),
             'project' => (new ProjectResource($updated))->toArray($request),
         ], "Compliance PDF submitted to R2. Project {$updated->project_code} forwarded to Subsidy Team.");
     }
@@ -343,7 +402,10 @@ class DocumentatorController extends Controller
         }
 
         if ($user->isSupervisor() && $user->sub_role === 'documentator') {
-            if ((int) $project->documentator_id === (int) $user->id || !$project->documentator_id || $project->current_stage === 'documentation') {
+            if (
+                (int) $project->documentator_id === (int) $user->id
+                || in_array($project->current_stage, ['documentation', 'subsidy_processing', 'subsidy_collection', 'closed'], true)
+            ) {
                 return;
             }
             abort(403, 'This project is not in your department stage or assigned to you.');
@@ -351,6 +413,37 @@ class DocumentatorController extends Controller
 
         if (!$project->documentator_id || (int) $project->documentator_id !== (int) $user->id) {
             abort(403, 'This project is not assigned to you.');
+        }
+    }
+
+    private function hydrateLeadFallbackRelations(Project $project): void
+    {
+        if (!$project->lead_id) {
+            return;
+        }
+        if ($project->siteAssessmentForm === null) {
+            $assessment = SiteAssessmentForm::where('lead_id', $project->lead_id)->first();
+            if ($assessment) {
+                $project->setRelation('siteAssessmentForm', $assessment);
+            }
+        }
+        if ($project->kycDocuments === null) {
+            $kyc = ProjectKycDocument::where('lead_id', $project->lead_id)->first();
+            if ($kyc) {
+                $project->setRelation('kycDocuments', $kyc);
+            }
+        }
+        if ($project->discrepancies->isEmpty()) {
+            $discrepancies = ConsumerDetailDiscrepancy::where('lead_id', $project->lead_id)->latest()->get();
+            if ($discrepancies->isNotEmpty()) {
+                $project->setRelation('discrepancies', $discrepancies);
+            }
+        }
+        if ($project->quotations->isEmpty()) {
+            $quotes = Quotation::where('lead_id', $project->lead_id)->latest()->get();
+            if ($quotes->isNotEmpty()) {
+                $project->setRelation('quotations', $quotes);
+            }
         }
     }
 }

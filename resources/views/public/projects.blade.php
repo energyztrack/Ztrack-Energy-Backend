@@ -6,7 +6,7 @@
 
 @section('content')
     <div x-data="ztrackProjectsFilter()">
-        <!-- Page Hero -->
+        {{-- Page Hero --}}
         <section class="bg-[#FAF9F6] border-b border-[#E5E7EB] py-14 lg:py-16">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
@@ -22,7 +22,7 @@
                         </p>
                     </div>
 
-                    <!-- Filter Tabs -->
+                    {{-- Filter Tabs --}}
                     <div class="flex flex-wrap gap-2" role="tablist" aria-label="Filter solar projects by category">
                         <template x-for="cat in categories" :key="cat.id">
                             <button type="button"
@@ -38,7 +38,7 @@
             </div>
         </section>
 
-        <!-- Case Studies Grid -->
+        {{-- Case Studies Grid --}}
         <section class="bg-white py-16 lg:py-20">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                 @php
@@ -125,13 +125,15 @@
                                  class="rounded-2xl border border-[#E5E7EB] bg-white overflow-hidden shadow-sm flex flex-col justify-between">
                             <div>
                                 <div class="relative">
-                                    <img src="{{ asset($project['image']) }}"
-                                         alt="{{ $project['title'] }}"
-                                         width="1280"
-                                         height="720"
-                                         loading="lazy"
-                                         decoding="async"
-                                         class="w-full h-52 object-cover">
+                                    @include('public.partials.picture', [
+                                        'src' => $project['image'],
+                                        'alt' => $project['title'] . ' solar installation by Ztrack Energy',
+                                        'width' => 1280,
+                                        'height' => 720,
+                                        'loading' => 'lazy',
+                                        'decoding' => 'async',
+                                        'class' => 'w-full h-52 object-cover',
+                                    ])
                                     <span class="absolute top-3 left-3 px-3 py-1 rounded-full bg-white/95 border border-[#E5E7EB] text-[#064E3B] text-[11px] font-bold shadow-sm">
                                         {{ $project['categoryLabel'] }}
                                     </span>
@@ -177,7 +179,7 @@
             </div>
         </section>
 
-        <!-- Bottom CTA Band -->
+        {{-- Bottom CTA Band --}}
         <section class="bg-[#ECFDF5] border-t border-[#D1FAE5] py-14">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
                 <div>

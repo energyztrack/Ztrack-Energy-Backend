@@ -157,10 +157,16 @@ class WebPortalTest extends TestCase
         $response->assertSee('Edit Details');
 
         $html = $response->getContent();
-        $this->assertStringContainsString('<main class="flex-1 p-4 sm:p-6 overflow-y-auto">', $html);
-        $this->assertStringContainsString('async api(url, options = {})', $html);
-        $this->assertStringContainsString("'X-CSRF-TOKEN': csrfToken", $html);
+        $this->assertStringContainsString('<main class="flex-1 min-w-0 p-4 sm:p-6">', $html);
+        $this->assertStringContainsString('data-portal-config=', $html);
+        $this->assertStringContainsString('x-data="ztrackPortal()"', $html);
+        $this->assertStringContainsString('/build/assets/portal-', $html);
         $this->assertStringContainsString('directLeadModal.error', $html);
+
+        $portalJs = file_get_contents(resource_path('js/portal.js'));
+        $this->assertIsString($portalJs);
+        $this->assertStringContainsString('async api(url, options = {})', $portalJs);
+        $this->assertStringContainsString("'X-CSRF-TOKEN': csrfToken", $portalJs);
 
         $mainStart = strpos($html, '<main ');
         $mainEnd = strpos($html, '</main>');
@@ -175,6 +181,7 @@ class WebPortalTest extends TestCase
             'quoteModal.open',
             'tsDetailModal.open',
             'tsFollowUpModal.open',
+            'tsExcelModal.open',
             'resupplyModal.open',
             'assignProjectModal.open',
             'editEmpModal.open',
@@ -396,5 +403,155 @@ class WebPortalTest extends TestCase
             'Accept' => 'application/json',
             'Authorization' => 'Bearer ' . $mobileToken,
         ])->get($signedQuoteUrl)->assertStatus(401);
+    }
+
+    public function test_sidebar_renders_live_queue_counts_and_independent_scroll_layout(): void
+    {
+        $admin = User::where('email', 'admin@ztrackenergy.com')->firstOrFail();
+        $teleSalesA = User::where('email', 'telesales@ztrackenergy.com')->firstOrFail();
+        $teleSalesB = User::create([
+            'custom_id' => 'ZTE-TS-B',
+            'name' => 'Tele Sales B',
+            'email' => 'telesales.b@ztrackenergy.com',
+            'phone' => '9800000101',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => false,
+            'is_active' => true,
+        ]);
+        $teleSupervisor = User::create([
+            'custom_id' => 'ZTE-TS-SUP',
+            'name' => 'Tele Sales Supervisor',
+            'email' => 'telesales.sup@ztrackenergy.com',
+            'phone' => '9800000102',
+            'password' => bcrypt('Ztrack@123'),
+            'role' => 'employee',
+            'sub_role' => 'tele_sales',
+            'is_supervisor' => true,
+            'is_active' => true,
+        ]);
+        $salesExec = User::where('email', 'sales@ztrackenergy.com')->firstOrFail();
+
+        $leadWeb = Lead::create([
+            'reference_no' => 'ZT-SB-WEB1',
+            'consumer_name' => 'Web Pool Consumer',
+            'phone' => '9811110001',
+            'address' => 'Sector 18, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'source' => 'website_form',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => null,
+        ]);
+        $leadTsA = Lead::create([
+            'reference_no' => 'ZT-SB-TSA1',
+            'consumer_name' => 'TS A Consumer',
+            'phone' => '9811110002',
+            'address' => 'Sector 19, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'source' => 'tele_sales_call',
+            'current_stage' => 'lead',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => $teleSalesA->id,
+        ]);
+        $leadTsB = Lead::create([
+            'reference_no' => 'ZT-SB-TSB1',
+            'consumer_name' => 'TS B FollowUp Consumer',
+            'phone' => '9811110003',
+            'address' => 'Sector 20, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'source' => 'tele_sales_call',
+            'current_stage' => 'follow_up',
+            'active_team' => 'tele_sales',
+            'tele_sales_id' => $teleSalesB->id,
+        ]);
+        $leadSe = Lead::create([
+            'reference_no' => 'ZT-SB-SE1',
+            'consumer_name' => 'SE Visit Consumer',
+            'phone' => '9811110004',
+            'address' => 'Sector 21, Noida',
+            'pincode' => '201301',
+            'capacity_kw' => 3.0,
+            'connection_type' => 'residential',
+            'source' => 'tele_sales_call',
+            'current_stage' => 'visit_assigned',
+            'active_team' => 'sales_executive',
+            'tele_sales_id' => $teleSalesA->id,
+            'sales_executive_id' => $salesExec->id,
+        ]);
+
+        Project::create([
+            'project_code' => 'ZT-PRJ-SB1',
+            'lead_id' => $leadWeb->id,
+            'current_stage' => 'manager_review',
+            'active_team' => 'manager',
+            'status' => 'upcoming',
+        ]);
+        Project::create([
+            'project_code' => 'ZT-PRJ-SB2',
+            'lead_id' => $leadTsA->id,
+            'current_stage' => 'documentation',
+            'active_team' => 'documentator',
+            'status' => 'undergoing',
+        ]);
+        Project::create([
+            'project_code' => 'ZT-PRJ-SB3',
+            'lead_id' => $leadTsB->id,
+            'current_stage' => 'subsidy_processing',
+            'active_team' => 'subsidy_team',
+            'status' => 'undergoing',
+        ]);
+        Project::create([
+            'project_code' => 'ZT-PRJ-SB4',
+            'lead_id' => $leadSe->id,
+            'current_stage' => 'subsidy_collection',
+            'active_team' => 'collection_team',
+            'status' => 'undergoing',
+        ]);
+
+        $this->actingAs($admin);
+        $adminHtml = $this->get('/admin/dashboard')->assertOk()->getContent();
+
+        $this->assertStringContainsString('md:sticky md:top-0 md:h-screen overflow-y-auto overscroll-contain', $adminHtml);
+        $this->assertStringContainsString('h-full w-72', $adminHtml);
+        $this->assertStringContainsString('overflow-x-clip', $adminHtml);
+        $this->assertStringContainsString('x-text="docCounts.active">1</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="subsidyCounts.active">2</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="collectionCounts.active">1</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="managerCounts.pending">1</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="adminWebsiteCounts.unclaimed">1</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="tsCounts.current">2</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="tsCounts.follow_up">1</span>', $adminHtml);
+        $this->assertStringContainsString('x-text="seCounts.assigned">1</span>', $adminHtml);
+
+        $overview = $this->getJson('/api/admin/overview')->assertOk();
+        $this->assertSame(1, $overview->json('data.sidebar_counts.docCounts.active'));
+        $this->assertSame(2, $overview->json('data.sidebar_counts.subsidyCounts.active'));
+        $this->assertSame(1, $overview->json('data.sidebar_counts.collectionCounts.active'));
+        $this->assertSame(1, $overview->json('data.sidebar_counts.managerCounts.pending'));
+
+        // Individual Tele-Sales member only sees their own scoped lead counts (1 current, 0 follow_up)
+        $this->app['auth']->forgetGuards();
+        $this->flushSession();
+        $this->actingAs($teleSalesA);
+        $tsMemberHtml = $this->get('/telesales/dashboard')->assertOk()->getContent();
+        $this->assertStringContainsString('x-text="tsCounts.current">1</span>', $tsMemberHtml);
+        $this->assertStringContainsString('x-text="tsCounts.follow_up">0</span>', $tsMemberHtml);
+
+        // Tele-Sales Supervisor sees full department counts + unclaimed website leads
+        $this->app['auth']->forgetGuards();
+        $this->flushSession();
+        $this->actingAs($teleSupervisor);
+        $tsSupHtml = $this->get('/telesales/dashboard')->assertOk()->getContent();
+        $this->assertStringContainsString('x-text="tsWebsiteCounts.unclaimed">1</span>', $tsSupHtml);
+        $this->assertStringContainsString('x-text="tsCounts.current">2</span>', $tsSupHtml);
+        $this->assertStringContainsString('x-text="tsCounts.follow_up">1</span>', $tsSupHtml);
     }
 }

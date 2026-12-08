@@ -46,9 +46,12 @@ return [
     |
     */
 
-    'expiration' => env('SANCTUM_TOKEN_EXPIRATION') !== null && env('SANCTUM_TOKEN_EXPIRATION') !== ''
-        ? (int) env('SANCTUM_TOKEN_EXPIRATION')
-        : null,
+    // 7-day bearer token lifetime (rotate via POST /api/auth/refresh). Set SANCTUM_TOKEN_EXPIRATION=0 to disable.
+    'expiration' => (static function () {
+        $minutes = env('SANCTUM_TOKEN_EXPIRATION');
+
+        return ($minutes === null || $minutes === '') ? 10080 : (((int) $minutes) ?: null);
+    })(),
 
     /*
     |--------------------------------------------------------------------------
