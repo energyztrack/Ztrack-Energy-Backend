@@ -165,10 +165,10 @@ class DocumentatorController extends Controller
         $this->authorizeDocumentator($request->user(), $project);
 
         $validated = $request->validate([
-            'documentator_compiled_pdf' => 'required_without:compiled_pdf|file|mimes:pdf|max:20480',
-            'compiled_pdf' => 'required_without:documentator_compiled_pdf|file|mimes:pdf|max:20480',
-            'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
-            'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'documentator_compiled_pdf' => 'required_without:compiled_pdf|file|mimes:pdf|max:25600',
+            'compiled_pdf' => 'required_without:documentator_compiled_pdf|file|mimes:pdf|max:25600',
+            'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:25600',
+            'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:25600',
             'remarks' => 'nullable|string|max:1000',
         ]);
 
@@ -252,6 +252,7 @@ class DocumentatorController extends Controller
         return $this->apiSuccess([
             'documentator_compiled_pdf_r2_url' => $this->r2->getSignedUrl($kyc->documentator_compiled_pdf_r2_url),
             'documentator_compiled_pdf_filename' => $cleanFilename,
+            'documentator_compiled_pdf_size_kb' => $compiledStored['size_kb'] ?? null,
             'download_filename' => $cleanFilename,
             'compiled_download_url' => $this->r2->signedDownloadUrl('documentator_compiled', $kyc->id),
             'notary_document_pdf_r2_url' => $this->r2->getSignedUrl($kyc->notary_document_pdf_r2_url),
@@ -345,10 +346,10 @@ class DocumentatorController extends Controller
         $this->authorizeDocumentator($request->user(), $project);
 
         $validated = $request->validate([
-            'compiled_pdf' => 'nullable|file|mimes:pdf|max:20480',
-            'documentator_compiled_pdf' => 'nullable|file|mimes:pdf|max:20480',
-            'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
-            'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:15360',
+            'compiled_pdf' => 'nullable|file|mimes:pdf|max:25600',
+            'documentator_compiled_pdf' => 'nullable|file|mimes:pdf|max:25600',
+            'notary_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:25600',
+            'notary_document_pdf' => 'nullable|file|mimes:pdf,jpeg,jpg,png|max:25600',
             'remarks' => 'nullable|string|max:1000',
         ]);
 

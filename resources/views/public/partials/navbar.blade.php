@@ -50,6 +50,10 @@
                class="px-3.5 py-2 rounded-full text-sm font-medium transition {{ request()->routeIs('public.faq') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
                 FAQ
             </a>
+            <a href="{{ route('public.complaints') }}"
+               class="px-3.5 py-2 rounded-full text-sm font-medium transition whitespace-nowrap {{ request()->routeIs('public.complaints') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#475569] hover:text-[#065F46] hover:bg-[#ECFDF5]' }}">
+                Customer Support / Complaint
+            </a>
         </nav>
 
         {{-- Right CTA & Subtle Staff Login --}}
@@ -105,6 +109,7 @@
             <a href="{{ route('public.services') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.services') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Services</a>
             <a href="{{ route('public.projects') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.projects') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Projects</a>
             <a href="{{ route('public.faq') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.faq') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">FAQ</a>
+            <a href="{{ route('public.complaints') }}" @click="mobileOpen = false" class="block px-3.5 py-2.5 rounded-xl text-sm font-medium {{ request()->routeIs('public.complaints') ? 'bg-[#ECFDF5] text-[#065F46] font-semibold' : 'text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#065F46]' }}">Customer Support / Complaint</a>
 
             <div class="pt-3 mt-3 border-t border-[#E2E8F0] grid grid-cols-3 gap-2 text-center">
                 <a href="{{ route('public.location.sambhal') }}" @click="mobileOpen = false" class="px-2 py-2 rounded-xl bg-[#FAF9F6] border border-[#E2E8F0] text-xs font-medium text-[#475569]">Sambhal EPC</a>

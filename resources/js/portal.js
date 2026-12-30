@@ -25,9 +25,9 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
     const resolvedUserRole = userRole || role;
     const portalSections = new Set([
         'admin_kpis', 'admin_employees', 'admin_inventory', 'admin_leads', 'admin_website_data', 'admin_projects',
-        'admin_quotations', 'admin_kyc', 'admin_subsidies', 'admin_audit', 'admin_forms',
+        'admin_quotations', 'admin_kyc', 'admin_subsidies', 'admin_complaints', 'admin_audit', 'admin_forms',
         'telesales_website_data', 'telesales_leads', 'telesales_followups', 'sales_visits', 'sales_followups',
-        'manager_projects', 'doc_incoming', 'subsidy_queue', 'collection_queue', 'installer_notice'
+        'manager_projects', 'manager_complaints', 'doc_incoming', 'subsidy_queue', 'collection_queue', 'installer_notice'
     ]);
     const roleFallbackTab = {
         super_admin: 'admin_kpis',
@@ -73,7 +73,10 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
         occupancy: { sales_executives: [], installers: [], date: '' },
         employees: [],
         empForm: { name: '', email: '', phone: '', password: '', role: 'employee', sub_role: 'sales_executive', is_supervisor: false, pincodes_csv: '201301,110001', max_daily_visits: 5, pin_code: '' },
-        editEmpModal: { open: false, saving: false, id: null, name: '', email: '', phone: '', password: '', role: 'employee', sub_role: 'sales_executive', is_supervisor: false, is_active: true, pincodes_csv: '', max_daily_visits: 5, pin_code: '', clear_pin: false },
+        empFormSaving: false,
+        empFormError: '',
+        empFormErrors: {},
+        editEmpModal: { open: false, saving: false, error: '', errors: {}, id: null, name: '', email: '', phone: '', password: '', role: 'employee', sub_role: 'sales_executive', is_supervisor: false, is_active: true, pincodes_csv: '', max_daily_visits: 5, pin_code: '', clear_pin: false },
         inventory: [],
         lowStockAlerts: [],
         invTransactions: [],
@@ -118,6 +121,7 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
             seVisits: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             seFollowUps: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             managerProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
+            complaints: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             docProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             subProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
             collectionProjects: { current_page: 1, last_page: 1, total: 0, per_page: 25, queryParams: {} },
@@ -170,6 +174,12 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
         managerTab: 'pending',
         managerFilters: { search: '', pincode: '' },
         managerCounts: { pending: 0, ongoing: 0, dispatched: 0, all: 0, ...(initialCounts.managerCounts || {}) },
+        complaintCounts: { open: 0, active: 0, all: 0, ...(initialCounts.complaintCounts || {}) },
+        complaints: [],
+        complaintFilters: { status: '', search: '' },
+        complaintEdits: {},
+        complaintInstallerSelections: {},
+        complaintBusyId: '',
         managerProjects: [],
         managerDetailPage: { active: false, loading: false, issuing: false, dispatching: false, data: null },
         managerInventoryRows: [{ inventory_item_id: '', quantity_used: 1 }],
@@ -228,6 +238,7 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
             if (counts.tsCounts) this.tsCounts = { ...this.tsCounts, ...counts.tsCounts };
             if (counts.seCounts) this.seCounts = { ...this.seCounts, ...counts.seCounts };
             if (counts.managerCounts) this.managerCounts = { ...this.managerCounts, ...counts.managerCounts };
+            if (counts.complaintCounts) this.complaintCounts = { ...this.complaintCounts, ...counts.complaintCounts };
             if (counts.docCounts) this.docCounts = { ...this.docCounts, ...counts.docCounts };
             if (counts.subsidyCounts) this.subsidyCounts = { ...this.subsidyCounts, ...counts.subsidyCounts };
             if (counts.collectionCounts) this.collectionCounts = { ...this.collectionCounts, ...counts.collectionCounts };
@@ -1091,10 +1102,10 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
                 admin_kpis: 'admin', admin_employees: 'admin', admin_inventory: 'admin',
                 admin_leads: 'admin', admin_website_data: 'admin', admin_projects: 'admin',
                 admin_quotations: 'admin', admin_kyc: 'admin', admin_subsidies: 'admin',
-                admin_audit: 'admin', admin_forms: 'admin',
+                admin_complaints: 'manager', admin_audit: 'admin', admin_forms: 'admin',
                 telesales_website_data: 'telesales', telesales_leads: 'telesales', telesales_followups: 'telesales',
                 sales_visits: 'sales_exec', sales_followups: 'sales_exec',
-                manager_projects: 'manager',
+                manager_projects: 'manager', manager_complaints: 'manager',
                 doc_incoming: 'operations', subsidy_queue: 'operations', collection_queue: 'operations',
             };
             const section = sectionMap[nextTab];
@@ -1193,6 +1204,7 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
                 admin_quotations: () => this.loadQuotations(initialPage),
                 admin_kyc: () => this.loadKycVault(initialPage),
                 admin_subsidies: () => this.loadAdminSubsidies(initialPage),
+                admin_complaints: () => this.loadComplaints(initialPage),
                 admin_audit: () => this.loadAuditLogs(initialPage),
                 admin_forms: () => this.loadFormDefinitions(),
                 telesales_website_data: () => this.loadTsWebsiteData(initialPage),
@@ -1201,6 +1213,7 @@ Alpine.data('ztrackPortal', (overrideConfig = null) => {
                 sales_visits: () => this.loadSalesVisits(initialPage),
                 sales_followups: () => this.loadSalesFollowUps(initialPage),
                 manager_projects: () => this.loadManagerProjects(initialPage),
+                manager_complaints: () => this.loadComplaints(initialPage),
                 doc_incoming: () => this.loadDocProjects(initialPage),
                 subsidy_queue: () => this.loadSubProjects(initialPage),
                 collection_queue: () => this.loadCollectionProjects(initialPage),

@@ -537,6 +537,170 @@ Alpine.data('ztrackMapEmbed', () => ({
     },
 }));
 
+Alpine.data('ztrackComplaintPage', () => ({
+    submitting: false,
+    tracking: false,
+    formError: '',
+    trackError: '',
+    attachmentFile: null,
+    attachmentLabel: '',
+    submittedTicket: null,
+    trackQuery: '',
+    trackedTickets: [],
+    form: {
+        consumer_name: '',
+        phone: '',
+        ca_number: '',
+        address: '',
+        pincode: '',
+        category: 'generation_issue',
+        description: '',
+        dpdp_consent: false,
+    },
+
+    onFileChange(event) {
+        const file = event.target?.files?.[0] || null;
+        this.formError = '';
+        if (!file) {
+            this.attachmentFile = null;
+            this.attachmentLabel = '';
+            return;
+        }
+        if (file.size > 15 * 1024 * 1024) {
+            this.formError = 'Attachment must be 15 MB or smaller.';
+            event.target.value = '';
+            this.attachmentFile = null;
+            this.attachmentLabel = '';
+            return;
+        }
+        this.attachmentFile = file;
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+        this.attachmentLabel = `Attached: ${file.name} (${sizeMb} MB)`;
+    },
+
+    async submitComplaint() {
+        this.formError = '';
+        const cleanPhone = normalizeIndianPhone(this.form.phone);
+        const cleanPin = String(this.form.pincode || '').replace(/\D/g, '').slice(0, 6);
+
+        if (String(this.form.consumer_name || '').trim().length < 2) {
+            this.formError = 'Please enter your full name.';
+            return;
+        }
+        if (!/^[0-9]{10,15}$/.test(cleanPhone)) {
+            this.formError = 'Please enter a valid 10-digit mobile number.';
+            return;
+        }
+        if (!/^[0-9]{6}$/.test(cleanPin)) {
+            this.formError = 'Please enter a valid 6-digit pincode.';
+            return;
+        }
+        if (String(this.form.address || '').trim().length < 4) {
+            this.formError = 'Please enter your site address.';
+            return;
+        }
+        if (String(this.form.description || '').trim().length < 10) {
+            this.formError = 'Please describe your complaint in at least 10 characters.';
+            return;
+        }
+        if (!this.form.dpdp_consent) {
+            this.formError = 'Please agree to the privacy consent checkbox before submitting.';
+            return;
+        }
+
+        const fd = new FormData();
+        fd.append('consumer_name', String(this.form.consumer_name).trim());
+        fd.append('phone', cleanPhone);
+        if (String(this.form.ca_number || '').trim()) {
+            fd.append('ca_number', String(this.form.ca_number).trim());
+        }
+        fd.append('address', String(this.form.address).trim());
+        fd.append('pincode', cleanPin);
+        fd.append('category', this.form.category);
+        fd.append('description', String(this.form.description).trim());
+        fd.append('dpdp_consent', '1');
+        if (this.attachmentFile) {
+            fd.append('attachment', this.attachmentFile);
+        }
+
+        this.submitting = true;
+        try {
+            const res = await fetch('/api/public/complaints', {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                body: fd,
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json.status === false) {
+                this.formError = sanitizeInquiryError(res.status, json);
+                return;
+            }
+            const data = json.data || json;
+            this.submittedTicket = data.complaint || {
+                complaint_code: data.complaint_code,
+                consumer_name: this.form.consumer_name,
+                category_label: this.form.category,
+                status_label: 'Open',
+            };
+        } catch (_) {
+            this.formError = sanitizeInquiryError(0);
+        } finally {
+            this.submitting = false;
+        }
+    },
+
+    async trackByCode(code) {
+        this.trackQuery = code || '';
+        await this.trackComplaint();
+    },
+
+    async trackComplaint() {
+        this.trackError = '';
+        const q = String(this.trackQuery || '').trim();
+        if (!q) {
+            this.trackError = 'Enter a Complaint Ticket ID or Mobile Number.';
+            return;
+        }
+        this.tracking = true;
+        try {
+            const res = await fetch(`/api/public/complaints/track?query=${encodeURIComponent(q)}`, {
+                headers: { Accept: 'application/json' },
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json.status === false) {
+                this.trackedTickets = [];
+                this.trackError = json.message || 'No matching complaint ticket found.';
+                return;
+            }
+            this.trackedTickets = json.data?.complaints || [];
+        } catch (_) {
+            this.trackError = sanitizeInquiryError(0);
+        } finally {
+            this.tracking = false;
+        }
+    },
+
+    resetForm() {
+        this.submittedTicket = null;
+        this.formError = '';
+        this.attachmentFile = null;
+        this.attachmentLabel = '';
+        if (this.$refs.attachmentInput) {
+            this.$refs.attachmentInput.value = '';
+        }
+        this.form = {
+            consumer_name: '',
+            phone: '',
+            ca_number: '',
+            address: '',
+            pincode: '',
+            category: 'generation_issue',
+            description: '',
+            dpdp_consent: false,
+        };
+    },
+}));
+
 Alpine.start();
 if (getCookieConsent() === 'all') {
     import('./portal/rum.js').then(m => m.scheduleWebVitalsRum()).catch(() => {});

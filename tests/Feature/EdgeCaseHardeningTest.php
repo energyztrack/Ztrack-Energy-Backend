@@ -644,7 +644,7 @@ class EdgeCaseHardeningTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors('photo');
 
-        // 4. Documentator invalid MIME and oversized PDF (> 20480 KB) rejected cleanly with 422
+        // 4. Documentator invalid MIME and oversized PDF (> 25600 KB) rejected cleanly with 422
         Sanctum::actingAs($documentator);
         $this->post("/api/documentator/projects/{$project->id}/upload-pdf", [
             'documentator_compiled_pdf' => UploadedFile::fake()->create('not_a_pdf.txt', 50, 'text/plain'),
@@ -653,7 +653,7 @@ class EdgeCaseHardeningTest extends TestCase
             ->assertJsonValidationErrors('documentator_compiled_pdf');
 
         $this->post("/api/documentator/projects/{$project->id}/upload-pdf", [
-            'documentator_compiled_pdf' => UploadedFile::fake()->create('oversized.pdf', 21000, 'application/pdf'),
+            'documentator_compiled_pdf' => UploadedFile::fake()->create('oversized.pdf', 26000, 'application/pdf'),
         ], ['Accept' => 'application/json'])
             ->assertStatus(422)
             ->assertJsonValidationErrors('documentator_compiled_pdf');

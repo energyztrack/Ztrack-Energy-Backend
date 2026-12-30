@@ -31,9 +31,21 @@ class EmployeeProfile extends Model
 
         static::creating(function (EmployeeProfile $profile) {
             if (empty($profile->employee_code)) {
-                $last = static::orderBy('id', 'desc')->first();
-                $next = $last ? ($last->id + 1) : 1;
-                $profile->employee_code = 'ZEMP-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                $codes = static::where('employee_code', 'like', 'ZEMP-%')->pluck('employee_code');
+                $maxSeq = 0;
+                foreach ($codes as $existingCode) {
+                    if (preg_match('/^ZEMP-(\d+)$/i', (string) $existingCode, $m)) {
+                        $maxSeq = max($maxSeq, (int) $m[1]);
+                    }
+                }
+                $lastId = (int) (static::max('id') ?? 0);
+                $next = max($maxSeq, $lastId) + 1;
+                do {
+                    $candidate = 'ZEMP-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                    $next++;
+                } while (static::where('employee_code', $candidate)->exists());
+
+                $profile->employee_code = $candidate;
             }
         });
     }

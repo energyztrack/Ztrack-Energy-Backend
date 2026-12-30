@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
 
 class AdminController extends Controller
 {
@@ -1038,10 +1039,7 @@ class AdminController extends Controller
     {
         $actor = $request->user();
         $allowedRoles = $actor->isSuperAdmin() ? 'admin,employee' : 'employee';
-        $pin = $request->input('pin_code', $request->input('pin'));
-        if ($pin !== null) {
-            $request->merge(['pin_code' => $pin]);
-        }
+        $this->normalizeEmployeeInput($request);
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -1060,11 +1058,13 @@ class AdminController extends Controller
             'department' => 'nullable|string|max:100',
             'is_active' => 'nullable|boolean',
             'is_supervisor' => 'nullable|boolean',
-        ]);
+        ], $this->employeeValidationMessages());
 
         $role = $validated['role'] ?? 'employee';
         if ($role === 'employee' && empty($validated['sub_role'])) {
-            return $this->apiError('sub_role is required when creating an employee.', 422);
+            throw ValidationException::withMessages([
+                'sub_role' => ['sub_role is required when creating an employee.'],
+            ]);
         }
 
         $user = DB::transaction(function () use ($validated, $role, $actor) {
@@ -1086,12 +1086,14 @@ class AdminController extends Controller
                 'is_active' => $validated['is_active'] ?? true,
             ]);
 
-            $user->syncRoles([$user->effectiveRole()]);
+            $effectiveRole = $user->effectiveRole();
+            Role::findOrCreate($effectiveRole, 'web');
+            $user->syncRoles([$effectiveRole]);
 
             if ($subRole) {
                 EmployeeProfile::create([
                     'user_id' => $user->id,
-                    'employee_code' => $validated['employee_code'] ?? null,
+                    'employee_code' => !empty($validated['employee_code']) ? $validated['employee_code'] : null,
                     'assigned_pincodes' => $validated['assigned_pincodes'] ?? [],
                     'max_daily_visits' => $validated['max_daily_visits'] ?? 5,
                     'designation' => $validated['designation'] ?? ucwords(str_replace('_', ' ', $subRole)),
@@ -1130,10 +1132,7 @@ class AdminController extends Controller
             return $this->apiError('Only Super Admin can modify Admin or Super Admin accounts.', 403);
         }
 
-        $pin = $request->input('pin_code', $request->input('pin'));
-        if ($pin !== null) {
-            $request->merge(['pin_code' => $pin]);
-        }
+        $this->normalizeEmployeeInput($request);
 
         $allowedRoles = $actor->isSuperAdmin() ? 'super_admin,admin,employee' : 'employee';
 
@@ -1154,21 +1153,29 @@ class AdminController extends Controller
             'is_supervisor' => 'nullable|boolean',
             'designation' => 'nullable|string|max:100',
             'department' => 'nullable|string|max:100',
-        ]);
+        ], $this->employeeValidationMessages());
 
-        DB::transaction(function () use ($user, $validated, $actor, $request) {
+        $role = $validated['role'] ?? $user->role;
+        $subRole = $role === 'employee' ? ($validated['sub_role'] ?? $user->sub_role) : null;
+        if ($role === 'employee' && empty($subRole)) {
+            throw ValidationException::withMessages([
+                'sub_role' => ['sub_role is required when role is employee.'],
+            ]);
+        }
+
+        DB::transaction(function () use ($user, $validated, $actor, $request, $role, $subRole) {
             $before = $user->toArray();
-            $role = $validated['role'] ?? $user->role;
-            $subRole = $role === 'employee' ? ($validated['sub_role'] ?? $user->sub_role) : null;
 
             $updateData = array_filter([
                 'name' => $validated['name'] ?? null,
-                'email' => array_key_exists('email', $validated) ? $validated['email'] : null,
                 'phone' => $validated['phone'] ?? null,
-                'role' => $role,
-                'sub_role' => $subRole,
                 'preferred_language' => $validated['preferred_language'] ?? null,
             ], fn ($v) => $v !== null);
+            $updateData['role'] = $role;
+            $updateData['sub_role'] = $subRole;
+            if (array_key_exists('email', $validated)) {
+                $updateData['email'] = $validated['email'];
+            }
 
             if (array_key_exists('is_active', $validated)) {
                 $updateData['is_active'] = (bool) $validated['is_active'];
@@ -1188,7 +1195,9 @@ class AdminController extends Controller
             }
 
             $user->update($updateData);
-            $user->syncRoles([$user->fresh()->effectiveRole()]);
+            $effectiveRole = $user->fresh()->effectiveRole();
+            Role::findOrCreate($effectiveRole, 'web');
+            $user->syncRoles([$effectiveRole]);
 
             if ($subRole) {
                 EmployeeProfile::updateOrCreate(
@@ -1216,6 +1225,52 @@ class AdminController extends Controller
         return $this->apiSuccess([
             'employee' => $freshEmp,
         ], 'Employee updated successfully.');
+    }
+
+    private function normalizeEmployeeInput(Request $request): void
+    {
+        $pin = $request->input('pin_code', $request->input('pin'));
+        if ($pin !== null) {
+            $trimmedPin = trim((string) $pin);
+            $request->merge(['pin_code' => $trimmedPin === '' ? null : $trimmedPin]);
+        }
+
+        if ($request->has('email')) {
+            $email = trim((string) $request->input('email', ''));
+            $request->merge(['email' => $email === '' ? null : strtolower($email)]);
+        }
+
+        if ($request->has('phone')) {
+            $phone = trim((string) $request->input('phone', ''));
+            $request->merge(['phone' => $phone === '' ? null : $phone]);
+        }
+
+        if ($request->has('employee_code')) {
+            $code = trim((string) $request->input('employee_code', ''));
+            $request->merge(['employee_code' => $code === '' ? null : strtoupper($code)]);
+        }
+    }
+
+    private function employeeValidationMessages(): array
+    {
+        return [
+            'name.required' => 'Employee full name is required.',
+            'email.email' => 'Please enter a valid work email address.',
+            'email.unique' => 'This email address is already registered.',
+            'phone.required' => 'Phone number is required.',
+            'phone.regex' => 'Phone number must be 10 to 15 digits.',
+            'phone.unique' => 'This phone number is already registered.',
+            'password.required' => 'Password is required (minimum 8 characters).',
+            'password.min' => 'Password must be at least 8 characters.',
+            'role.in' => 'Selected account role is invalid.',
+            'sub_role.required_if' => 'sub_role is required when creating an employee.',
+            'sub_role.in' => 'Please select a valid employee team role.',
+            'employee_code.unique' => 'This employee code is already registered.',
+            'pin_code.regex' => 'Installer PIN must be exactly 4 digits.',
+            'max_daily_visits.integer' => 'Max daily visits must be a whole number.',
+            'max_daily_visits.min' => 'Max daily visits must be at least 1.',
+            'max_daily_visits.max' => 'Max daily visits cannot exceed 50.',
+        ];
     }
 
     public function destroyEmployee(Request $request, int $id)
@@ -1825,6 +1880,72 @@ class AdminController extends Controller
         return $this->apiSuccess([
             'kyc_document' => $kycDocument->fresh(),
         ], 'KYC document verification updated.');
+    }
+
+    /**
+     * POST /api/admin/kyc-vault/{kycDocument}/upload-pdf
+     * Allow Admin / Super Admin to upload or replace any PDF slot directly from KYC Vault (up to 25 MB).
+     */
+    public function uploadKycPdf(Request $request, ProjectKycDocument $kycDocument)
+    {
+        $slotMap = [
+            'electricity_bill_pdf' => ['column' => 'electricity_bill_pdf_r2_url', 'dir_sub' => 'kyc/electricity_bill'],
+            'vendor_customer_agreement_pdf' => ['column' => 'vendor_customer_agreement_pdf_r2_url', 'dir_sub' => 'kyc/agreement'],
+            'documentator_compiled_pdf' => ['column' => 'documentator_compiled_pdf_r2_url', 'dir_sub' => 'documents/compiled'],
+            'notary_document_pdf' => ['column' => 'notary_document_pdf_r2_url', 'dir_sub' => 'documents/notary'],
+        ];
+
+        $validated = $request->validate([
+            'slot' => ['required', 'string', Rule::in(array_keys($slotMap))],
+            'file' => 'required|file|mimes:pdf|max:25600',
+        ]);
+
+        $kycDocument->loadMissing(['lead', 'project']);
+        $slot = $validated['slot'];
+        $meta = $slotMap[$slot];
+        $file = $request->file('file');
+        $cleanFilename = DocumentFilenameHelper::forKycSlot(
+            $slot,
+            $kycDocument->lead,
+            $kycDocument->project,
+            'pdf'
+        );
+
+        $dir = $kycDocument->project_id
+            ? "projects/{$kycDocument->project_id}/{$meta['dir_sub']}"
+            : "leads/{$kycDocument->lead_id}/{$meta['dir_sub']}";
+
+        $stored = $this->r2->uploadRawFile($file, $dir, null, $cleanFilename);
+        $oldPath = $kycDocument->{$meta['column']};
+
+        try {
+            $kycDocument->update([
+                $meta['column'] => $stored['path'],
+            ]);
+        } catch (\Throwable $e) {
+            $this->r2->delete($stored['path']);
+            throw $e;
+        }
+
+        if ($oldPath && $oldPath !== $stored['path']) {
+            $this->r2->delete($oldPath);
+        }
+
+        AuditLogService::record($request->user(), 'ADMIN_UPLOADED_KYC_PDF', 'project_kyc_documents', $kycDocument->id, [
+            'slot' => $slot,
+            'r2_key' => $stored['path'],
+            'filename' => $cleanFilename,
+        ]);
+
+        $fresh = $kycDocument->fresh(['lead', 'project']);
+
+        return $this->apiSuccess([
+            'slot' => $slot,
+            'url' => $this->r2->getSignedUrl($stored['path']),
+            'filename' => $stored['filename'] ?? $cleanFilename,
+            'size_kb' => $stored['size_kb'] ?? null,
+            'kyc_document' => $this->r2->signPayloadColumns($fresh->toArray(), R2MediaService::KYC_URL_COLUMNS),
+        ], 'PDF uploaded and saved securely.');
     }
 
     public function subsidyOverview(Request $request)

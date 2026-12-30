@@ -174,4 +174,76 @@ export default {
             this.managerDetailPage.dispatching = false;
         }
     },
+    async loadComplaints(page = 1) {
+        this.setSectionLoading('complaints', true);
+        try {
+            const qp = this.cleanQueryParams({
+                status: this.complaintFilters.status,
+                search: this.complaintFilters.search,
+                per_page: 25,
+            });
+            const [d] = await Promise.all([
+                this.api(`/api/manager/complaints?${new URLSearchParams({ ...qp, page: String(page) }).toString()}`, { cancelKey: 'managerComplaints' }),
+                this.loadManagerAvailableInstallers().catch(() => null),
+            ]);
+            const rows = d.data?.complaints?.data || [];
+            this.complaints = rows;
+            const nextEdits = {};
+            const nextInst = {};
+            for (const row of rows) {
+                nextEdits[row.id] = {
+                    status: row.status || 'open',
+                    resolution_notes: row.resolution_notes || '',
+                };
+                nextInst[row.id] = row.assigned_installer_id ? String(row.assigned_installer_id) : '';
+            }
+            this.complaintEdits = nextEdits;
+            this.complaintInstallerSelections = nextInst;
+            if (d.data?.counts) {
+                this.complaintCounts = d.data.counts;
+            }
+            this.setPageMeta('complaints', d.data.complaints, qp);
+        } catch (err) {
+            if (!err?.aborted) throw err;
+        } finally {
+            this.setSectionLoading('complaints', false);
+        }
+    },
+    async assignComplaintInstaller(complaintId) {
+        const installerId = this.complaintInstallerSelections[complaintId];
+        if (!installerId) {
+            this.notify('Select a Field Installer first.', 'error');
+            return;
+        }
+        this.complaintBusyId = 'assign_' + complaintId;
+        try {
+            const res = await this.api(`/api/manager/complaints/${complaintId}/assign-installer`, {
+                method: 'POST',
+                body: JSON.stringify({ installer_id: Number(installerId) }),
+            });
+            this.triggerConfirmPulse('complaint_' + complaintId);
+            this.notify(res.message || 'Field Installer assigned!');
+            await this.loadComplaints(this.pagination.complaints.current_page || 1);
+        } finally {
+            this.complaintBusyId = '';
+        }
+    },
+    async updateComplaintTicket(complaintId) {
+        const edit = this.complaintEdits[complaintId] || {};
+        this.complaintBusyId = 'update_' + complaintId;
+        try {
+            const res = await this.api(`/api/manager/complaints/${complaintId}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    status: edit.status,
+                    resolution_notes: edit.resolution_notes || null,
+                }),
+            });
+            this.triggerConfirmPulse('complaint_' + complaintId);
+            this.notify(res.message || 'Complaint status updated!');
+            await this.loadComplaints(this.pagination.complaints.current_page || 1);
+        } finally {
+            this.complaintBusyId = '';
+        }
+    },
 };

@@ -190,6 +190,11 @@ class User extends Authenticatable
         return $this->hasMany(Project::class, 'installer_id');
     }
 
+    public function assignedComplaints()
+    {
+        return $this->hasMany(CustomerComplaint::class, 'assigned_installer_id');
+    }
+
     public function documentatorProjects()
     {
         return $this->hasMany(Project::class, 'documentator_id');

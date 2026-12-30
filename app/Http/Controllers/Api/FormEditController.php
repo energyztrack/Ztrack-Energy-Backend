@@ -243,8 +243,8 @@ class FormEditController extends Controller
         foreach ($requested as $slot) {
             $rules[$slot] = match ($allSlots[$slot]['kind']) {
                 'image' => 'required|image|mimes:jpeg,jpg,png,webp|max:10240',
-                'image_or_pdf' => 'required|file|mimes:pdf,jpeg,jpg,png|max:15360',
-                'pdf' => 'required|file|mimes:pdf|max:20480',
+                'image_or_pdf' => 'required|file|mimes:pdf,jpeg,jpg,png|max:25600',
+                'pdf' => 'required|file|mimes:pdf|max:25600',
             };
         }
 

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\ConsumerDetailDiscrepancy;
+use App\Models\CustomerComplaint;
 use App\Models\Lead;
 use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
@@ -139,6 +140,24 @@ final class DocumentFilenameHelper
         $safeExt = self::normalizeExtension($ext, 'pdf');
 
         return "Ztrack_Notary_Document_{$code}_{$name}.{$safeExt}";
+    }
+
+    public static function complaintAttachment(?string $complaintCode, ?string $consumerName, string $ext = 'pdf'): string
+    {
+        $code = self::sanitizeCode($complaintCode, 'ZTC');
+        $name = self::sanitizeSegment($consumerName, 'Consumer');
+        $safeExt = self::normalizeExtension($ext, 'pdf');
+
+        return "Ztrack_Complaint_Attachment_{$code}_{$name}.{$safeExt}";
+    }
+
+    public static function complaintRepairProof(?string $complaintCode, ?string $consumerName, string $ext = 'jpg'): string
+    {
+        $code = self::sanitizeCode($complaintCode, 'ZTC');
+        $name = self::sanitizeSegment($consumerName, 'Consumer');
+        $safeExt = self::normalizeExtension($ext, 'jpg');
+
+        return "Ztrack_Repair_Proof_{$code}_{$name}.{$safeExt}";
     }
 
     public static function labeledDocument(string $documentLabel, ?string $refOrProjectCode, string $ext = 'jpg'): string
@@ -308,6 +327,16 @@ final class DocumentFilenameHelper
                 'Wiring_Video',
                 $projectCode,
                 self::normalizeExtension($pathOrUrl, 'mp4')
+            ),
+            'complaint_attachment' => self::complaintAttachment(
+                $record instanceof CustomerComplaint ? (string) $record->complaint_code : $refNo,
+                $record instanceof CustomerComplaint ? (string) $record->consumer_name : $consumerName,
+                self::normalizeExtension($pathOrUrl, 'pdf')
+            ),
+            'complaint_repair_proof' => self::complaintRepairProof(
+                $record instanceof CustomerComplaint ? (string) $record->complaint_code : $refNo,
+                $record instanceof CustomerComplaint ? (string) $record->consumer_name : $consumerName,
+                self::normalizeExtension($pathOrUrl, 'jpg')
             ),
             default => self::labeledDocument(
                 self::sanitizeSegment($type, 'Document'),

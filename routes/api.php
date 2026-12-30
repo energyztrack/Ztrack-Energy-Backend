@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\ApiDocsController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CollectionController;
+use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\DocumentatorController;
 use App\Http\Controllers\Api\FeatureFlagController;
 use App\Http\Controllers\Api\ForgotPasswordController;
@@ -30,6 +31,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('/health', HealthController::class)->middleware('throttle:60,1');
 
 Route::post('/public/inquiry', [LeadController::class, 'storePublic'])->middleware(['throttle:public-leads', 'idempotent']);
+Route::post('/public/complaints', [ComplaintController::class, 'storePublic'])->middleware(['throttle:public-leads', 'idempotent']);
+Route::get('/public/complaints/track', [ComplaintController::class, 'trackPublic'])->middleware('throttle:60,1');
 Route::post('/telemetry/vitals', [TelemetryController::class, 'storeVitals'])->middleware('throttle:60,1');
 
 Route::middleware('throttle:auth-login')->group(function () {
@@ -149,7 +152,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/quotations/{id}', [QuotationController::class, 'destroy']);
         Route::get('/kyc-vault', [AdminController::class, 'kycVault']);
         Route::put('/kyc-vault/{kycDocument}/verify', [AdminController::class, 'verifyKycDocument']);
+        Route::post('/kyc-vault/{kycDocument}/upload-pdf', [AdminController::class, 'uploadKycPdf']);
         Route::get('/subsidies', [AdminController::class, 'subsidyOverview']);
+
+        // Customer Complaints (Admin alias for parity)
+        Route::get('/complaints', [ComplaintController::class, 'indexManager']);
+        Route::patch('/complaints/{id}', [ComplaintController::class, 'updateManager']);
+        Route::post('/complaints/{id}/assign-installer', [ComplaintController::class, 'assignInstaller']);
     });
 
     // ================= 3. TELE-SALES ROUTES =================
@@ -193,6 +202,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/projects/{id}/inventory-quantities/{transactionId}', [ManagerController::class, 'destroyInventoryQuantity']);
         Route::get('/installers/available', [ManagerController::class, 'availableInstallers']);
         Route::post('/projects/{id}/assign-installer', [ManagerController::class, 'assignInstaller']);
+
+        // Customer Complaints & Repair Dispatch
+        Route::get('/complaints', [ComplaintController::class, 'indexManager']);
+        Route::patch('/complaints/{id}', [ComplaintController::class, 'updateManager']);
+        Route::post('/complaints/{id}/assign-installer', [ComplaintController::class, 'assignInstaller']);
     });
 
     // ================= 5. INSTALLER ROUTES =================
@@ -206,6 +220,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/projects/{id}/proofs/{proofCode}', [InstallerController::class, 'uploadProof']);
         Route::post('/projects/{id}/wiring-video', [InstallerController::class, 'uploadWiringVideo']);
         Route::post('/projects/{id}/forward-to-documentation', [InstallerController::class, 'forwardToDocumentation'])->middleware('idempotent');
+
+        // Assigned Service / Repair Tickets
+        Route::get('/complaints', [ComplaintController::class, 'indexInstaller']);
+        Route::post('/complaints/{id}/complete', [ComplaintController::class, 'completeInstaller']);
     });
 
     // ================= 5B. DEPARTMENT SUPERVISOR ROUTES =================

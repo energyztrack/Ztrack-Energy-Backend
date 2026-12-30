@@ -32,20 +32,38 @@ export default {
         }
     },
     async createEmployee() {
-        const payload = {
-            ...this.empForm,
-            is_supervisor: this.canBeSupervisor(this.empForm.sub_role) ? Boolean(this.empForm.is_supervisor) : false,
-            assigned_pincodes: this.empForm.pincodes_csv.split(',').map(s => s.trim()).filter(Boolean)
-        };
-        await this.api('/api/admin/employees', { method: 'POST', body: JSON.stringify(payload) });
-        this.empForm.name = '';
-        this.empForm.email = '';
-        this.empForm.phone = '';
-        this.empForm.password = '';
-        this.empForm.pin_code = '';
-        this.empForm.is_supervisor = false;
-        this.notify('Employee created');
-        await this.loadEmployees(1);
+        if (this.empFormSaving) return;
+        this.empFormSaving = true;
+        this.empFormError = '';
+        this.empFormErrors = {};
+        try {
+            const email = String(this.empForm.email || '').trim();
+            const pinCode = String(this.empForm.pin_code || '').trim();
+            const payload = {
+                ...this.empForm,
+                name: String(this.empForm.name || '').trim(),
+                email: email === '' ? null : email,
+                phone: String(this.empForm.phone || '').trim(),
+                pin_code: pinCode === '' ? null : pinCode,
+                role: 'employee',
+                is_supervisor: this.canBeSupervisor(this.empForm.sub_role) ? Boolean(this.empForm.is_supervisor) : false,
+                assigned_pincodes: String(this.empForm.pincodes_csv || '').split(',').map(s => s.trim()).filter(Boolean)
+            };
+            await this.api('/api/admin/employees', { method: 'POST', body: JSON.stringify(payload) });
+            this.empForm.name = '';
+            this.empForm.email = '';
+            this.empForm.phone = '';
+            this.empForm.password = '';
+            this.empForm.pin_code = '';
+            this.empForm.is_supervisor = false;
+            this.notify('Employee created');
+            await this.loadEmployees(1);
+        } catch (err) {
+            this.empFormErrors = (err && typeof err.errors === 'object' && err.errors !== null) ? err.errors : {};
+            this.empFormError = err?.message || 'Unable to create employee. Please check the entered details.';
+        } finally {
+            this.empFormSaving = false;
+        }
     },
     openEditEmployee(emp) {
         const pincodes = Array.isArray(emp.assigned_pincodes)
@@ -54,6 +72,8 @@ export default {
         this.editEmpModal = {
             open: true,
             saving: false,
+            error: '',
+            errors: {},
             id: emp.id,
             name: emp.name || '',
             email: emp.email || '',
@@ -71,13 +91,16 @@ export default {
     },
     async saveEditEmployee() {
         const m = this.editEmpModal;
-        if (!m.id) return;
+        if (!m.id || m.saving) return;
         m.saving = true;
+        m.error = '';
+        m.errors = {};
         try {
+            const email = String(m.email || '').trim();
             const payload = {
-                name: m.name,
-                email: m.email || null,
-                phone: m.phone,
+                name: String(m.name || '').trim(),
+                email: email === '' ? null : email,
+                phone: String(m.phone || '').trim(),
                 role: m.role,
                 sub_role: m.role === 'employee' ? m.sub_role : null,
                 is_supervisor: (m.role === 'employee' && this.canBeSupervisor(m.sub_role)) ? Boolean(m.is_supervisor) : false,
@@ -97,6 +120,9 @@ export default {
             this.triggerConfirmPulse('emp_' + m.id);
             this.notify('Employee updated successfully');
             await this.loadEmployees(this.pagination.employees.current_page || 1);
+        } catch (err) {
+            m.errors = (err && typeof err.errors === 'object' && err.errors !== null) ? err.errors : {};
+            m.error = err?.message || 'Unable to update employee. Please check the entered details.';
         } finally {
             m.saving = false;
         }

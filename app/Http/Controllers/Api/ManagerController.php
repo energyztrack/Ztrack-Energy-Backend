@@ -630,6 +630,8 @@ class ManagerController extends Controller
                 'installerProjects as undergoing_count' => fn ($q) => $q
                     ->where('current_stage', 'installers_onsite')
                     ->where('status', 'undergoing'),
+                'assignedComplaints as active_repair_tickets_count' => fn ($q) => $q
+                    ->where('status', 'installer_assigned'),
             ])
             ->with([
                 'installerProjects' => fn ($q) => $q
@@ -643,6 +645,7 @@ class ManagerController extends Controller
                 $upcoming = (int) ($u->upcoming_count ?? 0);
                 $undergoing = (int) ($u->undergoing_count ?? 0);
                 $activeTotal = $upcoming + $undergoing;
+                $activeRepairs = (int) ($u->active_repair_tickets_count ?? 0);
                 $pincodes = is_array($u->assigned_pincodes) ? $u->assigned_pincodes : [];
 
                 $activeProjects = $u->installerProjects->map(fn (Project $p) => [
@@ -664,13 +667,16 @@ class ManagerController extends Controller
                     'matches_pincode' => $targetPincode ? in_array((string) $targetPincode, $pincodes, true) : false,
                     'active_projects_count' => $activeTotal,
                     'active_installations_count' => $activeTotal,
+                    'active_repair_tickets_count' => $activeRepairs,
+                    'active_work_count' => $activeTotal + $activeRepairs,
                     'upcoming_count' => $upcoming,
                     'undergoing_count' => $undergoing,
-                    'availability_status' => $activeTotal === 0 ? 'available' : 'busy',
+                    'availability_status' => ($activeTotal + $activeRepairs) === 0 ? 'available' : 'busy',
                     'active_projects' => $activeProjects,
                 ];
             })
             ->sortBy([
+                ['active_work_count', 'asc'],
                 ['active_projects_count', 'asc'],
                 ['name', 'asc'],
             ])

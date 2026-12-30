@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Jobs\SendFcmPushJob;
+use App\Models\CustomerComplaint;
 use App\Models\Lead;
 use App\Models\Project;
 use App\Models\User;
@@ -194,6 +195,77 @@ class FcmNotificationService
 
         foreach ($admins as $admin) {
             $this->notifyUser($admin, $title, $body, $data);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    public function notifyComplaintReceived(CustomerComplaint $complaint): int
+    {
+        $recipients = User::active()
+            ->where(function ($q) {
+                $q->whereIn('role', ['super_admin', 'admin'])
+                    ->orWhere(fn ($mq) => $mq->where('role', 'employee')->where('sub_role', 'manager'));
+            })
+            ->get(['id', 'fcm_token'])
+            ->unique('id');
+
+        $title = "New Customer Complaint: {$complaint->complaint_code}";
+        $body = "{$complaint->consumer_name} ({$complaint->phone}) • {$complaint->categoryLabel()} • PIN {$complaint->pincode}";
+        $payload = [
+            'type' => 'customer_complaint',
+            'complaint_id' => $complaint->id,
+            'complaint_code' => $complaint->complaint_code,
+            'category' => $complaint->category,
+            'phone' => $complaint->phone,
+        ];
+
+        $count = 0;
+        foreach ($recipients as $user) {
+            $this->notifyUser($user, $title, $body, $payload);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    public function notifyComplaintInstallerAssigned(User $installer, CustomerComplaint $complaint): bool
+    {
+        $title = "Repair Ticket Assigned: {$complaint->complaint_code}";
+        $body = "{$complaint->consumer_name} ({$complaint->phone}) • {$complaint->categoryLabel()} • PIN {$complaint->pincode}";
+
+        return $this->notifyUser($installer, $title, $body, [
+            'type' => 'complaint_repair_assignment',
+            'role' => 'installer',
+            'sub_role' => 'installer',
+            'complaint_id' => $complaint->id,
+            'complaint_code' => $complaint->complaint_code,
+        ]);
+    }
+
+    public function notifyComplaintCompleted(CustomerComplaint $complaint, User $installer): int
+    {
+        $recipients = User::active()
+            ->where(function ($q) {
+                $q->whereIn('role', ['super_admin', 'admin'])
+                    ->orWhere(fn ($mq) => $mq->where('role', 'employee')->where('sub_role', 'manager'));
+            })
+            ->get(['id', 'fcm_token'])
+            ->unique('id');
+
+        $title = "Repair Completed: {$complaint->complaint_code}";
+        $body = "{$installer->name} completed on-site repair for {$complaint->consumer_name} ({$complaint->phone}).";
+        $payload = [
+            'type' => 'complaint_repair_completed',
+            'complaint_id' => $complaint->id,
+            'complaint_code' => $complaint->complaint_code,
+            'installer_id' => $installer->id,
+        ];
+
+        $count = 0;
+        foreach ($recipients as $user) {
+            $this->notifyUser($user, $title, $body, $payload);
             $count++;
         }
 

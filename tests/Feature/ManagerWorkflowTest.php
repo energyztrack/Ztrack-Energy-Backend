@@ -309,4 +309,61 @@ class ManagerWorkflowTest extends TestCase
             'manager_id' => $manager->id,
         ])->assertOk()->assertJsonPath('data.project.manager_id', $manager->id);
     }
+
+    public function test_manager_creation_handles_missing_spatie_role_employee_code_collisions_and_422_duplicates(): void
+    {
+        $admin = User::where('role', 'admin')->firstOrFail();
+        Sanctum::actingAs($admin);
+
+        // Simulate a stale DB where Spatie's `manager` role was not yet seeded
+        \Spatie\Permission\Models\Role::where('name', 'manager')->delete();
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        // Pre-occupy a future sequential ZEMP code to verify collision-free auto-generation
+        $otherUser = User::factory()->employee('installer')->create();
+        $nextId = (int) (\App\Models\EmployeeProfile::max('id') ?? 0) + 1;
+        $occupiedCode = 'ZEMP-' . str_pad((string) $nextId, 4, '0', STR_PAD_LEFT);
+        $otherUser->employeeProfile()->update(['employee_code' => $occupiedCode]);
+
+        $res = $this->postJson('/api/admin/employees', [
+            'name' => 'Resilient Ops Manager',
+            'email' => 'Resilient.Manager@ztrack.com',
+            'phone' => '9811223344',
+            'password' => 'Ztrack@123',
+            'role' => 'employee',
+            'sub_role' => 'manager',
+            'is_supervisor' => true,
+        ])->assertCreated()
+            ->assertJsonPath('data.employee.role', 'employee')
+            ->assertJsonPath('data.employee.sub_role', 'manager')
+            ->assertJsonPath('data.employee.is_supervisor', false);
+
+        $generatedCode = $res->json('data.employee.employee_profile.employee_code');
+        $this->assertMatchesRegularExpression('/^ZEMP-\d{4}$/', (string) $generatedCode);
+        $this->assertNotSame($occupiedCode, $generatedCode);
+
+        // Duplicate email (case-insensitive) returns 422 with clear field message
+        $this->postJson('/api/admin/employees', [
+            'name' => 'Dup Email',
+            'email' => 'resilient.manager@ztrack.com',
+            'phone' => '9811223399',
+            'password' => 'Ztrack@123',
+            'role' => 'employee',
+            'sub_role' => 'manager',
+        ])->assertStatus(422)
+            ->assertJsonPath('message', 'This email address is already registered.')
+            ->assertJsonPath('errors.email.0', 'This email address is already registered.');
+
+        // Duplicate phone returns 422 with clear field message
+        $this->postJson('/api/admin/employees', [
+            'name' => 'Dup Phone',
+            'email' => 'unique.manager@ztrack.com',
+            'phone' => '9811223344',
+            'password' => 'Ztrack@123',
+            'role' => 'employee',
+            'sub_role' => 'manager',
+        ])->assertStatus(422)
+            ->assertJsonPath('message', 'This phone number is already registered.')
+            ->assertJsonPath('errors.phone.0', 'This phone number is already registered.');
+    }
 }

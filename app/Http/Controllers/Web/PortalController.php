@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\ConsumerDetailDiscrepancy;
+use App\Models\CustomerComplaint;
 use App\Models\Lead;
 use App\Models\Project;
 use App\Models\ProjectEquipmentSerial;
@@ -57,6 +58,11 @@ class PortalController extends Controller
             'prefillSystem' => $request->query('system'),
             'prefillConnection' => $request->query('connection'),
         ]);
+    }
+
+    public function publicComplaints()
+    {
+        return view('public.complaints');
     }
 
     public function publicSubsidy()
@@ -144,6 +150,7 @@ class PortalController extends Controller
             ['loc' => route('public.location.delhi'), 'changefreq' => 'monthly', 'priority' => '0.8'],
             ['loc' => route('public.about'), 'changefreq' => 'monthly', 'priority' => '0.7'],
             ['loc' => route('public.contact'), 'changefreq' => 'monthly', 'priority' => '0.8'],
+            ['loc' => route('public.complaints'), 'changefreq' => 'monthly', 'priority' => '0.8'],
             ['loc' => route('public.privacy'), 'changefreq' => 'yearly', 'priority' => '0.3'],
             ['loc' => route('public.terms'), 'changefreq' => 'yearly', 'priority' => '0.3'],
         ];
@@ -372,7 +379,31 @@ class PortalController extends Controller
             'collectionCounts' => [
                 'active' => 0,
             ],
+            'complaintCounts' => [
+                'open' => 0,
+                'active' => 0,
+                'all' => 0,
+            ],
         ];
+
+        $complaintCounts = [
+            'open' => 0,
+            'active' => 0,
+            'all' => 0,
+        ];
+        if ($isAdmin || $effectiveRole === 'manager') {
+            $cRow = CustomerComplaint::query()->selectRaw("
+                SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) as open_count,
+                SUM(CASE WHEN status != 'resolved' THEN 1 ELSE 0 END) as active_count,
+                COUNT(*) as all_count
+            ")->first();
+            $complaintCounts = [
+                'open' => (int) ($cRow->open_count ?? 0),
+                'active' => (int) ($cRow->active_count ?? 0),
+                'all' => (int) ($cRow->all_count ?? 0),
+            ];
+        }
+        $counts['complaintCounts'] = $complaintCounts;
 
         if ($isAdmin) {
             $leadRow = Lead::query()->selectRaw("
@@ -708,6 +739,8 @@ class PortalController extends Controller
             'wiring_video' => [($r = Project::findOrFail($id)), $r->wiring_video_r2_url],
             'equipment_serial' => [($r = ProjectEquipmentSerial::findOrFail($id)), $r->equipment_photo_r2_url],
             'visit_selfie' => [($r = SiteVisit::findOrFail($id)), $r->executive_selfie_r2_url],
+            'complaint_attachment' => [($r = CustomerComplaint::findOrFail($id)), $r->attachment_r2_path],
+            'complaint_repair_proof' => [($r = CustomerComplaint::findOrFail($id)), $r->repair_proof_r2_path],
             default => abort(404, 'Unknown media type.'),
         };
     }
@@ -760,7 +793,8 @@ class PortalController extends Controller
                     ? (int) $lead->sales_executive_id === (int) $user->id
                     : ($type === 'quotation' && (int) ($record->created_by_user_id ?? 0) === (int) $user->id))
             ),
-            'manager' => $project && (new ProjectPolicy())->manage($user, $project),
+            'manager' => in_array($type, ['complaint_attachment', 'complaint_repair_proof'], true)
+                || ($project && (new ProjectPolicy())->manage($user, $project)),
             'documentator' => $project && (
                 ($isSupervisor && in_array($project->current_stage, ['documentation', 'subsidy_processing', 'subsidy_collection', 'closed'], true))
                 || (int) $project->documentator_id === (int) $user->id
@@ -774,9 +808,15 @@ class PortalController extends Controller
                 ($isSupervisor && in_array($project->current_stage, ['subsidy_processing', 'subsidy_collection', 'closed'], true))
                 || (int) $project->subsidy_team_id === (int) $user->id
             ),
-            'installer' => in_array($type, ['site_assessment', 'proof', 'equipment_serial', 'wiring_video', 'discrepancy'], true)
+            'installer' => (
+                in_array($type, ['complaint_attachment', 'complaint_repair_proof'], true)
+                && $record instanceof CustomerComplaint
+                && (int) $record->assigned_installer_id === (int) $user->id
+            ) || (
+                in_array($type, ['site_assessment', 'proof', 'equipment_serial', 'wiring_video', 'discrepancy'], true)
                 && $project
-                && (int) $project->installer_id === (int) $user->id,
+                && (int) $project->installer_id === (int) $user->id
+            ),
             'collection_team' => in_array($type, ['proof', 'documentator_compiled', 'wiring_video'], true)
                 && $project
                 && (

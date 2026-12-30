@@ -102,7 +102,19 @@
         <div x-show="empForm.sub_role === 'manager'" x-cloak class="inline-flex items-center gap-2 min-h-[40px] border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold bg-amber-50 text-amber-900 sm:col-span-2">
             <span>Acts as Supervisor for the Installers team</span>
         </div>
-        <button type="submit" class="min-h-[40px] bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold hover:bg-slate-800 sm:col-span-2">+ Add Employee</button>
+        <div x-show="empFormError" x-cloak role="alert" class="sm:col-span-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium space-y-1">
+            <div x-text="empFormError"></div>
+            <template x-if="Object.values(empFormErrors || {}).flat().length > 1">
+                <ul class="list-disc pl-4 space-y-0.5">
+                    <template x-for="(msg, idx) in Object.values(empFormErrors || {}).flat()" :key="idx">
+                        <li x-text="msg"></li>
+                    </template>
+                </ul>
+            </template>
+        </div>
+        <button type="submit" :disabled="empFormSaving" class="min-h-[40px] bg-slate-900 text-white rounded-xl px-4 py-2 text-sm font-semibold hover:bg-slate-800 disabled:opacity-50 sm:col-span-2">
+            <span x-text="empFormSaving ? 'Adding Employee...' : '+ Add Employee'"></span>
+        </button>
     </form>
 
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
@@ -947,6 +959,16 @@
                 <input type="checkbox" x-model="editEmpModal.is_active" class="rounded border-slate-300 text-emerald-600">
                 <span>Active Account</span>
             </label>
+        </div>
+        <div x-show="editEmpModal.error" x-cloak role="alert" class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium space-y-1">
+            <div x-text="editEmpModal.error"></div>
+            <template x-if="Object.values(editEmpModal.errors || {}).flat().length > 1">
+                <ul class="list-disc pl-4 space-y-0.5">
+                    <template x-for="(msg, idx) in Object.values(editEmpModal.errors || {}).flat()" :key="idx">
+                        <li x-text="msg"></li>
+                    </template>
+                </ul>
+            </template>
         </div>
         <button type="submit" :disabled="editEmpModal.saving" class="w-full min-h-[44px] py-2.5 rounded-xl bg-slate-900 text-white font-bold text-sm hover:bg-slate-800 disabled:opacity-50">
             <span x-text="editEmpModal.saving ? 'Saving...' : 'Save Changes'"></span>

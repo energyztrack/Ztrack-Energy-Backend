@@ -44,6 +44,7 @@
                     <li><a href="{{ route('public.faq') }}" class="hover:text-white transition">FAQ</a></li>
                     <li><a href="{{ route('public.about') }}" class="hover:text-white transition">About Us</a></li>
                     <li><a href="{{ route('public.contact') }}" class="hover:text-white transition">Contact</a></li>
+                    <li><a href="{{ route('public.complaints') }}" class="hover:text-white transition">Customer Support / Complaint</a></li>
                 </ul>
             </div>
 

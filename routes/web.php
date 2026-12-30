@@ -13,6 +13,7 @@ Route::get('/services', [PortalController::class, 'publicServices'])->name('publ
 Route::get('/projects', [PortalController::class, 'publicProjects'])->name('public.projects');
 Route::get('/about', [PortalController::class, 'publicAbout'])->name('public.about');
 Route::get('/contact', [PortalController::class, 'publicContact'])->name('public.contact');
+Route::get('/complaints', [PortalController::class, 'publicComplaints'])->name('public.complaints');
 Route::get('/pm-surya-ghar-subsidy', [PortalController::class, 'publicSubsidy'])->name('public.subsidy');
 Route::get('/solar-calculator', [PortalController::class, 'publicCalculator'])->name('public.calculator');
 Route::get('/faq', [PortalController::class, 'publicFaq'])->name('public.faq');
@@ -67,6 +68,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/subsidies', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_subsidies'))->name('admin.subsidies');
         Route::get('/audit-logs', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_audit'))->name('admin.audit');
         Route::get('/form-definitions', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_forms'))->name('admin.forms');
+        Route::get('/complaints', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'admin_complaints'))->name('admin.complaints');
     });
 
     Route::prefix('telesales')->middleware('sub_role:tele_sales')->group(function () {
@@ -88,6 +90,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'manager_projects'))->name('manager.dashboard');
         Route::get('/projects', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'manager_projects'))->name('manager.projects');
         Route::get('/projects/{project}', fn (\Illuminate\Http\Request $r, int $project) => app(PortalController::class)->dashboard($r, 'manager_projects', null, $project))->whereNumber('project')->name('manager.projects.show');
+        Route::get('/complaints', fn (\Illuminate\Http\Request $r) => app(PortalController::class)->dashboard($r, 'manager_complaints'))->name('manager.complaints');
     });
 
     Route::prefix('documentator')->middleware('sub_role:documentator')->group(function () {

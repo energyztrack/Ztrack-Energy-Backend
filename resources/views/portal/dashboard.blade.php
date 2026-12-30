@@ -83,6 +83,10 @@
                 <button @click="switchTab('admin_quotations')" :class="tab==='admin_quotations' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] flex items-center text-left px-3 py-2 rounded-xl transition">Quotations Browser</button>
                 <button @click="switchTab('admin_kyc')" :class="tab==='admin_kyc' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] flex items-center text-left px-3 py-2 rounded-xl transition">KYC Document Vault</button>
                 <button @click="switchTab('admin_subsidies')" :class="tab==='admin_subsidies' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] flex items-center text-left px-3 py-2 rounded-xl transition">Subsidy Overview</button>
+                <button @click="switchTab('admin_complaints')" :class="tab==='admin_complaints' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
+                    <span>Customer Complaints</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300 tabular-nums" x-text="complaintCounts.active">{{ $sidebarCounts['complaintCounts']['active'] ?? 0 }}</span>
+                </button>
             @endif
 
             @if ($isAdminLevel || $effectiveRole === 'tele_sales')
@@ -120,6 +124,10 @@
                 <button @click="switchTab('manager_projects')" :class="tab==='manager_projects' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
                     <span>Manager Queue</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300 tabular-nums" x-text="managerCounts.pending">{{ $sidebarCounts['managerCounts']['pending'] ?? 0 }}</span>
+                </button>
+                <button @click="switchTab('manager_complaints')" :class="tab==='manager_complaints' ? 'bg-amber-500 text-slate-950 font-semibold' : 'hover:bg-slate-800 text-slate-300'" class="w-full min-h-[40px] text-left px-3 py-2 rounded-xl transition flex items-center justify-between">
+                    <span>Customer Complaints</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-amber-300 tabular-nums" x-text="complaintCounts.active">{{ $sidebarCounts['complaintCounts']['active'] ?? 0 }}</span>
                 </button>
             @endif
 
@@ -222,6 +230,7 @@
             @endif
             @if ($isAdminLevel || $effectiveRole === 'manager')
                 @include('portal.partials.manager')
+                @include('portal.partials.complaints')
             @endif
             @include('portal.partials.operations')
         </main>
